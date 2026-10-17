@@ -35,30 +35,42 @@ async function hashes(base) {
 }
 
 const desktopHashes = await hashes(root);
+function expectedHashes(manifest, key) {
+  assert.equal(manifest.algorithm, "sha256");
+  for (const [path, entry] of Object.entries(manifest.files)) {
+    assert.ok(entry.sourceSha256 !== null || entry.desktopSha256 !== null, `Empty provenance entry: ${path}`);
+    for (const field of ["sourceSha256", "desktopSha256"]) {
+      assert.ok(entry[field] === null || /^[a-f0-9]{64}$/.test(entry[field]), `Invalid ${field}: ${path}`);
+    }
+  }
+  return Object.fromEntries(Object.entries(manifest.files)
+    .filter(([, entry]) => entry[key] !== null).map(([path, entry]) => [path, entry[key]]));
+}
 if (refresh) {
   if (!source) throw new Error("--refresh requires --source directory");
   const sourceRoot = resolve(source);
   const sourceHashes = await hashes(sourceRoot);
-  for (const path of Object.keys(sourceHashes)) assert.ok(path in desktopHashes, `Missing copied source: ${path}`);
+  let previous;
+  try { previous = JSON.parse(await readFile(manifestPath, "utf8")); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+  if (previous) assert.deepEqual(sourceHashes, expectedHashes(previous, "sourceSha256"), "Original source inventory or bytes changed");
   const sourcePackage = JSON.parse(await readFile(join(sourceRoot, "package.json"), "utf8"));
   const manifest = {
     algorithm: "sha256",
     source: { path: sourceRoot.replaceAll("\\", "/"), package: sourcePackage.name, version: sourcePackage.version },
-    files: Object.fromEntries(Object.keys(desktopHashes).sort().map(path => [path, {
+    files: Object.fromEntries([...new Set([...Object.keys(sourceHashes), ...Object.keys(desktopHashes)])].sort().map(path => [path, {
       sourceSha256: sourceHashes[path] ?? null,
-      desktopSha256: desktopHashes[path],
+      desktopSha256: desktopHashes[path] ?? null,
     }])),
   };
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
   console.log(`Recorded ${Object.keys(sourceHashes).length} source/provenance files and ${Object.keys(desktopHashes).length} Desktop files`);
 } else {
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  assert.equal(manifest.algorithm, "sha256");
-  const expectedDesktop = Object.fromEntries(Object.entries(manifest.files).map(([path, hashes]) => [path, hashes.desktopSha256]));
+  const expectedDesktop = expectedHashes(manifest, "desktopSha256");
   assert.deepEqual(desktopHashes, expectedDesktop, "Vendored file inventory or bytes changed");
   if (source) {
-    const expectedSource = Object.fromEntries(Object.entries(manifest.files)
-      .filter(([, hashes]) => hashes.sourceSha256 !== null).map(([path, hashes]) => [path, hashes.sourceSha256]));
+    const expectedSource = expectedHashes(manifest, "sourceSha256");
     assert.deepEqual(await hashes(resolve(source)), expectedSource, "Original source inventory or bytes changed");
   }
   console.log(`Verified ${Object.keys(desktopHashes).length} Desktop files${source ? " and original source" : ""}`);

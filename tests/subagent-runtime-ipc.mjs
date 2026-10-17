@@ -89,12 +89,12 @@ try {
     assert.deepEqual(JSON.parse(await readFile(globalPath, "utf8")), { maxConcurrent: 4, defaultMaxTurns: 30, futureSetting: { keep: true }, graceTurns: 8, schedulingEnabled: false });
   });
   await check("IPC project override retains zero and false, overrides global", async () => {
-    const { status, data } = await request("/api/subagents/runtime-settings", { cwd, scope: "project", patch: { maxConcurrent: 2, defaultMaxTurns: 0, workflowsEnabled: false } });
+    const { status, data } = await request("/api/subagents/runtime-settings", { cwd, scope: "project", patch: { maxConcurrent: 2, defaultMaxTurns: 0 } });
     assert.equal(status, 200);
     assert.equal(data.effective.maxConcurrent, 2);
     assert.equal(data.effective.defaultMaxTurns, 0);
-    assert.equal(data.effective.workflowsEnabled, false);
-    assert.deepEqual(JSON.parse(await readFile(join(cwd, ".pi", "subagents.json"), "utf8")), { maxConcurrent: 2, defaultMaxTurns: 0, workflowsEnabled: false });
+    assert.equal(Object.hasOwn(data.effective, "workflowsEnabled"), false);
+    assert.deepEqual(JSON.parse(await readFile(join(cwd, ".pi", "subagents.json"), "utf8")), { maxConcurrent: 2, defaultMaxTurns: 0 });
   });
   await check("IPC inheritance deletes only the selected key", async () => {
     const { status, data } = await request("/api/subagents/runtime-settings", { cwd, scope: "project", patch: { maxConcurrent: null } });

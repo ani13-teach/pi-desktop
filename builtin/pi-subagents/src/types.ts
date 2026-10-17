@@ -157,7 +157,7 @@ export type MentionResolution =
   | { kind: "tombstone"; entry: AgentTombstone };
 
 export interface AgentRecord {
-  /** Optional Desktop request ownership; CLI/workflow paths remain unchanged. */
+  /** Optional Desktop request ownership; CLI paths remain unchanged. */
   assignment?: TaskAssignment;
   /** Terminal data is publishable only after cleanup/settlement, not a provisional status. */
   runSettled?: boolean;
@@ -264,14 +264,6 @@ export interface AgentRecord {
   structuredRetried?: boolean;
   /** Parent agent ID for ownership-scoped nested controls. */
   parentAgentId?: string;
-  /**
-   * The workflow run that owns this child, when a workflow spawned it.
-   *
-   * Owned the same way a nested child is owned by its parent: filtered out of
-   * every top-level surface, and outside the `maxConcurrent` pool. See
-   * `isTopLevelAgent`.
-   */
-  workflowId?: string;
   /** Effective inherited nesting cap for this branch. */
   maxSubagentDepth?: number;
   /**

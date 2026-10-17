@@ -1,6 +1,6 @@
 /** Bounded, evidence-aware views of a child report. Validation checks shape, not truth. */
 import type { AgentRecord } from "./types.js";
-import { compileJsonSchema, type CompiledSchema } from "./workflow/json-schema.js";
+import { compileJsonSchema, type CompiledSchema } from "./json-schema.js";
 
 export const RESULT_REPORT_SCHEMA = {
   type: "object",

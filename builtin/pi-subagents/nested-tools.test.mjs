@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
-import { mkdtemp, mkdir, writeFile, rm, access } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,11 +16,11 @@ await mkdir(process.env.PI_CODING_AGENT_DIR, { recursive: true });
 await mkdir(join(dir, ".pi", "agents"), { recursive: true });
 await writeFile(join(dir, ".pi", "agents", "fixture.md"), "---\ntools: none\nextensions: false\nskills: false\noutput_transcript: false\n---\nLocal fixture only.");
 await build({
-  stdin: { contents: 'export * from "./builtin/pi-subagents/src/nested-tools.ts"; export * from "./builtin/pi-subagents/src/custom-agents.ts"; export * from "./builtin/pi-subagents/src/agent-file-toggle.ts"; export * from "./builtin/pi-subagents/src/desktop-agent-presets.ts"; export * from "./builtin/pi-subagents/src/workflow/host.ts"; export {AgentManager} from "./builtin/pi-subagents/src/agent-manager.ts"; export {createPiAutomode} from "./builtin/automode/extensions/auto-mode/extension.ts"; export {buildEffectiveConfigFromSources} from "./builtin/automode/extensions/auto-mode/config.ts";', resolveDir: process.cwd(), loader: "ts" },
+  stdin: { contents: 'export * from "./builtin/pi-subagents/src/nested-tools.ts"; export * from "./builtin/pi-subagents/src/custom-agents.ts"; export * from "./builtin/pi-subagents/src/agent-file-toggle.ts"; export * from "./builtin/pi-subagents/src/desktop-agent-presets.ts"; export {AgentManager} from "./builtin/pi-subagents/src/agent-manager.ts";', resolveDir: process.cwd(), loader: "ts" },
   outfile: join(bundleDir, "test.mjs"), bundle: true, platform: "node", format: "esm", external: ["@earendil-works/*"],
   banner: { js: 'import {createRequire} from "node:module"; globalThis.require=createRequire(import.meta.url);' },
 });
-const { createNestedSubagentTools, executeNestedWorkflowGate, loadCustomAgents, serializeAgentFile, DESKTOP_AGENT_PRESETS, createWorkflowHost, AgentManager, createPiAutomode, buildEffectiveConfigFromSources } = await import(pathToFileURL(join(bundleDir, "test.mjs")));
+const { createNestedSubagentTools, loadCustomAgents, serializeAgentFile, DESKTOP_AGENT_PRESETS, AgentManager } = await import(pathToFileURL(join(bundleDir, "test.mjs")));
 initTheme();
 test.after(async () => {
   if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -46,7 +46,7 @@ function manager() {
       const id = `child-${++counter}`; const gate = Promise.withResolvers();
       const record = { id, type, description: options.description, status: "running", runSettled: false, lifetimeUsage: usage(),
         toolUses: 0, startedAt: Date.now(), compactionCount: 0, parentAgentId: options.parentAgentId,
-        workflowId: options.workflowId, depth: options.depth, maxSubagentDepth: options.maxSubagentDepth, promise: gate.promise, gate,
+        depth: options.depth, maxSubagentDepth: options.maxSubagentDepth, promise: gate.promise, gate,
         resultFormat: options.structuredOutput ? "structured" : "text", abortController: new AbortController() };
       records.set(id, record);
       options.signal?.addEventListener("abort", () => this.abort(id), { once: true });
@@ -95,12 +95,27 @@ test("omitted delegation inherits; false/none/empty preserve explicit opt-out on
   for (const p of presets.filter(p => p.name !== "work")) assert.deepEqual(p.builtinToolNames, ["read", "grep", "find", "ls", "bash"]);
 });
 
-test("five real owner tools; policy false, depth cap and workflow switch remove capability", () => {
+test("four owner tools; legacy workflow switches never restore removed capability", () => {
   const m = manager();
-  assert.deepEqual(tools(m).map(t => t.name), ["Agent", "get_subagent_result", "steer_subagent", "subagent_tasks", "SubagentWorkflow"]);
+  assert.deepEqual(tools(m).map(t => t.name), ["Agent", "get_subagent_result", "steer_subagent", "subagent_tasks"]);
   assert.equal(tools(m, { allowedSubagents: false }).length, 0);
   assert.equal(tools(m, { depth: 3 }).length, 0);
-  assert.equal(tools(m, { workflowsEnabled: false }).some(t => t.name === "SubagentWorkflow"), false);
+  for (const workflowsEnabled of [undefined, false, true]) {
+    const scoped = tools(m, { workflowsEnabled });
+    assert.deepEqual(scoped.map(t => t.name), ["Agent", "get_subagent_result", "steer_subagent", "subagent_tasks"]);
+    scoped.dispose();
+  }
+});
+
+test("nested descriptions use only enabled names allowed in this branch and share orchestration guidance", () => {
+  const m = manager(), scoped = tools(m, { allowedSubagents: ["scout", "fixture"] });
+  const agent = scoped.find(t => t.name === "Agent");
+  assert.match(agent.description, /### scout/);
+  for (const name of ["plan", "review", "test", "work"]) assert.doesNotMatch(agent.description, new RegExp("### " + name + "\\b"));
+  assert.ok(agent.promptGuidelines.length > 0);
+  assert.ok(agent.promptGuidelines.some(line => line.includes("independent_work")));
+  assert.doesNotMatch(agent.description, /SubagentWorkflow/);
+  scoped.dispose();
 });
 
 test("startup failure settles the detached registration and wakes an already waiting request", async () => {
@@ -213,48 +228,6 @@ test("explicit foreground structured contract, result views, resume format and m
   ts.dispose();
 });
 
-test("workflow uses actual runtime and same manager; depth/allowlist/unsafe gates remain enforced", async () => {
-  const m = manager(); m.autoComplete = true; const ts = tools(m);
-  const script = "export const meta={name:'local-flow',description:'Local workflow'}; const result=await agent('local',{agentType:'fixture'}); return result;";
-  const result = await bounded(invoke(ts, "SubagentWorkflow", { script })); assert.equal(result.isError, false); assert.match(result.content[0].text, /LOCAL_RESULT/);
-  assert.equal(m.calls.length, 1); assert.equal(m.calls[0].options.parentAgentId, "owner"); assert.equal(m.calls[0].options.depth, 2); assert.ok(m.calls[0].options.workflowId.startsWith("wf_"));
-  const forbidden = tools(m, { allowedSubagents: ["scout"] });
-  const refused = await bounded(invoke(forbidden, "SubagentWorkflow", { script })); assert.equal(m.calls.length, 1); assert.match(refused.content[0].text, /not allowed/);
-  const noGate = await bounded(invoke(ts, "SubagentWorkflow", { script: script.replace("agentType:'fixture'", "agentType:'fixture',gate:'unsafe-command'") })); assert.equal(m.calls.length, 2); assert.match(noGate.content[0].text, /no guarded executeTool/);
-  const host = createWorkflowHost({ pi, ctx, manager: m, nested: { parentAgentId: "owner", depth: 3, maxSubagentDepth: 3, allowedSubagents: "all", configCwd: dir } });
-  assert.equal((await host.spawnAgent({ agentId: "x", agentType: "fixture", prompt: "x", label: "x", index: 0 })).ok, false);
-  ts.dispose(); forbidden.dispose();
-});
-
-test("workflow owner background joins; cross-owner resume is rejected and disposal stops worker children", async () => {
-  const m = manager(), ts = tools(m), s = mockSession(); ts.install(s);
-  const script = "export const meta={name:'blocked-flow',description:'Local workflow'}; return await agent('local',{agentType:'fixture'});";
-  const result = await invoke(ts, "SubagentWorkflow", { script }); const id = result.content[0].text.match(/Agent ID: (wf_[a-z0-9-]+)/)[1];
-  for (let i = 0; i < 100 && !m.calls.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.equal(m.calls.length, 1);
-  const sibling = tools(m, { parentAgentId: "sibling" });
-  assert.equal((await invoke(sibling, "SubagentWorkflow", { resumeFromRunId: id })).isError, true);
-  let advanced = false; const wait = s.agent.prepareRequest(request()).then(() => { advanced = true; }); await tick(); assert.equal(advanced, false);
-  ts.dispose(); await assert.rejects(wait, /closed|disposed/i);
-  for (let i = 0; i < 100 && m.getRecord("child-1").status !== "stopped"; i++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.equal(m.getRecord("child-1").status, "stopped"); sibling.dispose();
-});
-
-test("safe gate callback, saved script resolution and replay use real runtime without a root shell escape", async () => {
-  const m = manager(); m.autoComplete = true; const checked = [];
-  const ts = tools(m, { executeWorkflowGate: async (command, cwd) => { checked.push({ command, cwd }); return { ok: true, output: "LOCAL_GATE_PASSED" }; } });
-  const s = mockSession(); ts.install(s);
-  const script = "export const meta={name:'saved-fixture',description:'Local saved workflow'}; return await agent('local',{agentType:'fixture',gate:'local-check'});";
-  await mkdir(join(dir, ".pi", "workflows"), { recursive: true }); await writeFile(join(dir, ".pi", "workflows", "saved-fixture.js"), script);
-  const started = await invoke(ts, "SubagentWorkflow", { name: "saved-fixture" });
-  const id = started.content[0].text.match(/Agent ID: (wf_[a-z0-9-]+)/)[1];
-  const result = await bounded(invoke(ts, "get_subagent_result", { agent_id: id, wait: true }));
-  assert.match(result.content[0].text, /LOCAL_RESULT/); assert.equal(checked.length, 1); assert.equal(checked[0].command, "local-check"); assert.equal(checked[0].cwd, dir);
-  const replay = await invoke(ts, "SubagentWorkflow", { resumeFromRunId: id });
-  const replayId = replay.content[0].text.match(/Agent ID: (wf_[a-z0-9-]+)/)[1];
-  await bounded(invoke(ts, "get_subagent_result", { agent_id: replayId, wait: true }));
-  assert.equal(m.calls.length, 1); assert.equal(checked.length, 1); ts.dispose();
-});
 
 test("settlement wait and same-owner steering preserve cleanup boundaries", async () => {
   const m = manager(), ts = tools(m); await invoke(ts, "Agent", spawn({ run_in_background: true }));
@@ -268,112 +241,6 @@ test("settlement wait and same-owner steering preserve cleanup boundaries", asyn
   ts.dispose();
 });
 
-test("default gate quotes cwd for Git Bash and propagates the owner signal through executeTool", async () => {
-  const seen = [], signal = new AbortController().signal;
-  const owner = { executeTool: async (...args) => { seen.push(args); return { isError: false, result: { content: [{ type: "text", text: "CHECKED" }], structuredContent: { exit_code: 0, output: "CHECKED" } } }; } };
-  for (const [cwd, expected] of [
-    ["C:\\Users\\O'Brien\\my project", "C:/Users/O'\\''Brien/my project"],
-    ["\\\\server\\share\\quote' space", "//server/share/quote'\\'' space"],
-    ["/tmp/posix\\backslash/quote' space", "/tmp/posix\\backslash/quote'\\'' space"],
-  ]) {
-    assert.equal((await executeNestedWorkflowGate(owner, "printf 'visible gate'", cwd, signal)).ok, true);
-    assert.deepEqual(seen.at(-1), ["bash", { command: `cd -- '${expected}' && printf 'visible gate'`, timeout: 600 }, { signal }]);
-  }
-});
-
-test("default gate fails closed on unknown exit code, error outcome, missing tool and thrown denial", async () => {
-  for (const [structuredContent, isError, explanation] of [
-    [{ exit_code: 0 }, false, "PASS"], [{ exit_code: 7 }, true, "NONZERO"],
-    [{ exit_code: 0 }, true, "DENIED"], [{ exit_code: "0" }, false, "STRING_EXIT"],
-    [{ output: "looks successful" }, false, "NO_EXIT"], [undefined, true, "Unknown tool: bash"],
-  ]) {
-    const outcome = await executeNestedWorkflowGate({ executeTool: async () => ({ isError, result: { content: [{ type: "text", text: explanation }], structuredContent } }) }, "local-check", dir);
-    assert.equal(outcome.ok, structuredContent?.exit_code === 0 && !isError); assert.match(outcome.output, new RegExp(explanation));
-  }
-  assert.match((await executeNestedWorkflowGate({}, "local-check", dir)).output, /no guarded executeTool/);
-  assert.match((await executeNestedWorkflowGate({ executeTool: async () => { throw new Error("STALE_OR_DENIED"); } }, "local-check", dir)).output, /STALE_OR_DENIED/);
-  const abort = new AbortController(); abort.abort(new Error("OWNER_STOPPED"));
-  const cancelled = await executeNestedWorkflowGate({ executeTool: async () => { assert.fail("An aborted gate must not execute"); } }, "local-check", dir, abort.signal);
-  assert.equal(cancelled.ok, false); assert.match(cancelled.output, /OWNER_STOPPED/);
-});
-
-async function sdkGateFixture(mode) {
-  const cwd = join(dir, `shell quote's ${mode}`); await mkdir(cwd, { recursive: true });
-  const m = manager(); m.autoComplete = true; const ts = tools(m); const observations = [], classified = [], events = [];
-  const command = mode === "nonzero" ? "printf 'EXPECTED_FAILURE'; exit 7"
-    : mode === "denied" ? "printf 'MUST_NOT_RUN' > deny-marker.txt" : "printf 'SAFE_GATE_OK'; exit 0";
-  const script = `export const meta={name:'gate-${mode}',description:'Local SDK gate'}; return await agent('local',{agentType:'fixture',gate:${JSON.stringify(command)}});`;
-  const settingsManager = SettingsManager.inMemory({ retry: { enabled: false }, compaction: { enabled: false } });
-  const providerUsage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-  const loader = new DefaultResourceLoader({ cwd, agentDir: process.env.PI_CODING_AGENT_DIR, settingsManager,
-    noExtensions: true, noSkills: true, noContextFiles: true, noPromptTemplates: true,
-    extensionFactories: [api => {
-      api.registerProvider(`gate-${mode}`, {
-        api: "openai-completions", baseUrl: "https://invalid.example", apiKey: "local-only",
-        models: [{ id: "mock", name: "Mock", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32768, maxTokens: 1024 }],
-        streamSimple(model, context) {
-          observations.push(JSON.stringify(context.messages)); const stream = new AssistantMessageEventStream(); const first = observations.length === 1;
-          queueMicrotask(() => {
-            const content = first ? [{ type: "toolCall", id: "workflow-sdk", name: "SubagentWorkflow", arguments: { script } }] : [{ type: "text", text: "Local gate adopted" }];
-            stream.push({ type: "done", reason: first ? "toolUse" : "stop", message: { role: "assistant", api: model.api, provider: model.provider, model: model.id, usage: providerUsage, timestamp: Date.now(), content, stopReason: first ? "toolUse" : "stop" } }); stream.end();
-          }); return stream;
-        },
-      });
-    }, createPiAutomode({
-      // Real enforcement handler; only its classifier is mocked, and config is
-      // in memory so migration/read/write never touches the user's settings.
-      loadConfig: () => buildEffectiveConfigFromSources(),
-      classifyAction: async (_ctx, _config, action) => {
-        const parsed = JSON.parse(action); classified.push(parsed);
-        return parsed.toolName === "bash" && mode === "denied"
-          ? { decision: "deny", reason: "FIXTURE_AUTOMODE_DENIAL" }
-          : { decision: "allow", reason: "Local fixture action" };
-      },
-      logRoot: join(dir, "fixture-observability"),
-    })],
-  });
-  await loader.reload(); const { session } = await createAgentSession({ cwd, agentDir: process.env.PI_CODING_AGENT_DIR, resourceLoader: loader, settingsManager, sessionManager: SessionManager.inMemory(cwd), customTools: ts, ...(mode === "disallowed" ? { excludeTools: ["bash"] } : {}) });
-  try {
-    await session.setModel(session.modelRuntime.getModel(`gate-${mode}`, "mock")); await session.bindExtensions({ mode: "rpc" }); ts.install(session);
-    session.subscribe(event => events.push(event)); await bounded(session.prompt("Use the local fixture workflow and its gate"), `SDK ${mode} gate`);
-    assert.equal(observations.length, 2); assert.equal(m.calls.length, 1);
-    const nested = events.find(e => e.type === "tool_execution_end" && e.toolName === "bash"); assert.ok(nested, "Gate went through the SDK nested tool pipeline");
-    if (mode === "success") {
-      assert.equal(nested.isError, false); assert.equal(nested.result.structuredContent.exit_code, 0);
-      assert.match(observations[1], /LOCAL_RESULT/); assert.doesNotMatch(observations[1], /failed child call/);
-    } else if (mode === "nonzero") {
-      assert.equal(nested.isError, true); assert.equal(nested.result.structuredContent.exit_code, 7);
-      assert.match(observations[1], /EXPECTED_FAILURE/); assert.match(observations[1], /exit_code=7/);
-    } else if (mode === "disallowed") {
-      assert.equal(nested.isError, true); assert.match(nested.result.content[0].text, /Tool bash not found/); assert.match(observations[1], /Tool bash not found/);
-      assert.equal(classified.some(action => action.toolName === "bash"), false, "Excluded bash never executes or reaches classifier");
-    } else {
-      assert.equal(nested.isError, true); assert.match(observations[1], /FIXTURE_AUTOMODE_DENIAL/);
-      await assert.rejects(access(join(cwd, "deny-marker.txt")), /ENOENT/);
-    }
-    if (mode !== "disallowed") {
-      const bashAction = classified.find(action => action.toolName === "bash"); assert.ok(bashAction);
-      assert.ok(bashAction.input.command.endsWith(`&& ${command}`)); assert.match(bashAction.input.command, /shell quote/);
-    }
-  } finally { ts.dispose(); await session.abort(); session.dispose(); }
-}
-for (const mode of ["success", "nonzero", "disallowed", "denied"]) test(`real SDK default gate + real automode handler (${mode})`, () => sdkGateFixture(mode));
-
-test("dispose cancels an active guarded gate, cleans owner controls, and cannot touch foreign records", async () => {
-  const m = manager(); m.autoComplete = true; const ts = tools(m), s = mockSession(); const originalRequest = s.agent.prepareRequest; ts.install(s);
-  const started = Promise.withResolvers(), cancelled = Promise.withResolvers();
-  const owner = { ...ctx, executeTool: async (_name, _args, { signal }) => {
-    started.resolve();
-    await new Promise(resolve => { if (signal.aborted) resolve(); else signal.addEventListener("abort", resolve, { once: true }); });
-    cancelled.resolve(); return { isError: true, result: { content: [{ type: "text", text: "OWNER_GATE_CANCELLED" }] } };
-  } };
-  m.records.set("foreign", { id: "foreign", parentAgentId: "other-owner", status: "running", abortController: new AbortController() });
-  const result = await invoke(ts, "SubagentWorkflow", { script: "export const meta={name:'cancel-gate',description:'Local cancel'}; return await agent('local',{agentType:'fixture',gate:'local-check'});" }, undefined, owner);
-  await bounded(started.promise); ts.dispose(); await bounded(cancelled.promise);
-  assert.equal(s.agent.prepareRequest, originalRequest); assert.equal(s.listeners.size, 0);
-  assert.equal(m.getRecord("foreign").status, "running"); assert.equal(m.getRecord("foreign").abortController.signal.aborted, false);
-  assert.throws(() => ts.install(s), /closed/); assert.equal((await invoke(ts, "get_subagent_result", { agent_id: result.content[0].text.match(/Agent ID: (wf_[a-z0-9-]+)/)[1] })).isError, true);
-});
 
 test("real manager worktree startup failure returns through the SDK tool and does not block the next provider request", async () => {
   const m = new AgentManager(), executions = [], observations = [], events = []; let failedRecord;

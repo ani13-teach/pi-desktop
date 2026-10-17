@@ -15,7 +15,6 @@ export interface SubagentRuntimeSettings {
   rememberAgents: boolean;
   outputTranscript: boolean;
   worktreeIsolation: boolean;
-  workflowsEnabled: boolean;
   maxSubagentDepth: number;
   fallbackSubagent: string;
   reportUsage: boolean;
@@ -55,7 +54,6 @@ export const RUNTIME_SETTING_FIELDS: readonly RuntimeSettingField[] = [
   { key: "rememberAgents", type: "boolean" },
   { key: "outputTranscript", type: "boolean" },
   { key: "worktreeIsolation", type: "boolean" },
-  { key: "workflowsEnabled", type: "boolean" },
   { key: "maxSubagentDepth", type: "number", min: 0, max: 16 },
   { key: "fallbackSubagent", type: "text" },
   { key: "reportUsage", type: "boolean" },
@@ -76,8 +74,6 @@ export const DEFAULT_SUBAGENT_RUNTIME_SETTINGS: Readonly<SubagentRuntimeSettings
   rememberAgents: true,
   outputTranscript: true,
   worktreeIsolation: true,
-  // Missing on disk means native auto mode; never materialize this default.
-  workflowsEnabled: true,
   maxSubagentDepth: 2,
   fallbackSubagent: "work",
   reportUsage: false,

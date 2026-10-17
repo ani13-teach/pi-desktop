@@ -9,7 +9,7 @@
 - `extensions: false`/`isolated: true` 关闭普通扩展能力；安全处理器不随之关闭。`isolation: off/worktree` 只控制工作目录隔离。
 - `tools` 中的 `ext:<扩展>/<工具>` 选择器限制扩展工具，不负责加载扩展。`exclude_extensions` 和 `disallowed_tools` 优先。`builtin:codemode` 与命名 inline 扩展有规范名称供选择器使用。
 - `allowed_subagents` 未设置时，在正常扩展会话中默认允许全部已启用角色；false、none 或空值明确关闭，列表限制角色。关闭扩展会话保留显式启用嵌套的兼容设置。
-- 子代理拥有 Agent、结果获取、引导、任务协调和启用的工作流能力，但任务记录按 owner 隔离。它们共享所属分支的管理器，不获取其他 owner 的历史任务。嵌套深度和并发设置继续约束资源消耗。
+- 子代理拥有 Agent、结果获取、引导和任务协调能力，但任务记录按 owner 隔离。它们共享所属分支的管理器，不获取其他 owner 的历史任务。嵌套深度和并发设置继续约束资源消耗。
 
 ## 恢复与重载
 
@@ -19,6 +19,6 @@
 
 ## 验证入口
 
-`lib/subagent-capabilities.test.mjs` 使用真实 SDK/RPC、临时资源目录及本地模拟模型，覆盖 codemode 实际返回42、开关/排除/禁止项、直接与间接调用、扩展动态注册、重载、不同配置/工作目录、恢复后的实际嵌套创建与清理。`builtin/pi-subagents/nested-tools.test.mjs` 和 `restored-tools.test.mjs` 覆盖协调、工作流安全 gate、启动失败不会无限等待、深度/owner范围和管理器维护。
+`lib/subagent-capabilities.test.mjs` 使用真实 SDK/RPC、临时资源目录及本地模拟模型，覆盖 codemode 实际返回42、开关/排除/禁止项、直接与间接调用、扩展动态注册、重载、不同配置/工作目录、恢复后的实际嵌套创建与清理。`builtin/pi-subagents/nested-tools.test.mjs` 和 `restored-tools.test.mjs` 覆盖协调、退休工作流不可调用、启动失败不会无限等待、深度/owner范围和管理器维护。
 
 修改源码并构建不会自动替换已安装的 Pi Desktop；安装版需要重新打包安装或从源码启动后才能使用新机制。

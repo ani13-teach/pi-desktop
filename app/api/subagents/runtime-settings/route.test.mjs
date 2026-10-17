@@ -68,7 +68,7 @@ test("GET defaults to global and reports both layers with effective project prec
   assert.deepEqual(body.project, {});
   assert.equal(body.effective.fallbackSubagent, "work");
   assert.equal(body.effective.maxConcurrent, 10);
-  assert.equal(Object.keys(body.effective).length, 18);
+  assert.equal(Object.keys(body.effective).length, 17);
   assert.equal(Object.hasOwn(body, "legacyMaxConcurrent"), false);
   await save(join(agentDir, "agents", "settings.json"), { maxConcurrent: 17 });
   await save(globalPath, { graceTurns: 9, fallbackSubagent: false });
@@ -90,13 +90,13 @@ test("PUT patches only the selected native layer, preserves unknown keys and sup
   await save(globalPath, { maxConcurrent: 31, unrelated: { keep: [true, null] } });
   await save(projectPath, { workflowsEnabled: false, unknown: "preserved" });
   const globalBefore = await readFile(globalPath, "utf8");
-  let response = await PUT(putRequest({ cwd, scope: "project", patch: { maxConcurrent: 1024, workflowsEnabled: null, reportUsage: true } }));
+  let response = await PUT(putRequest({ cwd, scope: "project", patch: { maxConcurrent: 1024, reportUsage: true } }));
   assert.equal(response.status, 200);
   let body = await response.json();
   assert.deepEqual(body.values, { maxConcurrent: 1024, reportUsage: true });
-  assert.equal(body.effective.workflowsEnabled, true);
+  assert.equal(Object.hasOwn(body.effective, "workflowsEnabled"), false);
   assert.equal(body.effective.maxConcurrent, 1024);
-  assert.deepEqual(JSON.parse(await readFile(projectPath, "utf8")), { unknown: "preserved", maxConcurrent: 1024, reportUsage: true });
+  assert.deepEqual(JSON.parse(await readFile(projectPath, "utf8")), { workflowsEnabled: false, unknown: "preserved", maxConcurrent: 1024, reportUsage: true });
   assert.equal(await readFile(globalPath, "utf8"), globalBefore);
   response = await PUT(putRequest({ cwd, scope: "project", patch: { maxConcurrent: null } }));
   assert.equal(response.status, 200);
@@ -176,7 +176,7 @@ test("corrupt or invalid known native configuration is reported and never overwr
   const { cwd, projectPath } = await fixture(t);
   await save(globalPath, { graceTurns: 5 });
   const globalBefore = await readFile(globalPath, "utf8");
-  for (const contents of ["{bad", "[]", "null", '{"workflowsEnabled":null}', '{"maxConcurrent":0}']) {
+  for (const contents of ["{bad", "[]", "null", '{"reportUsage":null}', '{"maxConcurrent":0}']) {
     await save(projectPath, contents);
     const getResponse = await GET(getRequest(cwd));
     assert.equal(getResponse.status, 400);

@@ -1,32 +1,4 @@
-/**
- * json-schema.ts — validating a script-supplied JSON Schema.
- *
- * `agent(prompt, { schema })` hands us a raw JSON Schema written by a model, to
- * be used two ways: as a tool's `parameters` (so the provider fills the fields)
- * and as the check that decides whether what came back is usable.
- *
- * ## Which typebox
- *
- * **`typebox`, not `@sinclair/typebox`.** They are different packages and both
- * are installed here. `@sinclair/typebox` (0.34) dispatches on a `Kind` symbol
- * that a schema arriving over the wire does not carry, so `Value.Check` throws
- * `Unknown type` on a plain JSON Schema — and `Type.Unsafe` does not help, it
- * stamps a `Kind` that is not registered. `typebox` v1 is a standards JSON
- * Schema validator and takes the schema as-is. It is also the package pi itself
- * types `ToolDefinition.parameters` against, so the same schema object serves
- * both roles with no conversion.
- *
- * ## Why we validate at all
- *
- * Nothing in pi checks a tool call's arguments against the tool's `parameters`.
- * `validateToolCall`/`validateToolArguments` exist in `pi-ai` but are never
- * called from either shipped package, so a schema on a tool is a *prompt to the
- * provider*, not an enforcement point. Every guarantee the script gets about
- * the shape of its result is made here.
- *
- * Pure and pi-free on purpose, so `runtime.ts` can import it without dragging
- * sessions and models into the runtime's tests.
- */
+/** Plain JSON Schema validation shared by structured agent output and result reports. */
 
 import { Check, Errors } from "typebox/value";
 
@@ -37,7 +9,7 @@ const MAX_SCHEMA_BYTES = 64 * 1024;
 const MAX_REPORTED_ERRORS = 5;
 
 export interface CompiledSchema {
-  /** The schema as given, for the tool's `parameters` and the journal key. */
+  /** The schema as given, for the tool's `parameters` and validation. */
   readonly schema: Record<string, unknown>;
   /** `true`, or a human-readable account of what is wrong. */
   check(value: unknown): true | string;
@@ -48,7 +20,7 @@ export type SchemaCompilation =
   | { ok: false; message: string };
 
 /**
- * Turn a script-supplied schema into something we can check against.
+ * Turn a caller-supplied schema into something we can check against.
  *
  * Rejects up front rather than at the first tool call. A schema whose root is
  * not an object cannot be a tool's input schema at all, so it would break every
@@ -57,14 +29,14 @@ export type SchemaCompilation =
  */
 export function compileJsonSchema(schema: unknown): SchemaCompilation {
   if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
-    return { ok: false, message: "agent() opts.schema must be a JSON Schema object." };
+    return { ok: false, message: "Structured output schema must be a JSON Schema object." };
   }
   const root = schema as Record<string, unknown>;
   if (root.type !== "object") {
     return {
       ok: false,
       message:
-        'agent() opts.schema must have `type: "object"` at its root — it becomes the tool\'s input schema, '
+        'Structured output schema must have `type: "object"` at its root — it becomes the tool\'s input schema, '
         + "and a non-object root is not something a model can be asked to fill.",
     };
   }
@@ -73,12 +45,12 @@ export function compileJsonSchema(schema: unknown): SchemaCompilation {
   try {
     serialized = JSON.stringify(root);
   } catch {
-    return { ok: false, message: "agent() opts.schema must be JSON-serializable." };
+    return { ok: false, message: "Structured output schema must be JSON-serializable." };
   }
   if (serialized.length > MAX_SCHEMA_BYTES) {
     return {
       ok: false,
-      message: `agent() opts.schema is too large (${serialized.length} bytes; the limit is ${MAX_SCHEMA_BYTES}).`,
+      message: `Structured output schema is too large (${serialized.length} bytes; the limit is ${MAX_SCHEMA_BYTES}).`,
     };
   }
 
@@ -90,7 +62,7 @@ export function compileJsonSchema(schema: unknown): SchemaCompilation {
   } catch (error) {
     return {
       ok: false,
-      message: `agent() opts.schema is not a schema this runtime can validate: ${
+      message: `Structured output schema is not a schema this runtime can validate: ${
         error instanceof Error ? error.message : String(error)
       }`,
     };

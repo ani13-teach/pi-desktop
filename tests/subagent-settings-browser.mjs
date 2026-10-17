@@ -333,8 +333,8 @@ async function electronMain() {
       && !document.querySelector('input[aria-label="Sub-agent ID"]')
       && document.querySelectorAll(".config-footer").length === 1
       && document.querySelector(".config-detail .config-footer button")?.textContent === "Save runtime settings"));
-    await check("all 18 runtime controls render with labels and descriptions", await evaluate(() =>
-      window.fixture.fields.length === 18 && document.querySelectorAll('[id^="subagent-runtime-global-"]').length > 18
+    await check("all 17 runtime controls render with labels and descriptions", await evaluate(() =>
+      window.fixture.fields.length === 17 && document.querySelectorAll('[id^="subagent-runtime-global-"]').length > 17
       && window.fixture.fields.every(field => {
         const id = "subagent-runtime-global-" + field.key;
         const control = document.getElementById(id);
@@ -352,9 +352,9 @@ async function electronMain() {
         return control.value === "" && source.startsWith("Source: Native default")
           && (field.type !== "number" && field.type !== "text" || control.placeholder === String(window.fixture.defaults[field.key]));
       }) && document.querySelector(".config-detail .config-footer button").disabled));
-    await check("mock runtime response supplies exactly 18 effective settings", await evaluate(() => {
+    await check("mock runtime response supplies exactly 17 effective settings", await evaluate(() => {
       const response = window.fixture.requests.find(request => request.path === "/api/subagents/runtime-settings").response;
-      return Object.keys(response.effective).length === 18 && response.effective.maxConcurrent === 4
+      return Object.keys(response.effective).length === 17 && response.effective.maxConcurrent === 4
         && JSON.stringify(response.values) === '{"maxConcurrent":4}' && Object.keys(response.project).length === 0;
     }));
     await checkLayout(1100, 800, "large-global");

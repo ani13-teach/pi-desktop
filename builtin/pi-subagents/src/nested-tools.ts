@@ -1,26 +1,16 @@
-import { join } from "node:path";
-import { writeFileSync } from "node:fs";
 import type { AgentManager } from "./agent-manager.js";
 import { TaskCoordinator, validateAssignmentInput, type AssignmentInput } from "./task-coordination.js";
 import { compiledResultReport, renderAgentResult } from "./result-protocol.js";
-import { createWorkflowHost, type WorkflowHostOptions } from "./workflow/host.js";
-import { extractMeta } from "./workflow/meta.js";
-import { runWorkflow, MAX_SCRIPT_LENGTH, type WorkflowGateResult } from "./workflow/runtime.js";
-import { collapse } from "./workflow/progress.js";
-import { resolveWorkflowScript } from "./workflow/saved.js";
-import { appendJournal, readJournal } from "./workflow/journal.js";
-import { createWorkflowTask, completeWorkflowTask, failWorkflowTask, updateWorkflowProgressBatch, workflowRunId, workflowResultText, type WorkflowTask } from "./workflow/task.js";
-import { sessionTaskDir } from "./output-file.js";
 import {
   type AgentSession,
   defineTool,
   type ExtensionAPI,
   type ExtensionContext,
-  type ExtensionToolContext,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { abortable } from "./abortable.js";
+import { ORCHESTRATION_GUIDELINES, renderRoleGuide } from "./agent-guidance.js";
 import {
   buildAgentRegistry,
   getAgentConfigIn,
@@ -57,7 +47,7 @@ let maxSubagentDepth = 2;
 export function getMaxSubagentDepth(): number { return maxSubagentDepth; }
 export function setMaxSubagentDepth(n: number): void { maxSubagentDepth = Math.max(0, Math.floor(n)); }
 
-const NESTED_TOOL_NAMES = ["Agent", "get_subagent_result", "steer_subagent", "subagent_tasks", "SubagentWorkflow"] as const;
+const NESTED_TOOL_NAMES = ["Agent", "get_subagent_result", "steer_subagent", "subagent_tasks"] as const;
 
 type NestedSpawnOptions = Parameters<AgentManager["spawn"]>[4];
 
@@ -72,53 +62,12 @@ export interface NestedToolContext {
   maxSubagentDepth: number;
   /** false = off; "all" = any enabled agent; string[] = only those types. */
   allowedSubagents: false | "all" | string[];
-  /** Workflow feature switch, copied from the root registration policy. */
-  workflowsEnabled?: boolean;
-  /** Optional host override; otherwise gates use the owner's guarded ctx.executeTool("bash"). */
-  executeWorkflowGate?: WorkflowHostOptions["executeGate"];
   /** Root used for agent/config discovery; may differ from the agent's working directory. */
   configCwd: string;
 }
 
 function textResult(text: string, isError = false) {
   return { content: [{ type: "text" as const, text }], isError, details: {} };
-}
-
-export async function executeNestedWorkflowGate(
-  ctx: ExtensionToolContext,
-  command: string,
-  cwd: string,
-  signal?: AbortSignal,
-): Promise<WorkflowGateResult> {
-  try {
-    signal?.throwIfAborted();
-    if (typeof ctx.executeTool !== "function") {
-      return { ok: false, output: "Owner context has no guarded executeTool; workflow gate cannot run safely." };
-    }
-    // Git Bash accepts C:/... and //server/share, not PowerShell syntax.
-    // Preserve literal POSIX backslashes unless this is a Windows path.
-    const shellCwd = /^[a-z]:[\\/]/i.test(cwd) || cwd.startsWith("\\\\")
-      ? cwd.replace(/\\/g, "/") : cwd;
-    const quotedCwd = `'${shellCwd.replace(/'/g, "'\\''")}'`;
-    const outcome = await ctx.executeTool("bash", {
-      command: `cd -- ${quotedCwd} && ${command}`,
-      timeout: 600,
-    }, { signal });
-    const structured = outcome.result.structuredContent;
-    const fields = structured !== null && typeof structured === "object" && !Array.isArray(structured)
-      ? structured as Record<string, unknown> : undefined;
-    const exitCode = fields?.exit_code;
-    const text = outcome.result.content.filter(block => block.type === "text").map(block => block.text).join("\n");
-    const output = [...new Set([text, typeof fields?.output === "string" ? fields.output : ""].filter(Boolean))].join("\n");
-    const failed = outcome.isError || outcome.result.isError === true;
-    if (exitCode === 0 && !failed) return { ok: true, output };
-    const reason = typeof exitCode === "number" && Number.isInteger(exitCode)
-      ? `Workflow gate ${failed ? "failed or was denied" : "failed"} (bash exit_code=${exitCode}).`
-      : "Workflow gate failed: bash returned no verified numeric exit_code (tool unavailable, denied, or incomplete).";
-    return { ok: false, output: [reason, output].filter(Boolean).join("\n") };
-  } catch (error) {
-    return { ok: false, output: `Workflow gate could not execute safely: ${error instanceof Error ? error.message : String(error)}` };
-  }
 }
 
 function ownsRecord(record: AgentRecord | undefined, parentAgentId: string): record is AgentRecord {
@@ -169,8 +118,6 @@ export interface NestedSubagentTools extends Array<ToolDefinition> {
 /** Build child-safe orchestration tools scoped to one parent agent instance. */
 export function createNestedSubagentTools(context: NestedToolContext): NestedSubagentTools {
   const coordinator = new TaskCoordinator();
-  const workflows = new Map<string, WorkflowTask>();
-  const workflowRecords = new Map<string, AgentRecord>();
   const ownedChildren = new Set<string>();
   let installedSession: AgentSession | undefined;
   let releaseSession: (() => void) | undefined;
@@ -209,7 +156,9 @@ export function createNestedSubagentTools(context: NestedToolContext): NestedSub
     label: "Agent",
     description:
       "Launch a child-safe nested subagent for bounded delegated work. " +
-      "Only use agent types allowed by this parent agent; nesting is depth-limited.",
+      "Only use agent types allowed by this parent agent; nesting is depth-limited.\n\n" +
+      renderRoleGuide(availableIn(loadRegistry()), true),
+    promptGuidelines: [...ORCHESTRATION_GUIDELINES],
     parameters: Type.Object({
       prompt: Type.String({ description: "Self-contained task for the nested agent." }),
       description: Type.String({ description: "Short 3-5 word task description." }),
@@ -462,7 +411,7 @@ export function createNestedSubagentTools(context: NestedToolContext): NestedSub
     }),
     execute: async (_toolCallId, params, signal) => {
       if (closed) return textResult("Nested orchestration is closed.", true);
-      const record = workflowRecords.get(params.agent_id) ?? context.manager.getRecord(params.agent_id);
+      const record = context.manager.getRecord(params.agent_id);
       if (!ownsRecord(record, context.parentAgentId)) {
         return textResult(`Nested agent not found or not owned by this parent: "${params.agent_id}".`, true);
       }
@@ -540,137 +489,16 @@ export function createNestedSubagentTools(context: NestedToolContext): NestedSub
     },
   });
 
-  const workflowTool = defineTool({
-    name: NESTED_TOOL_NAMES[4],
-    label: "Nested Subagent Workflow",
-    description: "Run the existing deterministic workflow runtime, owned only by this agent. Requires explicit user opt-in to workflows. Uses the same agent allowlist and depth cap as Agent. Background runs join at this owner's next request; results are available via get_subagent_result. Scripts use export const meta={name,description}; agent(), parallel(), pipeline(), workflow(), log(), phase(), args and budget. Shell gates call this owner's bash via ctx.executeTool, enforcing its tool permissions and safety handlers.",
-    parameters: Type.Object({
-      script: Type.Optional(Type.String({ maxLength: MAX_SCRIPT_LENGTH })),
-      scriptPath: Type.Optional(Type.String()),
-      name: Type.Optional(Type.String()),
-      args: Type.Optional(Type.Any()),
-      resumeFromRunId: Type.Optional(Type.String({ pattern: "^wf_[a-z0-9-]{6,}$" })),
-      title: Type.Optional(Type.String()),
-      description: Type.Optional(Type.String()),
-      required: Type.Optional(Type.Boolean()),
-      independent_work: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 300 }), { maxItems: 8 })),
-    }),
-    execute: async (toolCallId, params, signal, _onUpdate, ctx) => {
-      if (closed || context.workflowsEnabled === false || context.allowedSubagents === false || context.depth >= context.maxSubagentDepth) {
-        return textResult("Nested workflow blocked by feature, delegation policy or depth limit.", true);
-      }
-      try {
-        validateAssignmentInput(assignmentInput(params));
-        const prior = params.resumeFromRunId === undefined ? undefined : workflows.get(params.resumeFromRunId);
-        if (params.resumeFromRunId && (!prior || prior.status === "running")) {
-          return textResult("Workflow resume target not found, still running, or not owned by this parent.", true);
-        }
-        const resolved = resolveWorkflowScript(
-          prior && params.script === undefined && params.scriptPath === undefined && params.name === undefined
-            ? { scriptPath: prior.scriptPath, script: prior.script } : params, ctx.cwd,
-        );
-        if (!resolved.ok) return textResult(resolved.message, true);
-        const meta = extractMeta(resolved.script).meta;
-        const id = workflowRunId();
-        let scriptPath: string | undefined;
-        let journalPath: string | undefined;
-        try {
-          // Child session id isolates persisted artifacts from the root and siblings.
-          const dir = sessionTaskDir(context.configCwd, ctx.sessionManager.getSessionId());
-          scriptPath = join(dir, `${id}.workflow.js`);
-          writeFileSync(scriptPath, resolved.script, "utf-8");
-          journalPath = join(dir, `${id}.workflow.jsonl`);
-        } catch { scriptPath = undefined; journalPath = undefined; }
-        const task = createWorkflowTask({
-          id, script: resolved.script, scriptPath: resolved.scriptPath ?? scriptPath,
-          args: params.args, meta, toolCallId, journalPath,
-          ...(prior?.journalPath ? { replay: readJournal(prior.journalPath), resumedFrom: prior.id } : {}),
-        });
-        workflows.set(id, task);
-        const record: AgentRecord = {
-          id, type: "workflow", description: meta.description, status: "running", runSettled: false,
-          parentAgentId: context.parentAgentId, depth: context.depth,
-          maxSubagentDepth: context.maxSubagentDepth, toolUses: 0, startedAt: Date.now(),
-          lifetimeUsage: { input: 0, output: 0, cacheWrite: 0 }, compactionCount: 0,
-          abortController: task.abortController,
-        };
-        workflowRecords.set(id, record);
-        register(record, params);
-        // Foreground tool cancellation follows the workflow, background cancellation
-        // follows the owner's lifetime instead (not a completed tool-call signal).
-        const forwardAbort = () => task.abortController.abort(signal?.reason);
-        const foreground = installedSession === undefined;
-        if (foreground) signal?.addEventListener("abort", forwardAbort, { once: true });
-        if (foreground && signal?.aborted) forwardAbort();
-        record.promise = (async () => {
-          try {
-            const result = await runWorkflow({
-              script: task.script, args: task.args, signal: task.abortController.signal,
-              host: createWorkflowHost({
-                pi: context.pi, ctx, manager: context.manager,
-                signal: task.abortController.signal, workflowId: id,
-                rootSessionId: context.manager.getRecord(context.parentAgentId)?.rootSessionId,
-                nested: {
-                  parentAgentId: context.parentAgentId, depth: context.depth,
-                  maxSubagentDepth: context.maxSubagentDepth, configCwd: context.configCwd,
-                  allowedSubagents: context.allowedSubagents, onAssistantUsage: accountUsage,
-                },
-                executeGate: context.executeWorkflowGate ?? ((command, cwd, gateSignal) => executeNestedWorkflowGate(ctx, command, cwd, gateSignal)),
-              }),
-              onProgress: entries => {
-                updateWorkflowProgressBatch(task, entries);
-                if (!closed) for (const entry of entries) {
-                  if (entry.type === "workflow_agent" && entry.recordId
-                    && ownsRecord(context.manager.getRecord(entry.recordId), context.parentAgentId)) ownedChildren.add(entry.recordId);
-                }
-              },
-              journal: {
-                ...(task.replay ? { entries: task.replay } : {}),
-                ...(journalPath ? { append: entry => appendJournal(journalPath!, entry) } : {}),
-              },
-            });
-            completeWorkflowTask(task, result);
-            record.status = result.status === "completed" ? "completed" : result.status === "killed" ? "stopped" : "error";
-          } catch (error) {
-            failWorkflowTask(task, error instanceof Error ? error.message : String(error));
-            record.status = "error";
-          } finally {
-            if (foreground) signal?.removeEventListener("abort", forwardAbort);
-            const failures = collapse(task.workflowProgress).agents.filter(agent => agent.state === "error");
-            const failureNote = failures.length
-              ? `Workflow script settled with ${failures.length} failed child call(s):\n${failures.slice(0, 6).map(agent => `${agent.label}: ${(agent.error ?? "Child failed").slice(0, 400)}`).join("\n")}\n\n`
-              : "";
-            record.result = failureNote + workflowResultText(task);
-            record.error = task.error;
-            record.runSettled = true;
-            record.completedAt = Date.now();
-            coordinator.changed();
-          }
-          return record.result!;
-        })();
-        if (foreground) {
-          await record.promise;
-          coordinator.consumeRecord(record);
-          return textResult(formatRecord(record, "inline"), record.status === "error");
-        }
-        return textResult(`Nested workflow "${meta.name}" started. Agent ID: ${id}\nThe next owner request waits for required results. Use get_subagent_result for targeted verification.`);
-      } catch (error) { return textResult(error instanceof Error ? error.message : String(error), true); }
-    },
-  });
-
   const dispose = () => {
     if (closed) return;
     closed = true;
     coordinator.dispose();
-    for (const task of workflows.values()) task.abortController.abort(new Error("Nested owner disposed"));
     for (const id of ownedChildren) {
       const record = context.manager.getRecord(id);
       if (ownsRecord(record, context.parentAgentId)
         && (record.status === "running" || record.status === "queued" || record.runSettled === false)) context.manager.abort(id);
     }
     ownedChildren.clear();
-    workflows.clear();
-    workflowRecords.clear();
     releaseSession?.();
     releaseSession = undefined;
     installedSession = undefined;
@@ -723,7 +551,6 @@ export function createNestedSubagentTools(context: NestedToolContext): NestedSub
       if (event.type === "message_start" && event.message.role === "user") coordinator.begin();
       if (event.type === "agent_settled") {
         coordinator.end();
-        for (const task of workflows.values()) if (task.status === "running") task.abortController.abort();
       }
     });
     // Observe admitted input, not preflight events which other extensions may refuse.
@@ -758,6 +585,6 @@ export function createNestedSubagentTools(context: NestedToolContext): NestedSub
     return dispose;
   };
   const tools = context.allowedSubagents === false || context.depth >= context.maxSubagentDepth
-    ? [] : [agentTool, resultTool, steerTool, tasksTool, ...(context.workflowsEnabled === false ? [] : [workflowTool])];
+    ? [] : [agentTool, resultTool, steerTool, tasksTool];
   return Object.assign(tools, { install, dispose });
 }

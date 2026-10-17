@@ -1,27 +1,28 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { resolveSource, sourceAbsolute, sourceRelative } from "./source-paths.ts";
 import type { BackupDecision, BackupManifest } from "./types.ts";
 /** Rewrite structured, known path fields only. Never rewrite chat text or scripts. */
-export async function remapStagedPaths(manifest: BackupManifest, stageDir: string, roots: Record<string, string>, decisions: BackupDecision[] = []): Promise<BackupManifest> {
+export async function remapStagedPaths(manifest: BackupManifest, stageDir: string, roots: Record<string, string>, decisions: BackupDecision[] = [], resourceBindings: [string, string][] = [], tolerateInvalid = false): Promise<BackupManifest> {
   const result = structuredClone(manifest);
-  const bindings = manifest.roots.filter(r => r.originalPath && roots[r.id]).map(r => [path.resolve(r.originalPath), path.resolve(roots[r.id])] as const).sort((a,b) => b[0].length - a[0].length);
+  const bindings = [...resourceBindings, ...manifest.roots.filter(r => r.originalPath && roots[r.id]).map(r => [resolveSource(r.originalPath), path.resolve(roots[r.id])] as [string, string])].sort((a,b) => b[0].length - a[0].length);
   const remap = (v: unknown) => {
-    if (typeof v !== "string" || !path.isAbsolute(v)) return v;
-    for (const [from,to] of bindings) { const rel = path.relative(from,v); if (rel === "" || rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel)) return path.join(to,rel); }
+    if (typeof v !== "string" || !sourceAbsolute(v)) return v;
+    for (const [from,to] of bindings) { const rel = sourceRelative(from,v); if (rel !== undefined) return path.join(to,...rel.split("/")); }
     return v;
   };
   for (const [index, e] of result.entries.entries()) {
     const file = path.join(stageDir, String(index)); if (e.size > 32 * 1024 ** 2) continue;
     let next: string | undefined;
-    if (["settings", "models", "auth"].includes(e.kind) && e.relativePath.endsWith(".json")) {
+    if ((["settings", "models", "auth"].includes(e.kind) || /(?:^|\/)mcp(?:-auth)?\.json$/.test(e.relativePath)) && e.relativePath.endsWith(".json")) {
       let value: Record<string, unknown>;
       try { value = JSON.parse(await fs.readFile(file, "utf8")) as Record<string, unknown>; }
-      catch { throw new Error("Invalid restored configuration JSON"); }
-      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid restored configuration object");
+      catch { if (!tolerateInvalid) throw new Error("Invalid restored configuration JSON"); result.resources.find(r=>r.id===e.resourceId)!.availability="unresolved"; continue; }
+      if (!value || typeof value !== "object" || Array.isArray(value)) { if (!tolerateInvalid) throw new Error("Invalid restored configuration object"); result.resources.find(r=>r.id===e.resourceId)!.availability="unresolved"; continue; }
       if (e.relativePath.endsWith("settings.json")) {
         const sourceRoot = manifest.roots.find(r => r.id === e.rootId)!;
-        const sourceBase = sourceRoot.kind === "project" ? path.join(sourceRoot.originalPath,".pi") : sourceRoot.originalPath;
+        const sourceBase = sourceRoot.kind === "project" ? resolveSource(sourceRoot.originalPath,".pi") : sourceRoot.originalPath;
         const consent = new Map(decisions.map(d => [d.resourceId,d]));
         let unresolvedReference = false;
         for (const key of ["extensions", "skills", "prompts", "themes"]) if (Array.isArray(value[key])) {
@@ -29,16 +30,16 @@ export async function remapStagedPaths(manifest: BackupManifest, stageDir: strin
             if (typeof item !== "string") { unresolvedReference=true; continue; }
             const raw=item.replace(/^[!+-]/,"");
             const fromHome=manifest.roots.find(r=>r.kind==="home")?.originalPath;
-            if (!sourceBase || /^[a-z]+:/i.test(raw) && !path.isAbsolute(raw) || raw.startsWith("~") && !fromHome) { unresolvedReference=true; continue; }
-            const original=path.resolve(sourceBase,raw.startsWith("~/") || raw.startsWith("~\\") ? path.join(fromHome!,raw.slice(2)) : raw);
-            const dependencies=manifest.resources.filter(r=>{const descriptor=manifest.roots.find(root=>root.id===r.rootId);if(!descriptor?.originalPath)return false;const candidate=path.resolve(descriptor.originalPath,r.relativePath);const rel=path.relative(candidate,original);return rel==="" || rel!==".." && !rel.startsWith(".."+path.sep) && !path.isAbsolute(rel);});
+            if (!sourceBase || /^[a-z]+:/i.test(raw) && !sourceAbsolute(raw) || raw.startsWith("~") && !fromHome) { unresolvedReference=true; continue; }
+            const original=resolveSource(sourceBase,raw.startsWith("~/") || raw.startsWith("~\\") ? resolveSource(fromHome!,raw.slice(2)) : raw);
+            const dependencies=manifest.resources.filter(r=>{const descriptor=manifest.roots.find(root=>root.id===r.rootId);if(!descriptor?.originalPath)return false;const candidate=resolveSource(descriptor.originalPath,r.relativePath);return sourceRelative(candidate,original)!==undefined;});
             if (!dependencies.length || dependencies.some(r=>consent.get(r.id)?.activation!=="enable" || !roots[r.rootId] || r.availability!=="offlineReady")) unresolvedReference=true;
           }
           value[key] = (value[key] as unknown[]).map(item => {
             if (typeof item !== "string") return item;
             const prefix=/^[!+-]/.test(item)?item[0]:"", raw=item.slice(prefix.length);
             const fromHome=manifest.roots.find(r=>r.kind==="home")?.originalPath;
-            const original=path.resolve(sourceBase,raw.startsWith("~/") || raw.startsWith("~\\") ? path.join(fromHome??sourceBase,raw.slice(2)) : raw);
+            const original=resolveSource(sourceBase,raw.startsWith("~/") || raw.startsWith("~\\") ? resolveSource(fromHome??sourceBase,raw.slice(2)) : raw);
             return prefix + String(remap(original));
           });
         }
@@ -53,15 +54,14 @@ export async function remapStagedPaths(manifest: BackupManifest, stageDir: strin
             const originalSource=typeof p === "string" ? p : p && typeof p === "object" ? (p as Record<string,unknown>).source : undefined;
             const captured=manifest.resources.find(r=>{
               const descriptor=manifest.roots.find(root=>root.id===r.rootId), origin=descriptor?.originalPath;
-              const rel=origin&&sourceBase?path.relative(sourceBase,origin):"..";
-              const scoped=rel!==".." && !rel.startsWith(".."+path.sep) && !path.isAbsolute(rel);
+              const scoped=Boolean(origin&&sourceBase&&sourceRelative(sourceBase,origin)!==undefined);
               return typeof originalSource === "string" && scoped && r.kind!=="package" && r.source===originalSource && r.availability==="offlineReady" && roots[r.rootId] && consent.get(r.id)?.activation==="enable";
             });
             if (typeof originalSource !== "string") { unresolvedPackage=true; return p; }
             const remote=/^(?:npm:|git:|https?:|github:|git@)/.test(originalSource);
             const fromHome=manifest.roots.find(root=>root.kind==="home")?.originalPath;
-            const originalLocal=remote?undefined:path.resolve(sourceBase,originalSource.startsWith("~/")||originalSource.startsWith("~\\")?path.join(fromHome??sourceBase,originalSource.slice(2)):originalSource);
-            const localResource=originalLocal?manifest.resources.find(resource=>{const descriptor=manifest.roots.find(root=>root.id===resource.rootId);if(!descriptor?.originalPath)return false;const base=path.resolve(descriptor.originalPath,resource.relativePath),rel=path.relative(base,originalLocal);return resource.kind!=="package" && (rel==="" || rel!==".." && !rel.startsWith(".."+path.sep) && !path.isAbsolute(rel));}):undefined;
+            const originalLocal=remote?undefined:resolveSource(sourceBase,originalSource.startsWith("~/")||originalSource.startsWith("~\\")?resolveSource(fromHome??sourceBase,originalSource.slice(2)):originalSource);
+            const localResource=originalLocal?manifest.resources.find(resource=>{const descriptor=manifest.roots.find(root=>root.id===resource.rootId);if(!descriptor?.originalPath)return false;const base=resolveSource(descriptor.originalPath,resource.relativePath);return resource.kind!=="package" && sourceRelative(base,originalLocal)!==undefined;}):undefined;
             const approvedLocal=localResource && roots[localResource.rootId] && consent.get(localResource.id)?.activation==="enable" && localResource.availability==="offlineReady";
             if (!remote && !approvedLocal) unresolvedPackage=true;
             const source=captured ? path.join(roots[captured.rootId],captured.relativePath) : originalLocal ? remap(originalLocal) : originalSource;
@@ -74,7 +74,12 @@ export async function remapStagedPaths(manifest: BackupManifest, stageDir: strin
           }
         }
       }
-      next = JSON.stringify(value);
+      const rewriteKnown = (item: unknown): unknown => {
+        if (Array.isArray(item)) return item.map(rewriteKnown);
+        if (!item || typeof item !== "object") return item;
+        return Object.fromEntries(Object.entries(item).map(([key, v]) => [key, ["cwd", "path", "baseDir", "command"].includes(key) ? remap(v) : ["args", "arguments"].includes(key) && Array.isArray(v) ? v.map(remap) : rewriteKnown(v)]));
+      };
+      next = JSON.stringify(rewriteKnown(value));
     } else if (e.kind === "session" && e.relativePath.endsWith(".jsonl")) {
       const lines = (await fs.readFile(file, "utf8")).split("\n"); let changed = false;
       for (let i=0;i<lines.length;i++) {

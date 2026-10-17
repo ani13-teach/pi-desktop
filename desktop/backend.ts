@@ -11,6 +11,8 @@ import type { RouterRequest } from "../services/http-router";
 import { killTerminal } from "../lib/terminal-manager";
 import { stopNpxProcesses } from "../lib/npx";
 import { configureOutboundNetworking, handleProxyMessage } from "./system-proxy";
+import { activateBackupRuntime, backupRuntimeBusy, BackupMaintenanceBarrier } from "./backup-runtime";
+import type { ParamsOf } from "../shared/contract";
 
 // Outbound networking is configured before the routes are loaded, because a
 // route module may hold settings that were read at import time. Loading them
@@ -25,6 +27,7 @@ const AGENT_DIR = await import("../lib/session-reader").then((m) => m.getAgentDi
 
 type PendingRequest = {
   controller: AbortController;
+  mutating: boolean;
   reader?: ReadableStreamDefaultReader<Uint8Array>;
   pendingRead?: Promise<ReadableStreamReadResult<Uint8Array>>;
   timer?: NodeJS.Timeout;
@@ -33,10 +36,20 @@ type PendingRequest = {
 // Register before entering the route, so cancellation also covers a handler
 // that has not returned response headers yet.
 const requests = new Map<string, PendingRequest>();
+const maintenance = new BackupMaintenanceBarrier();
 const STREAM_IDLE_MS = 5 * 60 * 1000;
 let shutdownPromise: Promise<{ closed: boolean }> | undefined;
+let activatingBackup = false;
+const runtimeBusy = () => maintenance.busy || activatingBackup || [...requests.values()].some(entry => entry.mutating || !entry.reader) || backupRuntimeBusy(
+  globalThis.__piSessions?.values() ?? [], globalThis.__piWebTerminals?.size ?? 0,
+  globalThis.__piStartLocks?.size ?? 0,
+);
 
-async function disposeRequest(id: string): Promise<void> {
+function disposeRequest(id: string): Promise<void> {
+  return maintenance.track(() => disposeRequestTransport(id));
+}
+
+async function disposeRequestTransport(id: string): Promise<void> {
   const entry = requests.get(id);
   if (!entry) return;
   requests.delete(id);
@@ -67,17 +80,24 @@ export type BackendRequest = {
   streamId?: string;
 };
 
-async function request(input: BackendRequest) {
+function request(input: BackendRequest) {
+  maintenance.assertOpen();
+  // Keep the full request alive independently of the cancellable transport map.
+  return maintenance.track(() => runRequest(input));
+}
+
+async function runRequest(input: BackendRequest) {
   if (shutdownPromise) throw new Error("backend is shutting down");
   const id = input.streamId ?? randomUUID();
   if (requests.has(id)) throw new Error(`Request ${id} is already open`);
-  const entry: PendingRequest = { controller: new AbortController() };
+  const entry: PendingRequest = { controller: new AbortController(), mutating: !["GET", "HEAD", "OPTIONS"].includes(input.method.toUpperCase()) };
   requests.set(id, entry);
   renewLease(id, entry, 120_000);
   let streamed = false;
   try {
     const params: RouterRequest = { ...input, signal: entry.controller.signal };
-    const result = await handleRequest(params);
+    // A route may ignore abort while awaiting a body, SDK startup or disk work.
+    const result = await maintenance.track(() => handleRequest(params));
     if (result.kind === "stream") {
       entry.reader = result.body.getReader();
       if (entry.controller.signal.aborted || !input.streamId) {
@@ -105,7 +125,12 @@ async function request(input: BackendRequest) {
   }
 }
 
-async function pullStream(id: string): Promise<{ done: boolean; chunkBase64?: string }> {
+function pullStream(id: string): Promise<{ done: boolean; chunkBase64?: string }> {
+  maintenance.assertOpen();
+  return maintenance.track(() => readStream(id));
+}
+
+async function readStream(id: string): Promise<{ done: boolean; chunkBase64?: string }> {
   const entry = requests.get(id);
   if (!entry?.reader) return { done: true };
   // Keep a lease even while read() is pending. A window that disappears must
@@ -138,18 +163,30 @@ async function pullStream(id: string): Promise<{ done: boolean; chunkBase64?: st
 
 function shutdown(): Promise<{ closed: boolean }> {
   if (shutdownPromise) return shutdownPromise;
-  // stopNpxProcesses seals its launch gate synchronously, before any cleanup awaits.
-  const npxClosing = stopNpxProcesses();
+  maintenance.seal();
+  // Both admission gates close synchronously, before cleanup or drain awaits.
+  const closing = Promise.allSettled([
+    stopNpxProcesses(), ...[...requests.keys()].map((id) => disposeRequest(id)),
+  ]);
   shutdownPromise = (async () => {
-    const closing = [...requests.keys()].map((id) => Promise.resolve().then(() => disposeRequest(id)));
-    const terminals = [...(globalThis.__piWebTerminals?.keys() ?? [])];
-    const sessions = [...(globalThis.__piSessions?.values() ?? [])];
-    const results = await Promise.allSettled([
-      npxClosing,
-      ...closing,
-      ...terminals.map((id) => Promise.resolve().then(() => killTerminal(id, true))),
-      ...sessions.map((session) => Promise.resolve().then(() => session.shutdown())),
-    ]);
+    const results: PromiseSettledResult<unknown>[] = await closing;
+    const cleanedSessions = new Set<unknown>(), cleanedTerminals = new Set<string>();
+    for (;;) {
+      // Abort does not prove a route ended. A cancelled route can still finish
+      // starting a session; enumerate only after that work has actually settled.
+      await maintenance.waitUntilSettled();
+      const starting = [...(globalThis.__piStartLocks?.values() ?? [])];
+      if (starting.length) { await Promise.allSettled(starting); continue; }
+      const terminals = [...(globalThis.__piWebTerminals?.keys() ?? [])].filter(id => !cleanedTerminals.has(id));
+      const sessions = [...(globalThis.__piSessions?.values() ?? [])].filter(session => !cleanedSessions.has(session));
+      if (!terminals.length && !sessions.length) break;
+      terminals.forEach(id => cleanedTerminals.add(id));
+      sessions.forEach(session => cleanedSessions.add(session));
+      results.push(...await Promise.allSettled([
+        ...terminals.map((id) => Promise.resolve().then(() => killTerminal(id, true))),
+        ...sessions.map((session) => Promise.resolve().then(() => session.shutdown())),
+      ]));
+    }
     const failures = results.filter((result) => result.status === "rejected");
     for (const failure of failures) console.error("[backend] shutdown cleanup failed:", failure.reason);
     return { closed: failures.length === 0 };
@@ -168,15 +205,18 @@ const handlers: Record<string, Handler> = {
     cwd: process.cwd(),
   }),
 
-  "npx.probe": async () => {
-    const { runNpx } = await import("../lib/npx");
-    try {
-      const { stdout, stderr } = await runNpx(["--version"], { timeout: 30_000 });
-      const version = `${stdout}${stderr}`.trim().split("\n").pop() ?? "";
-      return version ? { ok: true, version } : { ok: false, error: "npx produced no output" };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
-    }
+  "npx.probe": () => {
+    maintenance.assertOpen();
+    return maintenance.track(async () => {
+      const { runNpx } = await import("../lib/npx");
+      try {
+        const { stdout, stderr } = await runNpx(["--version"], { timeout: 30_000 });
+        const version = `${stdout}${stderr}`.trim().split("\n").pop() ?? "";
+        return version ? { ok: true, version } : { ok: false, error: "npx produced no output" };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    });
   },
 
   "http.request": request,
@@ -186,10 +226,17 @@ const handlers: Record<string, Handler> = {
     return loadedBackupResources(globalThis.__piSessions?.values() ?? []);
   },
 
-  "backup.status": () => ({
-    busy: Boolean([...(globalThis.__piSessions?.values() ?? [])].some((session) => session.isRunning())
-      || [...(globalThis.__piWebTerminals?.keys() ?? [])].length),
-  }),
+  "backup.activate": async (params: ParamsOf<"backup.activate">) => {
+    maintenance.assertOpen();
+    if (runtimeBusy()) throw new Error("Backend resources are busy.");
+    activatingBackup = true;
+    try { return await maintenance.track(() => activateBackupRuntime(params)); }
+    finally { activatingBackup = false; }
+  },
+
+  "backup.status": () => ({ busy: runtimeBusy() }),
+
+  "backup.quiesce": () => maintenance.quiesce(runtimeBusy),
 
   "http.pull": (params: { streamId: string }) => pullStream(params.streamId),
 

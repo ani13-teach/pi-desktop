@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { BACKUP_RESTORED_EVENT } from "../shared/backup-preferences.ts";
 
 export const CHAT_CONTENT_WIDTH_DEFAULT = 820;
 export const CHAT_CONTENT_WIDTH_MIN = 820;
@@ -61,9 +62,22 @@ function getSnapshot(): ChatAppearance {
   return appearance;
 }
 
+function syncStoredAppearance(): void {
+  appearance = null;
+  getSnapshot();
+  listeners.forEach((listener) => listener());
+}
+
 function subscribe(listener: () => void): () => void {
+  if (listeners.size === 0) {
+    window.addEventListener(BACKUP_RESTORED_EVENT, syncStoredAppearance);
+    syncStoredAppearance();
+  }
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) window.removeEventListener(BACKUP_RESTORED_EVENT, syncStoredAppearance);
+  };
 }
 
 function setPreference(key: keyof ChatAppearance, value: number): void {

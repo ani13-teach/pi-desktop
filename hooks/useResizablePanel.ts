@@ -10,6 +10,7 @@ import {
   type PointerEvent,
 } from "react";
 import { clampPanelWidth } from "@/lib/panel-layout";
+import { BACKUP_RESTORED_EVENT } from "@/shared/backup-preferences";
 
 interface DragState {
   pointerId: number;
@@ -220,6 +221,25 @@ export function useResizablePanel(options: UseResizablePanelOptions) {
       writeStoredWidth(storageKey, restoredWidth);
     }
   }, [commitWidth, defaultWidth, getDefaultWidth, storageKey]);
+
+  useEffect(() => {
+    const syncStoredWidth = () => {
+      const drag = dragRef.current;
+      if (drag) {
+        dragRef.current = null;
+        restoreBodyState(drag);
+        setIsResizing(false);
+        try {
+          if (drag.target.hasPointerCapture(drag.pointerId)) drag.target.releasePointerCapture(drag.pointerId);
+        } catch {
+          // Capture may have already been released by the browser.
+        }
+      }
+      commitWidth(readStoredWidth(storageKey) ?? getDefaultWidth?.() ?? defaultWidth, { persist: false });
+    };
+    window.addEventListener(BACKUP_RESTORED_EVENT, syncStoredWidth);
+    return () => window.removeEventListener(BACKUP_RESTORED_EVENT, syncStoredWidth);
+  }, [commitWidth, defaultWidth, getDefaultWidth, restoreBodyState, storageKey]);
 
   useEffect(() => {
     if (!restoredRef.current) return;

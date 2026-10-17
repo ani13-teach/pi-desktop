@@ -201,6 +201,7 @@ export async function GET(req: Request) {
       global: { values: globalValues, error: state.global.error },
       project: { values: projectValues, error: state.project.error },
       effective: effectiveSummary(state.effective),
+      globalEffective: effectiveSummary(loadEffectiveConfigWithDiagnostics(cwd, false, resolvePaths(cwd).globalPath).config),
       sources: Object.fromEntries(
         [...MANAGED_KEYS].map((key) => [key, sourceOf(key, projectValues, globalValues)]),
       ),
@@ -385,6 +386,7 @@ export async function PUT(req: Request) {
       global: { values: globalValues, error: state.global.error },
       project: { values: projectValues, error: state.project.error },
       effective: effectiveSummary(state.effective),
+      globalEffective: effectiveSummary(loadEffectiveConfigWithDiagnostics(cwd, false, resolvePaths(cwd).globalPath).config),
       sources: Object.fromEntries(
         [...MANAGED_KEYS].map((key) => [key, sourceOf(key, projectValues, globalValues)]),
       ),

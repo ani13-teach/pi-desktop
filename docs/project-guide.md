@@ -3,7 +3,7 @@
 本指南描述当前仓库的实际实现，不把规划当成功能，也不把历史测试当成本次通过。
 功能细节见 [README](../README.md)，历次证据见 [REVIEW-FIXES](../REVIEW-FIXES.md)，备份说明见 [备份文档](backup-plan.md)，授权模型说明见 [白名单与上下文管理](auth-model-management.md)。
 
-当前源码版本：`0.2.11`；Pi 内核保持 `1.1.0`。安装包版本与验证记录以 README 的「最新安装包」为准。
+当前工作树版本：`0.2.13`；Pi 内核保持 `1.1.0`。GitHub 已发布该版安装包与校验文件，本地源码改动尚未提交或推送。下载入口和发布验收记录见 README 的「最新安装包」。
 
 ## 项目是什么
 
@@ -23,8 +23,8 @@ Pi Desktop 把 pi coding agent 和 pi-web 界面装进 Windows 桌面应用，�
 | 工具 | 要求与用途 |
 |---|---|
 | Windows | 当前支持/验收的平台为 x64 Windows；其他平台未交付验证 |
-| Node.js | 采用 Node 24；后台构建目标为 `node24`，本次文档核查环境为24.16.0 |
-| npm | 采用 npm 11；本次环境为11.13.0，随包 npm 由构建机复制而来 |
+| Node.js | 采用 Node 24；后台构建目标为 `node24`，0.2.13 构建环境为24.18.0 |
+| npm | 采用 npm 11；0.2.13 构建环境为11.16.0，随包 npm 由构建机复制而来 |
 | Git | 源码管理和应用 Git 功能；worktree 子代理也依赖 Git |
 | Git Bash / PowerShell | 执行开发命令；本文的环境变量示例使用 Git Bash |
 | Electron | 由项目开发依赖提供，当前锁定44.4.2，不需要另装全局 Electron |
@@ -121,7 +121,7 @@ SDK 与 `node-pty` 等运行依赖保持外部加载；打包时 `node_modules`�
 | 自动模式 | `A/extensions/pi-automode/config.json`、`P/.pi/automode.local.json` | 共用 CLI 配置；项目配置需满足信任规则 |
 | 会话列表索引 | `A/pi-web-session-index.json` | 派生缓存，不代替原始会话 |
 | 界面偏好/模型收藏 | Electron profile 中 `pi-app://app` 的 localStorage | 不是 `A/settings.json`，也不跨电脑自动同步 |
-| 恢复隔离区 | `A/backup-imports/<批次>/` | 解密后的配置/凭据仍敏感，人工审阅后迁移 |
+| 恢复事务 | `A/.backup-transactions/<id>/journal.json`、目标同卷 `.pi-backup-<id>-<index>/` | 操作期间的私有事务数据；启动时自动恢复或回滚，不是人工迁移用的长期隔离区 |
 
 Electron profile 按运行时 `app.getPath("userData")` 及 `--user-data-dir` 决定；不要猜安装版的具体目录，也不要随意删除整个 profile。
 单实例锁绑定窗口 profile。隔离窗口 profile **不会**隔离 `A`、项目文件或模型费用。
@@ -174,6 +174,7 @@ Electron profile 按运行时 `app.getPath("userData")` 及 `--user-data-dir` �
 `test:*:packaged` 表示三个实际命令：`test:window:packaged`、`test:chat:packaged`、`test:resilience:packaged`，不是可以直接执行的通配命令。
 测试数量会变化，用 `node scripts/run-web-tests.mjs --list` 核对当前收集范围。
 备份定向回归入口为 `npm run test:backup`，真实隔离窗口入口为 `npm run test:backup:window`，综合串行隔离验收为 `npm run test:isolated`；都使用合成目录/凭据，不是个人备份操作。
+`node scripts/test-backup-ui.mjs` 独立渲染备份组件，用合成桥检查明细折叠、阶段进度、键盘操作和宽窄屏布局；需要已有界面样式构建，不读取真实备份或执行真实恢复。
 
 用户应用开着时，Git Bash 可以独立窗口 profile 运行检查：
 
@@ -192,19 +193,21 @@ PI_DESKTOP_SMOKE_USERDATA="$TEMP/pi-desktop-window-check" npm run test:window
 ### 使用步骤
 
 1. 停止活动会话、终端和后台任务，关闭可能同时写文件的外部 CLI。
-2. 可用系统目录对话框选择多个项目；只包含其 Pi 配置和工具，不包含业务源码。不选项目仍备份全局环境、记忆和全部已落盘会话。
-3. 扫描并审阅资源、大小、缺项和依赖警告，解决阻断项，确认警告，再输入并确认8—1024字符密码。
+2. 可用系统目录对话框选择多个项目；只包含其 Pi 配置和工具，不包含项目源码或项目说明。不选项目仍备份已识别的全局工具、设置和凭据；新备份不包含会话历史或记忆。
+3. 扫描并展开资源明细，审阅大小、缺项和依赖警告，解决阻断项，确认警告，再输入并确认8—1024字符密码。资源明细默认折叠，数量、阻断项和确认框保持可见。
 4. 保存为未占用的 `.pibak`；直接写密文并通过原生不覆盖移动发布，不依赖硬链接。不要将档案放入实际收集的资源内部。
-5. 恢复先选文件、再输入密码；全部认证后显示预览。项目/外部/会话工作区通过原生目录选择映射，原绝对路径不自动授权。
+5. 恢复先选文件、再输入密码；完成档案认证后进入“检查恢复目标”，目标检查完成后显示预览。项目和外部资源通过原生目录选择映射，原绝对路径不自动授权；旧档若含会话，其工作区也需映射。
 6. 按资源保留当前或替换归档条目；明确确认设置、模型和凭据生效，独立批准可执行内容/安全策略。保留范围外文件及目标独有内容；不智能合并配置。
-7. 未批准、未映射、依赖未齐的内容暂缓并报告；以后重新选原档案输密码恢复，不建长期隔离库。完成后重载后台和界面。
+7. 未批准、未映射、依赖未齐的内容暂缓并报告；以后重新选原档案输密码恢复，不建长期隔离库。完成后重载后台和界面。导出及恢复结果的“查看明细”默认收起，结果数量及完成后的操作提示保持可见。
 
 扫描、导出和恢复期间后台暂停。操作令牌/短期 key 绑定窗口，十分钟过期，取消、导航及销毁时清理；密码不持久化。
 
 ### 当前包含与限制
 
-- 完整已保存设置/模型/认证、Skill及资产、用户扩展/Agent/工作流/提示词/主题、内置 Agent 用户修改及删除记录、全局/项目记忆、已落盘原始会话、已知 UI 偏好与锁文件。
-- 汇合标准目录、配置声明和已有加载快照；授权链接收集真实内容，限制边界并防环。祖先指令/skills 只在已识别 Git 所属边界内发现。
+- 已保存设置/模型/认证、Skill及资产、用户扩展/Agent/工作流/提示词/主题、全局已知工具指令、内置 Agent 用户修改及删除记录、已知 UI 偏好与锁文件。
+- 新导出排除会话历史、记忆、项目源码及项目说明；工具自身的说明、代码和必要资产保留。标准目录、配置声明、加载快照及链接指向历史目录时同样排除。
+- 汇合标准目录、配置声明和已有加载快照；授权链接收集真实内容，限制边界并防环。选中项目的祖先共享 `.agents/skills` 仅在已识别 Git 所属边界内发现，不向主目录或磁盘根无限扩展。
+- 旧备份的会话、记忆等内容仍按预览兼容恢复；恢复目标文件在每次规划内只读取一次内容和权限，保留枚举前后变化检查、目标独有文件检查和提交前指纹复验。
 - 保留能找到的 npm/Git 工具源、本地修改和版本/commit。自包含包可经映射/批准作为本地来源恢复；依赖不齐时明确报告，不在导入中联网安装。设置不能间接启用未批准工具。
 - 不包含程序本体、SDK/Electron、未修改内置实现、业务源码、依赖树、缓存/日志/临时文件、旧信任、运行任务/草稿、环境变量及不明第三方存储。不会恢复聊天引用的业务附件。
 - 只导出 `PIDESK02` / v2：scrypt + 单次 AES-256-GCM，清单与内容一起加密。v1只读兼容；未知格式或不匹配的项目 SDK 版本拒绝恢复。密码丢失无法找回。
@@ -215,14 +218,16 @@ PI_DESKTOP_SMOKE_USERDATA="$TEMP/pi-desktop-window-check" npm run test:window
 ## 打包、交付与版本管理
 
 ```bash
-npm run package                  # 构建、复制 npm、生成 Windows x64 NSIS 安装包
+npm run package -- --config.electronDist=node_modules/electron/dist
+                                 # 构建、复制 npm、用本机 Electron 生成 Windows x64 NSIS 安装包
 npm run test:window:packaged      # 必跑：仓库外隔离副本
 npm run test:chat:packaged        # 有模型时补真实聊天
 npm run test:resilience:packaged  # 有模型时补刷新/崩溃恢复
 ```
 
-- 默认输出：`release/Pi Desktop Setup <版本>.exe` 与 `release/win-unpacked/`；`package:dir` 仅生成免安装目录。0.2.11 发布包使用独立输出目录 `release/github-0.2.11/`，保留旧包；测试时通过 `--binary` 指向其 `win-unpacked/Pi Desktop.exe`。
-- 不要在仓库内直接测打包目录，否则缺失依赖可能被仓库的 `node_modules` 补齐而假通过；隔离测试日志需有 `isolated copy:`。
+- 安装包优先使用本机已有的 Electron 文件，能不下载就不下载。先检查 `node_modules/electron/dist` 及本机缓存；本机 Electron 必须完整，且版本、平台、架构与锁文件及打包目标一致。使用其他本机目录时替换上述 `electronDist` 路径；只有本机文件和缓存缺失或不可用时才下载所需文件，不重复下载或擅自升级 Electron。
+- 默认输出：`release/Pi Desktop Setup <版本>.exe` 与 `release/win-unpacked/`；`package:dir` 仅生成免安装目录。0.2.13 使用独立目录 `release/latest-0.2.13-backup-speed/`，保留旧包；测试时通过 `--binary` 指向该目录中的 `win-unpacked/Pi Desktop.exe`，默认 `test:*:packaged` 不会自动选取这个目录。
+- 不要在仓库内直接测打包目录，否则缺失依赖可能被仓库的 `node_modules` 补齐而假通过；隔离测试日志需有 `isolated copy:`，隔离目录的全部祖先也不能存在 `node_modules`。
 - 核对包版本、生成时间、大小及 SHA-256；记录测试真实退出码。`latest.yml`、blockmap 不代表已接自动更新。
 - 新源码需要重新出包时按项目约定只将 patch 加1，同步 package.json 和锁文件，重试同一源码不再升号；授权不扩大为提交/标签/安装/发布/推送。
 - 安装前从托盘完全退出旧版；只隐藏窗口不够。不在用户使用时覆盖 `%LOCALAPPDATA%/Programs/Pi Desktop`。
@@ -241,6 +246,7 @@ npm run test:resilience:packaged  # 有模型时补刷新/崩溃恢复
 | GPT/渠道连不上 | 环境变量代理优先级、系统代理、渠道可达性；SOCKS5 当前不支持 |
 | 技能搜索可用但安装失败 | 系统 Node/npm 是否可用、外部网络、权限和60秒安装路由超时 |
 | 备份提示失败/不可用 | 活动会话或终端是否关闭、令牌过期、源变化、密码/文件名/大小/文件系统限制 |
+| 验证文件达到总数后仍在等待 | 是否已进入“检查恢复目标”；档案验证和目标检查是两个阶段，目标文件数量、磁盘及权限读取会影响耗时 |
 | 恢复成功但模型/插件没生效 | 查看暂缓、启用确认、映射或依赖提示；未批准内容仍留在原加密档案，重新选档输密码恢复 |
 | 崩溃恢复后草稿消失 | 自动重启成功会重载页面；未发送草稿保护暂缓，不是备份能恢复的内容 |
 

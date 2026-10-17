@@ -1,6 +1,16 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
+import { BACKUP_RESTORED_EVENT } from "@/shared/backup-preferences";
+
+function readSoundEnabled(): boolean {
+  try {
+    const stored = window.localStorage.getItem("pi-sound-enabled");
+    return stored === null ? true : stored === "true";
+  } catch {
+    return true;
+  }
+}
 
 function playTone(ctx: AudioContext) {
   const now = ctx.currentTime;
@@ -22,14 +32,19 @@ function playTone(ctx: AudioContext) {
 }
 
 export function useAudio() {
-  const [enabled, setEnabled] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    const stored = localStorage.getItem("pi-sound-enabled");
-    return stored === null ? true : stored === "true";
-  });
+  const [enabled, setEnabled] = useState<boolean>(readSoundEnabled);
 
   const enabledRef = useRef(enabled);
   useEffect(() => { enabledRef.current = enabled; }, [enabled]);
+  useEffect(() => {
+    const syncSound = () => {
+      const next = readSoundEnabled();
+      enabledRef.current = next;
+      setEnabled(next);
+    };
+    window.addEventListener(BACKUP_RESTORED_EVENT, syncSound);
+    return () => window.removeEventListener(BACKUP_RESTORED_EVENT, syncSound);
+  }, []);
 
   // Reuse a single AudioContext so it can be resumed if the browser
   // autoplay policy suspends it (contexts created outside user gestures

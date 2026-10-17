@@ -1,0 +1,152 @@
+.settings-dialog-backdrop {
+  padding: 24px;
+  background: rgb(15 23 42 / 42%);
+}
+
+.settings-dialog-surface {
+  width: 1320px;
+  max-width: 100%;
+  height: 900px;
+  max-height: calc(100dvh - 48px);
+  border-radius: 12px;
+  background: var(--bg-panel);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 22%);
+}
+
+.settings-dialog-header {
+  min-height: 72px;
+  padding: 0 64px 0 28px;
+  background: var(--bg);
+}
+
+.settings-dialog-title { font-size: 22px; font-weight: 650; }
+.settings-section-tabs { flex: 1; height: 72px; margin-left: 40px; gap: 6px; scrollbar-width: thin; }
+.settings-section-tab { flex: 0 0 auto; width: auto; padding: 0 14px; gap: 9px; font-size: 14px; font-family: inherit; }
+.settings-section-tab .settings-section-icon { width: 20px; height: 20px; }
+.settings-section-tab::after { bottom: 0; width: calc(100% - 20px); height: 3px; }
+.settings-section-tab[aria-current="page"] { color: var(--accent); }
+.settings-section-tab:focus-visible,
+.settings-section-tab:focus-visible[aria-current="page"] { outline: 2px solid var(--accent); outline-offset: -5px; border-radius: 8px; }
+.settings-dialog-close { top: 20px; right: 22px; width: 32px; height: 32px; }
+.settings-dialog-close:disabled { opacity: .4; cursor: wait; }
+.settings-dialog-main { background: var(--bg-panel); }
+.settings-section-host[hidden] { display: none !important; }
+.settings-section-host:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; }
+
+.settings-dialog-surface .config-panel-surface { background: var(--bg-panel); }
+.settings-dialog-surface .config-sidebar { background: var(--bg-panel); }
+.settings-dialog-surface .config-sidebar-item[aria-current="page"] { background: color-mix(in srgb, var(--accent) 9%, var(--bg)); color: var(--accent); }
+.settings-dialog-surface .models-settings .config-detail,
+.settings-dialog-surface .agents-settings .config-detail { background: var(--bg); }
+.settings-dialog-surface .config-detail { scrollbar-gutter: stable; }
+.settings-dialog-surface .config-button { min-height: 38px; border-radius: 7px; font-size: 14px; }
+.settings-dialog-surface .config-button-default { height: 40px; padding-inline: 18px; }
+.settings-dialog-surface .config-button-small { height: 36px; padding-inline: 12px; }
+.settings-dialog-surface .config-footer { min-height: 72px; gap: 16px; padding: 14px 24px; background: var(--bg); }
+.settings-dialog-surface .config-footer-status { font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+.settings-dialog-surface .config-footer-actions { gap: 12px; }
+.settings-dialog-surface .config-switch { width: 46px; height: 26px; border-radius: 14px; }
+.settings-dialog-surface .config-switch-knob { width: 20px; height: 20px; top: 2px; left: 2px; }
+.settings-dialog-surface .config-switch[aria-checked="true"] .config-switch-knob { transform: translateX(20px); background: var(--accent-contrast); }
+.settings-dialog-surface .config-button:focus-visible,
+.settings-dialog-surface .config-close-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.settings-general.general-settings-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.general-settings-scroll { flex: 1; min-height: 0; padding: 24px; overflow-y: auto; scrollbar-gutter: stable; }
+.general-settings-content { display: flex; flex-direction: column; gap: 20px; max-width: 1240px; margin: 0 auto; }
+.general-settings-fields { display: flex; flex-direction: column; gap: 20px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.general-card { min-width: 0; padding: 24px; border: 1px solid color-mix(in srgb, var(--border) 55%, transparent); border-radius: 9px; background: var(--bg); }
+.general-settings-page .settings-general-section,
+.general-settings-page .settings-general-section:first-of-type { margin: 0; }
+.general-card-heading { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 20px; }
+.general-card-heading > svg { flex-shrink: 0; margin-top: 1px; color: var(--text-muted); }
+.general-card-heading > div { min-width: 0; }
+.general-settings-page .settings-general-heading { margin: 0; font-size: 18px; font-weight: 650; line-height: 1.4; }
+.general-settings-page .settings-general-description { margin: 6px 0 0; font-size: 13px; line-height: 1.6; color: var(--text-muted); }
+.general-settings-page .settings-theme-options { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; max-width: none; padding: 0; }
+.general-settings-page .settings-theme-option { justify-content: flex-start; gap: 12px; min-height: 92px; padding: 18px 14px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); }
+.general-settings-page .settings-theme-option > svg { flex-shrink: 0; width: 24px; height: 24px; }
+.general-settings-page .settings-theme-option:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--bg)); box-shadow: 0 0 0 1px var(--accent); color: var(--accent); }
+.general-settings-page .settings-theme-option:has(input:disabled) { cursor: wait; }
+.general-theme-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.general-settings-page .settings-theme-option-label { font-size: 14px; font-weight: 600; }
+.general-theme-hint { color: var(--text-muted); font-size: 12px; font-weight: 400; line-height: 1.5; }
+.general-theme-check { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--accent); color: var(--accent-contrast); font-size: 11px; }
+.general-settings-page .settings-chat-options { max-width: none; gap: 12px; }
+.general-setting-row { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 1.2fr); align-items: center; gap: 24px; min-height: 58px; }
+.general-setting-copy { min-width: 0; font-weight: 500; line-height: 1.5; }
+.general-setting-copy p { margin: 4px 0 0; color: var(--text-muted); font-size: 13px; font-weight: 400; line-height: 1.5; }
+.general-setting-control { display: flex; align-items: center; justify-content: flex-end; gap: 20px; min-width: 0; }
+.general-setting-control output { flex-shrink: 0; min-width: 58px; color: var(--text-muted); text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+.general-setting-control input[type="range"] { flex: 1; min-width: 0; width: 100%; height: 6px; margin: 12px 0; border-radius: 6px; appearance: none; background: linear-gradient(to right, var(--accent) 0 var(--range-progress), var(--border) var(--range-progress) 100%); cursor: pointer; }
+.general-setting-control input[type="range"]::-webkit-slider-thumb { width: 20px; height: 20px; border: 2px solid var(--bg); border-radius: 50%; appearance: none; background: var(--accent); box-shadow: 0 1px 5px rgb(0 0 0 / 20%); }
+.general-setting-control input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 2px solid var(--bg); border-radius: 50%; background: var(--accent); }
+.general-setting-control input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; }
+.general-settings-page .settings-language-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: none; gap: 12px; }
+.general-settings-page .settings-language-option { min-width: 0; min-height: 62px; height: auto; padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; gap: 12px; font-size: 14px; }
+.general-settings-page .settings-language-option[aria-checked="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--bg)); color: var(--accent); }
+.general-settings-page .settings-language-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.general-settings-page .settings-language-code { font-size: 12px; }
+.general-footer-status { display: flex; align-items: center; gap: 10px; }
+.general-footer-status > svg { flex-shrink: 0; width: 18px; height: 18px; color: var(--accent); }
+.general-footer-status .is-error,
+.general-feedback.is-error { color: var(--danger, #c62828); }
+.general-feedback { margin: 12px 0 0; color: var(--text-muted); font-size: 13px; }
+.general-settings-page .settings-general-error { font-size: 13px; overflow-wrap: anywhere; }
+
+@media (max-width: 1200px) {
+  .settings-section-tabs { margin-left: 20px; gap: 0; }
+  .settings-section-tab { padding-inline: 10px; gap: 7px; }
+  .general-settings-page .settings-theme-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .settings-dialog-backdrop { padding: 16px; }
+  .settings-dialog-surface { max-height: calc(100dvh - 32px); }
+  .settings-dialog-header { padding-left: 20px; }
+  .settings-section-tabs { margin-left: 16px; }
+  .settings-section-tab { padding-inline: 10px; font-size: 13px; }
+  .general-setting-row { grid-template-columns: minmax(180px, 1fr) minmax(0, 1fr); gap: 20px; }
+  .general-settings-scroll { padding: 20px; }
+  .general-card { padding: 20px; }
+  .general-settings-page .settings-language-code { display: none; }
+}
+@media (max-width: 640px) {
+  .settings-dialog-backdrop { padding: 8px; }
+  .settings-dialog-surface { width: 100%; height: calc(100dvh - 16px); max-height: calc(100dvh - 16px); }
+  .settings-dialog-header { min-height: 60px; padding: 0 52px 0 18px; }
+  .settings-dialog-title { font-size: 20px; }
+  .settings-dialog-close { top: 14px; right: 12px; }
+  .settings-section-tabs { display: none; }
+  .settings-mobile-section-picker { display: block; max-width: 260px; height: 36px; margin-left: 20px; border-radius: 7px; }
+  .general-settings-scroll { padding: 16px; }
+  .general-settings-content, .general-settings-fields { gap: 16px; }
+  .general-card { padding: 16px; }
+  .general-card-heading { gap: 10px; margin-bottom: 16px; }
+  .general-settings-page .settings-general-heading { font-size: 17px; }
+  .general-settings-page .settings-theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .general-settings-page .settings-theme-option { min-height: 88px; padding: 14px 10px; gap: 9px; }
+  .general-theme-hint { font-size: 11px; }
+  .general-setting-row { grid-template-columns: minmax(0, 1fr) auto; gap: 14px; padding-block: 6px; }
+  .general-range-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .general-settings-page .settings-language-options { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .settings-dialog-surface .config-footer { flex-wrap: wrap; padding: 12px 16px; gap: 12px; }
+  .settings-dialog-surface .config-footer-status { flex-basis: 100%; }
+  .settings-dialog-surface .config-footer-actions { flex-wrap: wrap; flex-shrink: 1; margin-left: auto; gap: 8px; }
+  .settings-dialog-surface .config-footer-actions .config-button-default { min-width: 0; padding-inline: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-dialog-surface *, .settings-dialog-surface *::after { transition: none !important; animation: none !important; }
+}

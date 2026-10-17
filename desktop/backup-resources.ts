@@ -1,12 +1,34 @@
 import path from "node:path";
+import { existsSync } from "node:fs";
 import type { ResultOf } from "../shared/contract";
-/** Pure cached getters only: no new session, reload, imports or package resolution. */
-export function loadedBackupResources(sessions: Iterable<{ cwd: string; sessionFile: string; inner: unknown }>): ResultOf<"backup.resources"> {
+
+interface LoadedSession {
+  cwd: string;
+  sessionFile: string;
+  sessionId?: string;
+  inner: unknown;
+  isAlive?: () => boolean;
+  isRunning?: () => boolean;
+  isBackgroundActive?: () => boolean;
+  getMcpSessionView?: () => { busy: boolean };
+}
+
+/** No new session, reload, imports or package resolution; only snapshots and file existence. */
+export function loadedBackupResources(sessions: Iterable<LoadedSession>): ResultOf<"backup.resources"> {
   const resources: ResultOf<"backup.resources">["resources"] = [], sessionDirs = new Set<string>(), warnings: string[] = [];
+  const persistentSessions: NonNullable<ResultOf<"backup.resources">["sessions"]> = [];
+  const sessionIds = new Set<string>();
   type Loader = { getSkills?: () => { skills: { filePath?: string; baseDir?: string }[] }; getPrompts?: () => { prompts: { filePath?: string }[] }; getExtensions?: () => { extensions: { path?: string; resolvedPath?: string }[] }; getThemes?: () => { themes: { filePath?: string; source?: string }[] }; getAgentsFiles?: () => { agentsFiles: { path: string }[] }; getSystemPromptSource?: () => { path: string } | undefined; getAppendSystemPromptSources?: () => { path: string }[] };
   for (const session of sessions) {
     if (session.sessionFile) sessionDirs.add(path.dirname(session.sessionFile));
-    const inner = session.inner as { resourceLoader?: Loader; settingsManager?: { getSessionDir?: () => string | undefined } };
+    const inner = session.inner as { resourceLoader?: Loader; settingsManager?: { getSessionDir?: () => string | undefined }; sessionManager?: { isPersisted?: () => boolean } };
+    if (session.sessionId && session.sessionFile && path.isAbsolute(session.sessionFile)
+      && inner.sessionManager?.isPersisted?.() !== false && existsSync(session.sessionFile)
+      && session.isAlive?.() !== false && !session.isRunning?.() && !session.isBackgroundActive?.()
+      && !session.getMcpSessionView?.().busy && !sessionIds.has(session.sessionId)) {
+      sessionIds.add(session.sessionId);
+      persistentSessions.push({ id: session.sessionId, sessionFile: session.sessionFile, cwd: session.cwd });
+    }
     const configured = inner.settingsManager?.getSessionDir?.(); if (configured) sessionDirs.add(path.resolve(session.cwd, configured));
     const loader = inner.resourceLoader; if (!loader) { warnings.push("A loaded session has no readable resource snapshot."); continue; }
     const add = (p: string | undefined, kind: ResultOf<"backup.resources">["resources"][number]["kind"], baseDir?: string) => {
@@ -23,5 +45,5 @@ export function loadedBackupResources(sessions: Iterable<{ cwd: string; sessionF
       for (const t of loader.getThemes?.().themes ?? []) add(t.filePath, "themes");
     } catch { warnings.push("A resource snapshot could not be read completely."); }
   }
-  return { resources, sessionDirs: [...sessionDirs], warnings: [...new Set(warnings)] };
+  return { resources, sessionDirs: [...sessionDirs], warnings: [...new Set(warnings)], sessions: persistentSessions };
 }

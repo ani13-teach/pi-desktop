@@ -76,10 +76,21 @@ export interface BackendMethods {
   /** Backup must not run while a session or terminal can write files. */
   "backup.resources": {
     params: Record<string, never>;
-    result: { resources: { path: string; kind: "skills" | "extensions" | "prompts" | "themes" | "agents" | "instructions"; baseDir?: string; cwd?: string; source?: string }[]; sessionDirs: string[]; warnings: string[] };
+    result: { resources: { path: string; kind: "skills" | "extensions" | "prompts" | "themes" | "agents" | "instructions"; baseDir?: string; cwd?: string; source?: string }[]; sessionDirs: string[]; warnings: string[]; sessions?: { id: string; sessionFile: string; cwd: string }[] };
+  };
+
+  "backup.activate": {
+    params: { sessions: { id: string; sessionFile: string; cwd: string }[] };
+    result: { warnings: string[]; loginRequired?: boolean; restartRequired?: boolean; generation: string };
   };
 
   "backup.status": {
+    params: Record<string, never>;
+    result: { busy: boolean };
+  };
+
+  /** Atomically close runtime-creation entry points only when all work is idle. */
+  "backup.quiesce": {
     params: Record<string, never>;
     result: { busy: boolean };
   };
@@ -164,6 +175,9 @@ export const DESKTOP_CHANNEL = {
   pickDirectory: "pi-desktop:pick-directory",
   openLocalFile: "pi-desktop:open-local-file",
   backupBoot: "pi-desktop:backup-boot",
+  backupCreate: "pi-desktop:backup-create",
+  backupListCheckpoints: "pi-desktop:backup-list-checkpoints",
+  backupRollback: "pi-desktop:backup-rollback",
   backupSelectProjects: "pi-desktop:backup-select-projects",
   backupSelectMappingTarget: "pi-desktop:backup-select-mapping",
   backupCancel: "pi-desktop:backup-cancel",

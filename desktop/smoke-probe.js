@@ -560,16 +560,19 @@
       const contentLeft = scrollRect.left + parseFloat(style.paddingLeft);
       const contentRight = scrollRect.left + scroll.clientWidth - parseFloat(style.paddingRight);
       const body = inner.getBoundingClientRect();
-      const expectedWidth = Math.min(920, contentRight - contentLeft);
+      const expectedWidth = Math.min(1240, contentRight - contentLeft);
       if (Math.abs(body.width - expectedWidth) > 1 || Math.abs((body.left - contentLeft) - (contentRight - body.right)) > 1) {
-        throw new Error("the form must fill its available column up to the 920px reading-width limit");
+        throw new Error("the form must fill its available column up to the 1240px reading-width limit");
       }
-      const rows = [...inner.querySelectorAll(".automode-enabled, .settings-chat-options")];
-      if (rows.length < 2) throw new Error("the form has no switch rows");
+      const rows = [...inner.querySelectorAll(".automode-header, .settings-chat-options")];
+      if (rows.length !== 2 || !page.querySelector('.automode-header-controls [role="switch"]')) throw new Error("the form has no header switch or advanced switch grid");
       for (const row of rows) {
         const width = row.getBoundingClientRect().width;
-        if (Math.abs(width - body.width) > 1) {
-          throw new Error(`a switch row is ${Math.round(width)} px wide, the content area is ${Math.round(body.width)} px`);
+        const card = row.closest('.automode-advanced');
+        const cardStyle = card ? getComputedStyle(card) : null;
+        const available = card ? card.clientWidth - parseFloat(cardStyle.paddingLeft) - parseFloat(cardStyle.paddingRight) : body.width;
+        if (Math.abs(width - available) > 1) {
+          throw new Error(`a settings row is ${Math.round(width)} px wide, its available card area is ${Math.round(available)} px`);
         }
       }
       for (const control of page.querySelectorAll("input, select, textarea, button")) {
@@ -616,10 +619,15 @@
     if (typeof pickerOutcome === "string") throw new Error(pickerOutcome);
     const { labels, before, after, fields } = pickerOutcome;
 
+    const discard = [...page.querySelectorAll('.automode-footer button')]
+      .find(button => ["放弃这次修改", "放棄這次修改", "Discard changes"].includes(button.textContent.trim()));
+    if (!discard || discard.disabled) throw new Error("model choice did not create a discardable draft");
+    discard.click();
+    if (!await waitFor(() => discard.disabled)) throw new Error("discard did not clear the unsaved model choice");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     const closed = await waitFor(() => !document.querySelector(".settings-dialog-surface"));
     if (!closed) throw new Error("the settings dialog stayed open");
-    return `form widths ${widths.join(" / ")} px; switch rows reach the right edge; global timeout ${globalTimeout ?? "unset"}; ${fields} model pickers, ${labels.length} entries covering models.json; choosing one turned "${before || "empty"}" into "${after || "empty"}"`;
+    return `form widths ${widths.join(" / ")} px; switch grids fit their cards; global timeout ${globalTimeout ?? "unset"}; ${fields} model pickers, ${labels.length} entries covering models.json; choosing one turned "${before || "empty"}" into "${after || "empty"}"`;
   });
 
   await record("built-in agents are editable through the shared configuration form", async () => {
@@ -800,15 +808,28 @@
     if (page.querySelectorAll('input[type="password"]').length !== 2)
       throw new Error("export needs two passwords; import password must wait for file selection");
     const exportButton = [...page.querySelectorAll("button")].find((button) =>
-      ["保存备份", "Save backup", "儲存備份"].includes(button.textContent.trim()));
+      ["创建备份", "Create backup", "建立備份"].includes(button.textContent.trim()));
     const importButton = [...page.querySelectorAll("button")].find((button) =>
-      ["选择备份文件", "Select backup file", "選擇備份檔案"].includes(button.textContent.trim()));
+      ["从文件恢复", "Restore from file", "從檔案還原"].includes(button.textContent.trim()));
     if (!exportButton?.disabled || !importButton || importButton.disabled)
-      throw new Error("export must require confirmed passwords and a scan; native file selection must not require a password");
+      throw new Error("creation must require confirmed passwords; file selection must not require a password");
+    if (page.querySelector('.backup-scan,input[type="checkbox"]'))
+      throw new Error("obsolete scan or resource authorization controls are still visible");
+    const passwords = [...page.querySelectorAll('input[type="password"]')];
+    for (const input of passwords) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "synthetic-smoke-password");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (!await waitFor(() => !exportButton.disabled))
+      throw new Error("confirmed passwords must enable one-click backup without a scan");
+    for (const input of passwords) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     if (!await waitFor(() => !document.querySelector(".settings-dialog-surface")))
       throw new Error("settings dialog stayed open");
-    return "one complete mode; export confirmation present; import starts with native file selection; no data/configuration writes";
+    return "confirmed passwords enable one-click creation without scanning; native file selection precedes restore passwords; no data/configuration writes";
   });
 
   return results;

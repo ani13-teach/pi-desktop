@@ -378,7 +378,7 @@ function McpScopeEditor({ cwd, sessionId, onReloaded, active = true, scope, onDi
   const connectionLabel = server ? t(`mcp.state.${server.state}`) : t("mcp.unknownConnection");
   const checkDisabled = !active || working || !session?.runtimeActive || session.provider !== "builtin";
   const applyReason = !session ? t("mcp.noSession") : !canApply ? t(`mcp.provider.${session.provider}`) : t("mcp.applyConfirm");
-  const configLabel = dirty ? t("mcp.unsaved") : !overview ? t("mcp.loading") : !session ? t("mcp.configStored") : session.pending ? t("mcp.pending") : t("mcp.applied");
+  const configLabel = dirty ? t("mcp.unsaved") : !overview ? t("mcp.loading") : !session || session.provider !== "builtin" ? t("mcp.configStored") : session.pending ? t("mcp.pending") : t("mcp.applied");
   const runtimePanel = <>
     <p className="mcp-hint">{session ? t(`mcp.provider.${session.provider}`) : t("mcp.noSession")}</p>
     {server ? <section className="mcp-server-status" aria-label={t("mcp.connection")}>
@@ -443,12 +443,6 @@ function McpScopeEditor({ cwd, sessionId, onReloaded, active = true, scope, onDi
         </ConfigSidebar>
         <ConfigDetail>
           <ConfigDetailStack>
-            <div className={`mcp-notice${dirty ? " is-draft" : ""}`} role="status">
-              <McpIcon kind="info" /><strong>{configLabel}</strong>
-              <span>{t("mcp.saveHint")}</span>
-            </div>
-            {scope === "project" && !overview?.projectTrusted && <p className="mcp-warning">{t("mcp.untrusted")}</p>}
-            {view && !view.editable && <p className="mcp-warning">{t("mcp.configUnavailable")}</p>}
             {draft || selectedRuntime ? <>
               <ConfigDetailHeader>
                 <ConfigDetailHeaderInfo>
@@ -476,6 +470,12 @@ function McpScopeEditor({ cwd, sessionId, onReloaded, active = true, scope, onDi
                     document.getElementById(`mcp-tab-${scope}-${tabs[next]}`)?.focus();
                   }} onClick={() => setTab(value)}><McpIcon kind={value === "basic" ? "cube" : value === "advanced" ? "settings" : "status"} />{t(`mcp.${value}Tab`)}</button>)}
               </div>}
+              <div className={`mcp-notice${dirty ? " is-draft" : ""}`} role="status">
+                <McpIcon kind="info" /><strong>{configLabel}</strong>
+                <span>{t("mcp.saveHint")}</span>
+              </div>
+              {scope === "project" && !overview?.projectTrusted && <p className="mcp-warning">{t("mcp.untrusted")}</p>}
+              {view && !view.editable && <p className="mcp-warning">{t("mcp.configUnavailable")}</p>}
               <div className="mcp-tab-content" id={`mcp-panel-${scope}`} role={draft ? "tabpanel" : undefined} aria-labelledby={draft ? `mcp-tab-${scope}-${tab}` : undefined}>
                 {draft && tab === "basic" && <div className="mcp-form-grid">
                   <div className="mcp-form-column">
@@ -518,6 +518,15 @@ function McpScopeEditor({ cwd, sessionId, onReloaded, active = true, scope, onDi
                         {(["codemode", "deferred", "direct", "hidden"] as const).map((value) => <option key={value} value={value}>{t(`mcp.exposure.${value}`)}</option>)}
                       </select></ConfigField>
                       <p className="mcp-hint">{t("mcp.enabledHint")}</p>
+                      <div className="mcp-tools-summary">
+                        {server ? <>
+                          <div className="mcp-tools-heading"><strong>{t("mcp.tools", { count: server.tools.length })}</strong><span>{connectionLabel}</span></div>
+                          {!!server.tools.length && <ul className="mcp-tools-list">
+                            {server.tools.map((tool) => <li key={tool.name}><code>{tool.name}</code><span>{t(`mcp.exposure.${tool.exposure}`)}</span></li>)}
+                          </ul>}
+                          <p className="mcp-hint">{t(mcpReady(server, session) ? "mcp.ready" : "mcp.notReady")}</p>
+                        </> : <p className="mcp-hint">{t("mcp.notLoaded")}</p>}
+                      </div>
                     </McpSection>
                   </div>
                 </div>}
@@ -534,7 +543,11 @@ function McpScopeEditor({ cwd, sessionId, onReloaded, active = true, scope, onDi
                 </McpSection>}
                 {(tab === "runtime" || selectedRuntime) && runtimePanel}
               </div>
-            </> : <ConfigEmptyState><McpIcon /><span>{t(overview ? "mcp.selectEntry" : "mcp.loading")}</span>{overview && <ConfigButton disabled={!editable} onClick={() => edit()}>{t("mcp.add")}</ConfigButton>}</ConfigEmptyState>}
+            </> : <>
+              {scope === "project" && overview && !overview.projectTrusted && <p className="mcp-warning">{t("mcp.untrusted")}</p>}
+              {view && !view.editable && <p className="mcp-warning">{t("mcp.configUnavailable")}</p>}
+              <ConfigEmptyState><McpIcon /><span>{t(overview ? "mcp.selectEntry" : "mcp.loading")}</span>{overview && <ConfigButton disabled={!editable} onClick={() => edit()}>{t("mcp.add")}</ConfigButton>}</ConfigEmptyState>
+            </>}
             <details className="mcp-help">
               <summary>{t("mcp.configDetails")}</summary>
               {view && <p className="mcp-path">{view.path}</p>}

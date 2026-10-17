@@ -9,10 +9,10 @@ Windows 桌面版的 pi coding agent。界面和服务端基于 pi-web 移植，
 - **首次使用或接手开发**：[项目入门与维护指南](docs/project-guide.md)（环境、启动、目录、数据、测试、排错和交付）。
 - **功能与实现概览**：本 README；命令从下文「命令」开始。
 - **授权模型管理**：[白名单、上下文长度与生效范围](docs/auth-model-management.md)。
-- **备份现状与后续目标**：[备份与恢复](docs/backup-plan.md)，注意首版不等于完整恢复所有用户数据。
+- **备份与恢复**：[备份范围、操作步骤与旧档兼容](docs/backup-plan.md)。
 - **历次改动和验证证据**：[REVIEW-FIXES.md](REVIEW-FIXES.md)。其中旧测试数量与旧交付包仅是历史记录，不代表当前验收。
 
-本文的维护基线为源码 `0.2.11` / Pi 内核 `1.1.0`；实际版本以 `package.json` 和锁文件为准。
+当前工作树版本为 `0.2.13`，Pi 内核为 `1.1.0`；版本以 `package.json` 和锁文件为准。
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -241,12 +241,32 @@ Desktop 普通顶层后台 Agent 现在登记任务归属，默认在下一次�
 
 - **源码有更新后，重新生成安装包必须使用新的版本号**，不得沿用旧版本号覆盖之前的安装包。以一次源码更新后的新安装包为单位升级，不为逐个文件修改或同一源码的失败构建重试重复升级。
 - **用户已默认授权自动升级版本号，无需每次再次询问或等待授权。每次升级只递增 `0.0.1`，即补丁号（patch）加 1，主版本号（major）和次版本号（minor）保持不变。** 无论是修复、小幅调整、新功能还是不兼容变更，都遵循此规则，不得按改动性质一次性升级 `0.1.0` 或 `1.0.0`；例如 `0.2.0` → `0.2.1`，`0.2.9` → `0.2.10`。
+- **安装包优先使用本机已有的 Electron 文件打包，能不下载就不下载。** 先检查项目 `node_modules/electron/dist` 及本机缓存；使用与锁文件版本、目标平台和架构一致的完整 Electron 文件，通过 `electron-builder` 的 `--config.electronDist=<本机 Electron 目录>` 指定。仅在本机文件和缓存缺失或不可用时下载所需文件，不为打包重复下载或擅自升级 Electron。
 - 打包前同步 `package.json` 与 `package-lock.json` 的项目版本，重新构建，确保应用内显示版本、安装包文件名及打包元数据一致。不自动创建 Git 提交或标签。
 - 此约定授权的是常规版本号升级，不表示每次修改文件都要立即打包，也不自动授权安装、发布或推送；这些仍按具体任务范围执行。
 
 ## 最新安装包
 
-### 0.2.11
+### 0.2.13
+
+- [Windows x64 安装包](https://github.com/ani13-teach/pi-web/releases/download/v0.2.13/Pi-Desktop-Setup-0.2.13.exe)
+- [SHA-256 校验文件](https://github.com/ani13-teach/pi-web/releases/download/v0.2.13/Pi-Desktop-Setup-0.2.13.exe.sha256)
+- [发布页](https://github.com/ani13-teach/pi-web/releases/tag/v0.2.13)
+- Windows x64，141380584 字节（约 134.8 MiB）；本地包保留在 `release/latest-0.2.13-backup-speed/Pi Desktop Setup 0.2.13.exe`。
+- SHA-256：`3bb8d5a3832980395eac816dc720a533bd8a58cfee5d45823f5e524644acdee9`。
+- 备份恢复目标检查减少重复内容和权限读取；档案验证后进入独立的“检查恢复目标”阶段；导出及恢复结果明细默认折叠。
+- 发布验收：备份回归 124/124、桌面回归 124/124、独立备份界面交互 78/78；类型检查与构建通过。新包在仓库外隔离运行，窗口 28/28、Code Mode 7/7 通过；194 个包内构建文件与 `dist/` 一致。
+- GitHub Release 已发布安装包及校验文件；本地源码改动未提交或推送，`v0.2.13` 标签的源码不包含这些未提交改动。
+- 安装包未数字签名；从托盘完全退出旧版后运行安装包升级。发布未自动更新已安装应用。
+- Pi 内核保持 `1.1.0`。
+
+### 历史本地构建：0.2.12
+
+- Windows x64 安装包：`release/latest-0.2.12-backup-paths/Pi Desktop Setup 0.2.12.exe`。
+- 备份资源明细默认折叠；自动处理安全的路径格式问题及已确认的临时命令输出，严重路径问题显示具体路径与原因。
+- Pi 内核保持 `1.1.0`。
+
+### 历史已发布版本：0.2.11
 
 - [Windows x64 安装包](https://github.com/ani13-teach/pi-web/releases/download/v0.2.11/Pi-Desktop-Setup-0.2.11.exe)
 - [SHA-256 校验文件](https://github.com/ani13-teach/pi-web/releases/download/v0.2.11/Pi-Desktop-Setup-0.2.11.exe.sha256)
@@ -303,6 +323,8 @@ npm test                         # 后台路由端到端（走真实 IPC）
 npm run test:models-config       # 模型设置保存后同步 enabledModels（用临时 agent 目录，不碰真实配置）
 npm run test:prompt              # 再加一次真实模型对话
 npm run test:desktop             # 桌面桥接、取消、重连、导航和npm复制的定向回归
+npm run test:backup              # 备份格式、范围、恢复事务、控制器和界面定向回归
+node scripts/test-backup-ui.mjs  # 独立合成桥的真实备份界面交互与宽窄屏检查
 npm run test:gate                # 测试统计门槛的反例检查
 npm run test:web                 # 选取的上游测试，不代表整个上游套件
 npm run test:window              # 窗口检查 + 运行时端口采样 + 采样进程退出检查
@@ -323,7 +345,14 @@ npm run package:dir              # 只生成免安装目录（release/win-unpack
 npm run test:window:packaged
 ```
 
-它会先把产物复制到临时目录再跑，不会自动重新打包。
+它会先把默认 `release/win-unpacked/` 产物复制到临时目录再跑，不会自动重新打包。
+独立输出目录的包需明确指定程序路径，例如当前 0.2.13：
+
+```bash
+node scripts/smoke-window.mjs --binary "release/latest-0.2.13-backup-speed/win-unpacked/Pi Desktop.exe" --isolate
+```
+
+隔离目录的全部祖先也不能存在 `node_modules`；否则脚本会拒绝运行。独立备份界面脚本需要已有 `dist/renderer/assets` 样式构建。
 开发态检查前也要先 `npm run build`。应用已开着时，可以在 Bash 使用独立窗口配置：
 
 ```bash
@@ -362,7 +391,10 @@ PI_DESKTOP_SCENARIO=skills "release/win-unpacked/Pi Desktop.exe"
 
 扫描、导出和恢复前要停止活动会话并关闭终端；操作期间后台会暂时停止并重启。
 导出先验证清单，再加密写入临时文件并自检，通过后才发布最终备份；清单或自检失败不会误报为密码错误。
-恢复需预览、映射目录并逐项确认保留、替换或暂缓；可执行工具与安全策略必须独立批准。
+扫描资源明细及导出、恢复结果的“查看明细”默认折叠，数量、阻断项和必要确认保留在外。
+恢复先验证档案，再“检查恢复目标”，两步完成后才显示预览；文件验证达到总数不代表目标检查完成。总量未知时使用不确定进度，不显示 `0/0`。
+目标检查在每次规划内只读取一次归档对应目标文件的内容和权限，保留身份及修改时间校验、目标独有文件检查和提交前复验。
+恢复需映射目录并逐项确认保留、替换或暂缓；可执行工具与安全策略必须独立批准。
 新导出范围收窄不改变旧档读取兼容性，旧备份中的历史内容仍可按预览选择恢复；备份不等于完整整机迁移。
 使用步骤、大小限制和遗漏项见 [项目指南](docs/project-guide.md#备份与恢复的实际范围)；
 已实现与待实现的详细区分见 [备份文档](docs/backup-plan.md)。
@@ -658,7 +690,7 @@ shared/      三个进程共用的类型契约
 tests/       后台端到端测试
 ```
 
-`node scripts/run-web-tests.mjs --list` 可列出当前实际收集的文件；本次文档核查为155个，数量会随源码改变。
+`node scripts/run-web-tests.mjs --list` 可列出当前实际收集的文件与数量。
 它只收集 `lib/`、`components/`、`hooks/`，不收集 `app/api` 和 `tests/`。
 当前排除9个完整文件，并按名称过滤5条环境相关用例，具体名单和理由在该脚本的
 `SKIP` / `SKIP_TESTS` 中；即使命令成功，也不能说整个项目测试全过。

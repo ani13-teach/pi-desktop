@@ -67,7 +67,7 @@ test("previews the first thinking line and reveals the full text with the saved 
   const previousWindow = globalThis.window;
   try {
     for (const expanded of [false, true]) {
-      globalThis.window = { localStorage: { getItem: () => String(expanded) } };
+      globalThis.window = Object.assign(new EventTarget(), { localStorage: { getItem: () => String(expanded) } });
       const html = renderToStaticMarkup(React.createElement(
         I18nProvider,
         null,

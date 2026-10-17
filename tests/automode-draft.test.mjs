@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { buildPatch, changedKeys, draftFrom, lineList, numberErrors, parseSessionStatus, sessionLine } = await import("../components/automode-draft.ts");
+const { buildPatch, changedKeys, draftFrom, lineList, modelListOf, withModelList, numberErrors, parseSessionStatus, sessionLine } = await import("../components/automode-draft.ts");
 
 /** What the extension computes for the current files. */
 function effective(overrides = {}) {
@@ -74,11 +74,50 @@ test("emptying a field drops the key instead of writing a zero", () => {
   assert.deepEqual(buildPatch(next, base), { classifierTimeoutMs: null });
 });
 
-test("emptying the model falls back to the session default", () => {
+test("clearing the first row promotes the next valid model, not an inherited model", () => {
   const base = draftFrom({}, effective());
   const next = { ...base, classifierModel: "  " };
 
-  assert.deepEqual(buildPatch(next, base), { classifierModel: null });
+  assert.deepEqual(buildPatch(next, base), { classifierModel: "KBQ/glm-5.3-flash", classifierFallbackModels: [] });
+});
+
+test("reordering across the first row updates both API fields", () => {
+  const base = draftFrom({}, effective());
+  const models = modelListOf(base);
+  const next = withModelList(base, [models[1], models[0]]);
+  assert.deepEqual(buildPatch(next, base), { classifierModel: models[1], classifierFallbackModels: [models[0]] });
+});
+
+test("deleting the first model promotes its successor and preserves order", () => {
+  const base = draftFrom({}, effective({ classifierFallbackModels: ["KBQ/b", "KBQ/c"] }));
+  const next = withModelList(base, modelListOf(base).slice(1));
+  assert.deepEqual(buildPatch(next, base), { classifierModel: "KBQ/b", classifierFallbackModels: ["KBQ/c"] });
+});
+
+test("a blank first row never hides the first valid item during save", () => {
+  const base = draftFrom({}, effective());
+  const next = withModelList(base, [" ", "", " KBQ/b ", "", "KBQ/c"]);
+  assert.deepEqual(buildPatch(next, base), { classifierModel: "KBQ/b", classifierFallbackModels: ["KBQ/c"] });
+});
+
+test("an old empty primary with fallbacks is readable and untouched until edited", () => {
+  const base = draftFrom({ classifierModel: "", classifierFallbackModels: ["KBQ/b", "KBQ/c"] }, effective());
+  assert.deepEqual(modelListOf(base), ["", "KBQ/b", "KBQ/c"]);
+  assert.deepEqual(buildPatch({ ...base, enabled: false }, base), { enabled: false });
+  const next = withModelList(base, ["", "KBQ/c", "KBQ/b"]);
+  assert.deepEqual(buildPatch(next, base), { classifierModel: "KBQ/c", classifierFallbackModels: ["KBQ/b"] });
+});
+
+test("removing every model clears the list without leaving stale fallbacks", () => {
+  const base = draftFrom({}, effective());
+  assert.deepEqual(buildPatch(withModelList(base, []), base), { classifierModel: null, classifierFallbackModels: [] });
+});
+
+test("adding and removing a blank row leaves the original list unchanged", () => {
+  const base = draftFrom({}, effective());
+  const models = modelListOf(base);
+  assert.deepEqual(buildPatch(withModelList(base, [...models, ""]), base), {});
+  assert.deepEqual(changedKeys(withModelList(base, models), base), []);
 });
 
 test("the fallback list keeps its order and drops blank rows", () => {

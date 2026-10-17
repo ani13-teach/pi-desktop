@@ -31,6 +31,9 @@ const bridge: DesktopBridge = {
   },
 
   backupBoot: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupBoot),
+  backupCreate: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupCreate, options),
+  backupListCheckpoints: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupListCheckpoints),
+  backupRollback: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupRollback, options),
   backupSelectProjects: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupSelectProjects),
   backupSelectMappingTarget: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupSelectMappingTarget, options),
   backupScan: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupScan, options),

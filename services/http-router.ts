@@ -203,7 +203,8 @@ export async function handleRequest(input: RouterRequest): Promise<RouterResult>
   // Downloads are still buffered by this transport. Cancellation must reach
   // their source reader too, rather than waiting for the whole file to finish.
   const reader = response.body?.getReader();
-  const abort = () => { void reader?.cancel().catch(() => {}); };
+  let cancelling: Promise<void> | undefined;
+  const abort = () => { cancelling ??= reader?.cancel().catch(() => {}); };
   input.signal?.addEventListener("abort", abort, { once: true });
   const parts: Uint8Array[] = [];
   let length = 0;
@@ -223,6 +224,7 @@ export async function handleRequest(input: RouterRequest): Promise<RouterResult>
     }
   } finally {
     input.signal?.removeEventListener("abort", abort);
+    await cancelling;
     reader?.releaseLock();
   }
   const buffer = Buffer.concat(parts, length);

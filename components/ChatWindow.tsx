@@ -24,12 +24,12 @@ import type { SessionStatsInfo } from "@/lib/pi-types";
 import type { AppUpdateResponse } from "@/lib/api-types";
 import type { ToolEntry } from "@/lib/tool-presets";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
+import { createChatMessageKeys } from "@/lib/chat-viewport";
+import { useChatViewportAnchor } from "@/hooks/useChatViewportAnchor";
 import {
-  captureScrollDistance,
   getPromptAnchorSpacerHeight,
   getVisibleRenderWindow,
   isScrollAtTail,
-  restoreScrollTop,
   VISIBLE_PAGE_SIZE,
 } from "@/lib/chat-lazy-load";
 
@@ -200,8 +200,14 @@ function withAssistantBlocks(
   return next;
 }
 
-function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = false, reveal = false, children, t }: { messageCount: number; toolCallCount: number; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: (key: string, params?: Record<string, string | number>) => string }) {
+function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = false, reveal = false, children, t, onBeforeResize, onAfterResize }: { messageCount: number; toolCallCount: number; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: (key: string, params?: Record<string, string | number>) => string; onBeforeResize: () => void; onAfterResize: () => void }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const previousExpansionRef = useRef({ expanded, reveal });
+  useLayoutEffect(() => {
+    const previous = previousExpansionRef.current;
+    previousExpansionRef.current = { expanded, reveal };
+    if (previous.expanded !== expanded || previous.reveal !== reveal) onAfterResize();
+  }, [expanded, reveal, onAfterResize]);
   useLayoutEffect(() => {
     if (reveal) setExpanded(true);
   }, [reveal]);
@@ -213,7 +219,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = fa
       <button
         type="button"
         aria-expanded={expanded || reveal}
-        onClick={() => setExpanded((v) => !v)}
+        onClick={() => { onBeforeResize(); setExpanded((v) => !v); }}
         style={{
           display: "flex",
           alignItems: "center",
@@ -272,6 +278,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     chatInputRef?.current?.replaceMessage(message);
   }, [chatInputRef]);
 
+  const messageContentRef = useRef<HTMLDivElement | null>(null);
+  const messageKeyFor = useMemo(createChatMessageKeys, []);
+  const beforeHistoryPrependRef = useRef<() => void>(() => {});
+  const handleBeforeHistoryPrepend = useCallback(() => beforeHistoryPrependRef.current(), []);
   const initialScrollPositionRef = useRef(searchTarget ? null : initialScrollPosition ?? null);
   const [pendingScrollRestore, setPendingScrollRestore] = useState<Extract<ChatScrollPosition, { atBottom: false }> | null>(() => {
     const position = initialScrollPositionRef.current;
@@ -297,10 +307,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     handleBuiltinSlashCommand,
     handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands, scrollUserMsgToTop,
     loadContext, activeLeafId, scrollToBottom, scrollToMessage,
+    applyScrollCompensation, isFollowingTail, scrollNavigationRevisionRef,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionDraftKey, onAgentEnd: wrappedOnAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked,
     modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
     deferInitialScroll: Boolean(pendingScrollRestore),
+    onBeforeHistoryPrepend: handleBeforeHistoryPrepend,
   });
   const sessionBusy = agentRunning || bashRunning;
   const [quotedSelection, setQuotedSelection] = useState<{
@@ -472,9 +484,15 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // top, load another page while keeping the scroll position stable.
   const [visibleCount, setVisibleCount] = useState(VISIBLE_PAGE_SIZE);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const messageContentRef = useRef<HTMLDivElement | null>(null);
-  const prevScrollDistanceRef = useRef<number | null>(null);
   const loadingOlderRef = useRef(false);
+  const olderLoadGenerationRef = useRef(0);
+  const olderLoadScope = `${session?.id ?? sessionIdRef.current ?? ""}|${activeLeafId ?? ""}`;
+  const olderLoadScopeRef = useRef(olderLoadScope);
+  if (olderLoadScopeRef.current !== olderLoadScope) {
+    olderLoadScopeRef.current = olderLoadScope;
+    olderLoadGenerationRef.current += 1;
+    loadingOlderRef.current = false;
+  }
   const restoreStartedRef = useRef(false);
   const pendingScrollRestoreRef = useRef(pendingScrollRestore);
   pendingScrollRestoreRef.current = pendingScrollRestore;
@@ -487,6 +505,16 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     : undefined;
   const searchHistoryRef = useRef({ entryIds, historyCursor, hasEarlierMessages });
   searchHistoryRef.current = { entryIds, historyCursor, hasEarlierMessages };
+  const viewportAnchor = useChatViewportAnchor({
+    containerRef: scrollContainerRef,
+    contentRef: messageContentRef,
+    scope: `${session?.id ?? sessionIdRef.current ?? ""}|${activeLeafId ?? ""}`,
+    enabled: !loading && !pendingScrollRestore && !searchTarget,
+    navigationRevisionRef: scrollNavigationRevisionRef,
+    isFollowingTail,
+    applyScrollCompensation,
+  });
+  beforeHistoryPrependRef.current = viewportAnchor.beforeHistoryPrepend;
 
   useLayoutEffect(() => {
     const sessionId = session?.id;
@@ -534,6 +562,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         return;
       }
 
+      const loadGeneration = ++olderLoadGenerationRef.current;
       loadingOlderRef.current = true;
       let before = initialHistory.historyCursor;
       let hasMore = initialHistory.hasEarlierMessages;
@@ -560,7 +589,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           setPendingScrollRestore(null);
         }
       } finally {
-        loadingOlderRef.current = false;
+        if (olderLoadGenerationRef.current === loadGeneration) loadingOlderRef.current = false;
       }
     };
 
@@ -597,17 +626,15 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       const history = searchHistoryRef.current;
       let found = history.entryIds.includes(searchTarget.entryId);
       if (!found && !sessionBusy && history.hasEarlierMessages && history.historyCursor && !loadingOlderRef.current) {
+        const loadGeneration = ++olderLoadGenerationRef.current;
         loadingOlderRef.current = true;
-        const container = scrollContainerRef.current;
-        if (container) prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
         // ponytail: one extra page of 200 entries; deeper or other-branch hits just open the session.
         const context = await loadContext(searchTarget.sessionId, activeLeafId, history.historyCursor, { tail: 200, signal: controller.signal });
-        loadingOlderRef.current = false;
+        if (olderLoadGenerationRef.current === loadGeneration) loadingOlderRef.current = false;
         found = Boolean(context?.entryIds.includes(searchTarget.entryId));
       }
       if (controller.signal.aborted) return;
       if (found) {
-        prevScrollDistanceRef.current = null;
         setVisibleCount((current) => Math.max(current, (searchHistoryRef.current.entryIds.length + 200) * 2));
         setPendingSearchScroll(searchTarget);
       } else {
@@ -643,7 +670,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
         // No older history loaded yet: fetch the previous page from the server
-        // and prepend it (loadContext handles prepend + scroll anchoring).
+        // and prepend it; the viewport anchor follows the resulting DOM commit.
         // Skip while a page is already loading or nothing older exists.
         if (loadingOlderRef.current) return;
         if (!hasEarlierMessages) return;
@@ -651,10 +678,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         if (!oldestId) return;
         const sid = session?.id ?? sessionIdRef.current;
         if (!sid) return;
+        const loadGeneration = ++olderLoadGenerationRef.current;
         loadingOlderRef.current = true;
-        prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
         void loadContext(sid, activeLeafId, oldestId).finally(() => {
-          loadingOlderRef.current = false;
+          if (olderLoadGenerationRef.current === loadGeneration) loadingOlderRef.current = false;
         });
       },
       { root: container, threshold: 0 }
@@ -668,16 +695,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   useEffect(() => {
     setVisibleCount((current) => Math.max(current, messages.length));
   }, [messages.length]);
-
-  // After visibleCount increases (more messages prepended), restore the
-  // scroll position so the viewport doesn't jump.
-  useEffect(() => {
-    if (prevScrollDistanceRef.current == null) return;
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    container.scrollTop = restoreScrollTop(container.scrollHeight, prevScrollDistanceRef.current);
-    prevScrollDistanceRef.current = null;
-  }, [visibleCount, scrollContainerRef]);
 
   // --- Question directory (the list on the right) ---
   // One row per user message on the active branch, straight from the session
@@ -752,6 +769,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
 
     const controller = new AbortController();
     void (async () => {
+      const loadGeneration = ++olderLoadGenerationRef.current;
       loadingOlderRef.current = true;
       let before = history.historyCursor;
       let hasMore = history.hasEarlierMessages;
@@ -767,7 +785,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         // Not on this branch after all — drop the jump silently.
         if (!controller.signal.aborted) setPendingQuestionJump(null);
       } finally {
-        loadingOlderRef.current = false;
+        if (olderLoadGenerationRef.current === loadGeneration) loadingOlderRef.current = false;
       }
     })();
     return () => controller.abort();
@@ -1099,7 +1117,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         <div
           ref={scrollContainerRef}
           className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-4 [scrollbar-width:none]"
-          style={{ visibility: pendingScrollRestore ? "hidden" : undefined }}
+          style={{ visibility: pendingScrollRestore ? "hidden" : undefined, overflowAnchor: "none" }}
         >
           <div style={{ minWidth: 0, padding: `0 ${CHAT_COLUMN_PADDING}px` }}>
             <div ref={messageContentRef} onPointerUp={captureQuotedSelection} style={{ width: "100%", minWidth: 0, maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
@@ -1123,7 +1141,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 if (!isDisplayableMessage(msg, displayOptions)) return null;
                 const isVisible = isMessageGroupAnchor(msg) || msg.role === "assistant";
                 const keyPrefix = options.keyPrefix ?? "message";
-                const messageKey = entryIds[idx] ?? idx;
+                const messageKey = messageKeyFor(messages[idx], entryIds[idx]);
                 let showTimestamp = false;
                 if (msg.role === "assistant") {
                   showTimestamp = true;
@@ -1168,6 +1186,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   <div
                     key={`${keyPrefix}-${messageKey}`}
                     data-entry-id={entryIds[idx]}
+                    data-scroll-key={`${keyPrefix}-${messageKey}`}
                     ref={idx === lastUserIdx ? (el) => { (lastUserMsgRef as { current: HTMLDivElement | null }).current = el; } : undefined}
                   >
                     {view}
@@ -1270,8 +1289,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
 
                 if (processViews.length > 0) {
                   rendered.push(
-                    <div key={`process-group-${entryIds[userIdx] ?? userIdx}`}>
-                      <ProcessDetailsGroup messageCount={processViews.length} toolCallCount={processToolCount} defaultExpanded={!isLiveTail && !finalAnswerMessage} reveal={revealProcess} t={t}>
+                    <div key={`process-group-${messageKeyFor(messages[userIdx], entryIds[userIdx])}`} data-scroll-key={`process-group-${messageKeyFor(messages[userIdx], entryIds[userIdx])}`}>
+                      <ProcessDetailsGroup messageCount={processViews.length} toolCallCount={processToolCount} defaultExpanded={!isLiveTail && !finalAnswerMessage} reveal={revealProcess} t={t} onBeforeResize={viewportAnchor.capture} onAfterResize={viewportAnchor.reconcile}>
                         {processViews}
                       </ProcessDetailsGroup>
                     </div>,
@@ -1302,7 +1321,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 idx = endIdx;
               }
               const visibleRendered = rendered.filter((node) => node !== null);
-              const { startIndex } = getVisibleRenderWindow(visibleRendered.length, visibleCount);
+              // Reveal loaded blocks in the same commit as a prepend, not a later effect.
+              const { startIndex } = getVisibleRenderWindow(visibleRendered.length, Math.max(visibleCount, messages.length * 2));
               const hasMore = startIndex > 0 || hasEarlierMessages;
               return (
                 <>
@@ -1313,7 +1333,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   )}
                   {visibleRendered.slice(startIndex)}
                   {streamState.isStreaming && hasStreamingContent && streamState.streamingMessage && (!streamingInProcess || streamingProcessAnswer) && (
-                    <MessageView message={streamingProcessAnswer ?? streamState.streamingMessage as AgentMessage} toolResults={toolResultsMap} hideSubagentActivity={hideSubagentActivity} isStreaming modelNames={modelNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} />
+                    <div data-scroll-key="streaming-tail">
+                      <MessageView message={streamingProcessAnswer ?? streamState.streamingMessage as AgentMessage} toolResults={toolResultsMap} hideSubagentActivity={hideSubagentActivity} isStreaming modelNames={modelNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} />
+                    </div>
                   )}
                 </>
               );

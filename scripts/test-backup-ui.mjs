@@ -1,10 +1,4 @@
-/**
- * Standalone, real Electron rendering of BackupSettings with a synthetic-only bridge.
- * Run: node scripts/test-backup-ui.mjs
- * Requires installed esbuild/Electron and an existing dist/renderer/assets CSS build.
- * Only screenshots/report persist (.tmp-shot/backup-*); all browser data is temporary.
- * No desktop main/preload, backup backend, native picker, archive or user profile is loaded.
- */
+/** Standalone Electron rendering with an inert, synthetic-only backup bridge. */
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -18,74 +12,67 @@ const output = path.join(root, ".tmp-shot");
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "pi-backup-ui-"));
 const electron = path.join(root, "node_modules/electron/dist/electron.exe");
 
-// Serialized into the renderer bundle. All paths/tokens below are inert fixture strings.
+// Only synthetic strings and promises cross this bridge. No backup implementation is imported.
 function installSyntheticBridge() {
-  const root = { id: "fixture-agent", kind: "agent", label: "合成全局配置", originalPath: "C:/synthetic-only/agent" };
-  const projectRoot = { id: "fixture-project", kind: "project", label: "合成项目工具", originalPath: "C:/synthetic-only/project" };
-  const resource = (id, kind, extra = {}) => ({
-    id, rootId: root.id, relativePath: `${id}/fixture.json`, label: `合成 ${id}`,
-    kind, executable: false, sensitive: false, availability: "offlineReady", ...extra,
-  });
-  const resources = [
-    resource("settings-fixture", "settings"),
-    resource("plugin-fixture", "extensions", { executable: true, relativePath: "extensions/fixture/index.js" }),
-    resource("policy-fixture", "security", { securityPolicy: true, relativePath: "security/policy.json" }),
-    resource("mapping-fixture", "skills", { rootId: projectRoot.id, executable: true }),
-    resource("blocked-fixture", "extensions", { executable: true, availability: "unresolved" }),
-  ];
-  const preview = {
-    fingerprint: "synthetic-restore-plan-v1", roots: [root, projectRoot], warnings: ["合成恢复警告：不会读取真实备份，也不会安装依赖。"],
-    resources: resources.map((item, index) => ({ ...item, entries: 2, existing: 1, extraFiles: index === 1 ? ["fixture-target-only.txt"] : [],
-      mapped: index !== 3, blocked: index === 4, warnings: item.executable || item.securityPolicy ? ["合成风险：请逐项核对可执行内容或安全策略。"] : [] })),
+  const state = {
+    calls: [], createRequests: [], restoreRequests: [], rollbackRequests: [],
+    checkpoints: [{ id: "synthetic-earlier-checkpoint", createdAt: "2026-01-02T03:04:05.000Z" }],
+    complete: true, createError: "", createWarnings: [], holdCreate: false, cancelCreate: false,
+    finishCreate: null, finishUnlock: null, finishRestore: null, finishRollback: null,
+    restoreResult: { restored: 8, skipped: 1, deferred: 2, warnings: [], committed: true, rollbackId: "synthetic-restore-checkpoint" },
+    rollbackResult: { restored: 8, skipped: 0, deferred: 0, warnings: [], committed: true, runtimeVerified: true },
+    archiveName: "synthetic-only-" + "very-long-backup-filename-".repeat(12) + ".pibackup",
+    tokenIndex: 0, lastOperation: null,
   };
-  const state = { scanBlocked: false, calls: [], restoreRequests: [], exportCalls: 0 };
+  let progressListener;
   const record = (method, detail = {}) => state.calls.push({ method, ...detail });
+  const hold = key => new Promise(resolve => { state[key] = () => { state[key] = null; resolve(); }; });
+  state.emit = (phase, completed = 0, total = 0, detail = {}) => progressListener?.({ operationId: state.lastOperation, phase, completed, total, ...detail });
   const bridge = Object.freeze({
-    async backupSelectProjects() { record("backupSelectProjects"); return { projects: [{ token: "synthetic-project-token", label: "合成项目（不访问磁盘）" }] }; },
-    async backupScan(options) {
-      record("backupScan", { projectTokens: options.projectTokens });
-      return { token: "synthetic-scan-token", preview: {
-        entries: 10, bytes: 2048, kinds: { settings: 2, extensions: 4, security: 2, skills: 2 }, roots: [root, projectRoot], resources,
-        warnings: ["合成扫描警告：外部工具依赖需人工核对。"],
-        blockers: state.scanBlocked ? ["合成阻断项：此资源来源尚未解决。"] : [], fingerprint: "synthetic-scan-v1",
-      } };
+    async backupCreate(options) {
+      record("backupCreate");
+      // Never retain test passwords in reportable bridge state.
+      state.createRequests.push({ keys: Object.keys(options).sort(), validPasswords: options.password === "12345678" && options.confirmPassword === "12345678" });
+      state.lastOperation = options.operationId;
+      if (state.holdCreate) await hold("finishCreate");
+      if (state.createError) throw new Error(state.createError);
+      if (state.cancelCreate) return { cancelled: true };
+      return { entries: 307, bytes: 2048, warnings: state.createWarnings };
     },
-    async backupExport() { state.exportCalls++; throw new Error("Synthetic export intentionally forbidden: this test never exports archives"); },
+    async backupListCheckpoints() { record("backupListCheckpoints"); return { checkpoints: structuredClone(state.checkpoints) }; },
     async backupInspect(options) {
-      record("backupInspect", { kind: options.kind });
-      if (options.kind === "select") return { token: "synthetic-archive-token", name: "synthetic-only.pibackup" };
-      if (options.kind !== "unlock" || options.token !== "synthetic-archive-token" || options.password !== "fixture-restore-password") throw new Error("Invalid synthetic unlock request");
-      return { preview: structuredClone(preview), legacy: false };
-    },
-    async backupSelectMappingTarget(options) {
-      record("backupSelectMappingTarget", { rootId: options.rootId });
-      for (const item of preview.resources) if (item.rootId === options.rootId) item.mapped = true;
-      preview.fingerprint = "synthetic-restore-plan-v2";
-      return { preview: structuredClone(preview) };
+      record("backupInspect", { kind: options.kind, ...(options.token ? { token: options.token } : {}) });
+      if (options.kind === "select") return { token: `synthetic-archive-token-${++state.tokenIndex}`, name: state.archiveName };
+      if (!options.token?.startsWith("synthetic-archive-token-") || options.password !== "fixture-restore-password") throw new Error("Incorrect fixture password");
+      state.lastOperation = options.operationId;
+      await hold("finishUnlock");
+      return { preview: { fingerprint: "synthetic-plan-v1", roots: [], resources: [], warnings: [],
+        summary: { createdAt: "2026-01-02T03:04:05.000Z", kinds: { settings: 2, models: 3, auth: 1, agents: 4, mcp: 5, extensions: 6, skills: 7, prompts: 8 }, total: 36, complete: state.complete } } };
     },
     async backupRestore(options) {
-      record("backupRestore"); state.restoreRequests.push(structuredClone(options));
-      return { committed: true, restored: options.decisions.filter(item => item.activation === "enable").length,
-        skipped: 0, deferred: options.decisions.filter(item => item.activation === "defer").length,
-        warnings: ["仅合成恢复结果；没有写入任何真实资源。"] };
+      record("backupRestore"); state.restoreRequests.push(structuredClone(options)); state.lastOperation = options.operationId;
+      await hold("finishRestore");
+      if (state.restoreResult.rollbackId) state.checkpoints.unshift({ id: state.restoreResult.rollbackId, createdAt: "2026-01-03T03:04:05.000Z" });
+      return structuredClone(state.restoreResult);
     },
-    async backupCancel(options) { record("backupCancel", { token: options.token, operationId: options.operationId }); },
-    onBackupProgress() { record("onBackupProgress"); return () => record("unsubscribeProgress"); },
+    async backupRollback(options) {
+      record("backupRollback", { id: options.id }); state.rollbackRequests.push(structuredClone(options)); state.lastOperation = options.operationId;
+      await hold("finishRollback");
+      return structuredClone(state.rollbackResult);
+    },
+    async backupCancel(options) { record("backupCancel", options); },
+    onBackupProgress(listener) { record("onBackupProgress"); progressListener = listener; return () => { record("unsubscribeProgress"); progressListener = undefined; }; },
   });
   Object.defineProperty(window, "piDesktop", { value: bridge, writable: false, configurable: false });
   window.__backupFixture = state;
-  // Make accidental backend or network access fail loudly, even if the component changes.
   window.fetch = async () => { throw new Error("Network forbidden by backup UI fixture"); };
   window.XMLHttpRequest = class { constructor() { throw new Error("XHR forbidden by backup UI fixture"); } };
   window.WebSocket = class { constructor() { throw new Error("WebSocket forbidden by backup UI fixture"); } };
   window.EventSource = class { constructor() { throw new Error("EventSource forbidden by backup UI fixture"); } };
-  localStorage.clear();
-  localStorage.setItem("pi-locale", "zh-CN");
-  localStorage.setItem("pi-theme", "light");
+  localStorage.clear(); localStorage.setItem("pi-locale", "zh-CN"); localStorage.setItem("pi-theme", "light");
   document.documentElement.dataset.theme = "light";
 }
 
-// Bundled independently as main.cjs; never imports the production desktop entry.
 async function runElectron(config) {
   const { app, BrowserWindow, session, nativeTheme } = require("electron");
   const fs = require("node:fs/promises");
@@ -93,194 +80,175 @@ async function runElectron(config) {
   const assertions = [], screenshots = [], runtimeErrors = [];
   let win;
   const report = { command: "node scripts/test-backup-ui.mjs", inputs: config.inputs, css: config.css, assertions, screenshots, runtimeErrors,
-    limitations: ["独立组件容器，不是完整设置导航窗口。", "合成桥仅验证渲染与现有交互门槛；不验证真实备份加密、文件选择、磁盘读写或恢复事务。", "未确认风险资源允许暂缓，最终确认可以只恢复安全资源；测试沿用此现有逻辑，不强制所有风险资源启用。"] };
+    limitations: ["独立组件容器，不是完整设置导航窗口。", "仅使用合成桥，不验证真实加密、文件选择、磁盘读写或恢复事务。"] };
   app.setPath("userData", path.join(config.temporary, "userData"));
   app.setPath("sessionData", path.join(config.temporary, "sessionData"));
-  app.disableHardwareAcceleration();
-  app.commandLine.appendSwitch("force-device-scale-factor", "1");
+  app.disableHardwareAcceleration(); app.commandLine.appendSwitch("force-device-scale-factor", "1");
   const evaluate = expression => win.webContents.executeJavaScript(expression, true);
   const pause = () => evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   const check = async (name, expression) => {
-    const value = await evaluate(expression);
-    const passed = value === true;
-    assertions.push({ name, passed, ...(passed ? {} : { actual: value }) });
+    const actual = await evaluate(expression), passed = actual === true;
+    assertions.push({ name, passed, ...(passed ? {} : { actual }) });
     console.log(`${passed ? "PASS" : "FAIL"} ${name}`);
-    if (!passed) throw new Error(`Assertion failed: ${name}; actual=${JSON.stringify(value)}`);
+    if (!passed) throw new Error(`Assertion failed: ${name}; actual=${JSON.stringify(actual)}`);
   };
   const act = async expression => { await evaluate(expression); await pause(); };
   const wait = async expression => {
-    for (let attempt = 0; attempt < 100; attempt++) {
-      if (await evaluate(expression)) return;
+    for (let i = 0; i < 100; i++) {
+      if (await evaluate(`Boolean(${expression})`)) return;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw new Error(`Timed out: ${expression}`);
   };
-  const click = async text => act(`(() => { const button = [...document.querySelectorAll('button')].find(item => item.textContent.trim() === ${JSON.stringify(text)}); if (!button) throw new Error('Missing button'); button.click(); })()`);
-  const password = async (index, value) => act(`(() => { const input = document.querySelectorAll('input[type=password]')[${index}]; if (!input) throw new Error('Missing password'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)}); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-  const buttonDisabled = text => `(() => { const button = [...document.querySelectorAll('button')].find(item => item.textContent.trim() === ${JSON.stringify(text)}); if (!button) throw new Error('Missing expected button'); return button.disabled === true; })()`;
-  const checkbox = async selector => act(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const click = async label => act(`(() => {const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}); if(!b) throw new Error('Missing button: '+${JSON.stringify(label)}); b.click();})()`);
+  const disabled = label => `(() => {const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}); return !!b && b.disabled;})()`;
+  const password = async (index, value) => act(`(() => {const input=document.querySelectorAll('input[type=password]')[${index}]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   const geometry = async name => check(`${name}：没有水平溢出`, `(() => {
-    const nodes = [document.documentElement, document.body, document.querySelector('.backup-settings'), ...document.querySelectorAll('.backup-settings *')];
-    const failures = nodes.filter(node => node.getClientRects().length && !node.closest('details:not([open]) > :not(summary)') && node.scrollWidth > node.clientWidth + 2 && getComputedStyle(node).display !== 'inline');
-    return failures.length === 0 || failures.map(node => ({tag: node.tagName, class: node.className, width: node.clientWidth, scroll: node.scrollWidth}));
+    const nodes=[document.documentElement,document.body,document.querySelector('.backup-settings'),...document.querySelectorAll('.backup-settings *')];
+    const failures=nodes.filter(n=>n.getClientRects().length && !n.closest('details:not([open]) > :not(summary)') && n.scrollWidth>n.clientWidth+2 && getComputedStyle(n).display!=='inline' && !(n.matches('.backup-filename,.backup-progress-resource') && getComputedStyle(n).textOverflow==='ellipsis'));
+    return failures.length===0 || failures.map(n=>({class:n.className,width:n.clientWidth,scroll:n.scrollWidth}));
   })()`);
   const shot = async name => {
-    await pause();
-    const file = path.join(config.output, `backup-${name}.png`);
-    const image = await win.webContents.capturePage();
-    if (image.isEmpty()) throw new Error("Empty screenshot");
-    await fs.writeFile(file, image.toPNG());
-    screenshots.push({ file, ...image.getSize() });
+    await pause(); const file=path.join(config.output,`backup-${name}.png`), image=await win.webContents.capturePage();
+    if(image.isEmpty()) throw new Error("Empty screenshot");
+    await fs.writeFile(file,image.toPNG()); screenshots.push({file,...image.getSize()});
   };
-  const resize = async (width, height) => { win.setContentSize(width, height); await wait(`innerWidth === ${width} && innerHeight === ${height}`); await pause(); };
-  const scrollTo = async selector => act(`(() => { const container = document.querySelector('.backup-settings'), target = document.querySelector(${JSON.stringify(selector)}); container.scrollTop = container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top; })()`);
+  const scrollTo = async selector => act(`(() => {const c=document.querySelector('.backup-content'),t=document.querySelector(${JSON.stringify(selector)});c.scrollTop+=t.getBoundingClientRect().top-c.getBoundingClientRect().top;})()`);
+  const resize = async (width,height) => {win.setContentSize(width,height);await wait(`innerWidth===${width} && innerHeight===${height}`);await pause();};
+  const selectAndUnlock = async () => {
+    await click("从文件恢复"); await wait("document.querySelector('.backup-unlock')");
+    await password(2,"fixture-restore-password"); await click("解锁并验证");
+    await wait("typeof window.__backupFixture.finishUnlock==='function'");
+    await act("window.__backupFixture.finishUnlock()"); await wait("document.querySelector('.backup-preview') && !document.querySelector('.backup-progress')");
+  };
   try {
-    await app.whenReady();
-    nativeTheme.themeSource = "light";
-    const isolated = session.fromPartition("backup-ui-fixture");
-    isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    isolated.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !details.url.startsWith("file:") && !details.url.startsWith("devtools:") }));
-    win = new BrowserWindow({ show: true, width: 1080, height: 700, useContentSize: true, autoHideMenuBar: true,
-      webPreferences: { session: isolated, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } });
-    win.webContents.on("console-message", details => { if (details.level === "error") runtimeErrors.push(details.message); });
-    win.webContents.on("render-process-gone", (_event, details) => runtimeErrors.push(JSON.stringify(details)));
-    await win.loadFile(config.html);
-    await wait("document.querySelector('h2')?.textContent === '备份'");
-    await check("初始标题为备份", "document.querySelector('h2').textContent === '备份'");
-    await check("初始仅两个创建密码输入", "document.querySelectorAll('input[type=password]').length === 2");
-    await check("初始保存备份禁用", buttonDisabled("保存备份"));
-    await check("未选文件不显示恢复密码或解锁按钮", "!document.querySelector('.backup-unlock') && ![...document.querySelectorAll('button')].some(item => item.textContent === '解锁并验证')");
-    await check("宽屏密码为双列", "(() => { const [a,b] = [...document.querySelectorAll('.backup-passwords input')].map(item => item.getBoundingClientRect()); return Math.abs(a.top-b.top) < 2 && b.left > a.right; })()");
-    await check("真实主题与当前设置样式生效", "(() => { const styles = getComputedStyle(document.querySelector('.backup-input')); return styles.height === '36px' && getComputedStyle(document.documentElement).getPropertyValue('--text').trim().length > 0; })()");
-    await geometry("初始宽屏");
-    await shot("wide-light");
-    await resize(420, 760);
-    await check("窄屏密码实际变为单列", "(() => { const [a,b] = [...document.querySelectorAll('.backup-passwords input')].map(item => item.getBoundingClientRect()); return b.top > a.bottom && Math.abs(a.left-b.left) < 2 && Math.abs(a.width-b.width) < 2; })()");
-    await geometry("初始窄屏");
-    await shot("narrow-light");
-    await resize(1080, 700);
-    const lightColor = await evaluate("getComputedStyle(document.querySelector('.backup-settings')).color");
-    await act("document.documentElement.dataset.theme = 'dark'; document.documentElement.classList.add('dark')");
-    await check("暗色主题实际改变前景颜色", `getComputedStyle(document.querySelector('.backup-settings')).color !== ${JSON.stringify(lightColor)}`);
-    await geometry("初始暗色");
-    await shot("wide-dark");
-    await act("document.documentElement.dataset.theme = 'light'; document.documentElement.classList.remove('dark')");
-    await password(0, "fixture-pass-123"); await password(1, "fixture-pass-123");
-    await check("密码有效但未扫描仍禁用保存", buttonDisabled("保存备份"));
-    await click("选择项目"); await wait("document.querySelector('.backup-projects') !== null");
-    await check("项目仅来自合成选择桥", "window.__backupFixture.calls.some(item => item.method === 'backupSelectProjects') && document.querySelector('.backup-projects').textContent.includes('合成项目')");
-    await click("扫描内容"); await wait("document.querySelector('.backup-scan') !== null && !document.querySelector('.backup-progress')");
-    await check("扫描传递合成项目token", "JSON.stringify(window.__backupFixture.calls.find(item => item.method === 'backupScan').projectTokens) === JSON.stringify(['synthetic-project-token'])");
-    await check("匹配有效密码仍需确认扫描警告", buttonDisabled("保存备份"));
-    await checkbox(".backup-scan input[type=checkbox]");
-    await password(0, "1234567"); await password(1, "1234567");
-    await check("已扫描且已确认警告但七字符密码仍禁用", buttonDisabled("保存备份"));
-    await password(0, "12345678"); await password(1, "87654321");
-    await check("八字符密码不匹配仍禁用", buttonDisabled("保存备份"));
-    await password(1, "12345678");
-    await check("扫描加匹配八字符密码加警告确认才启用", `!${buttonDisabled("保存备份")}`);
-    await password(0, "x".repeat(1025)); await password(1, "x".repeat(1025));
-    await check("超过1024字符仍禁用", buttonDisabled("保存备份"));
-    await password(0, "12345678"); await password(1, "12345678");
-    await checkbox(".backup-scan input[type=checkbox]");
-    await check("撤销扫描警告确认再次禁用", buttonDisabled("保存备份"));
-    await shot("scan-warning");
-    await act("window.__backupFixture.scanBlocked = true");
-    await click("扫描内容"); await wait("document.querySelector('.backup-scan [role=alert]') !== null && !document.querySelector('.backup-progress')");
-    await checkbox(".backup-scan input[type=checkbox]");
-    await check("有阻断项即使密码与警告满足仍禁用", buttonDisabled("保存备份"));
-    await act("document.querySelector('.backup-scan details summary').click()");
-    await check("展开后资源清单真实可见", "document.querySelector('.backup-scan details').open && document.querySelector('.backup-scan details li').checkVisibility({contentVisibilityAuto:true})");
-    await shot("scan-expanded");
-    await act("document.querySelector('.backup-scan details summary').click()");
-    await check("折叠后仅清单隐藏", "!document.querySelector('.backup-scan details').open && !document.querySelector('.backup-scan details li').checkVisibility({contentVisibilityAuto:true})");
-    await check("折叠时扫描警告与阻断项仍显示", "(() => { const scan = document.querySelector('.backup-scan'); return [...scan.querySelectorAll('li')].filter(item => !item.closest('details')).length === 2 && [...scan.querySelectorAll('li')].filter(item => !item.closest('details')).every(item => item.getBoundingClientRect().height > 0) && scan.querySelector('[role=alert]').textContent.includes('合成阻断项'); })()");
-    await geometry("扫描折叠宽屏");
-    await shot("scan-collapsed-blocked");
-    await resize(420, 760); await geometry("扫描窄屏"); await shot("scan-narrow");
-    await resize(1080, 700);
-    await click("选择备份文件"); await wait("document.querySelector('.backup-unlock') !== null");
-    await check("选择合成文件后才出现第三个密码输入", "document.querySelectorAll('input[type=password]').length === 3 && document.querySelector('.backup-filename').textContent === 'synthetic-only.pibackup'");
-    await check("空恢复密码不可解锁", buttonDisabled("解锁并验证"));
-    await password(2, "fixture-restore-password"); await click("解锁并验证");
-    await wait("document.querySelectorAll('.backup-resource').length === 5 && !document.querySelector('.backup-progress')");
-    await check("解锁后隐藏恢复密码输入", "!document.querySelector('.backup-unlock') && document.querySelectorAll('input[type=password]').length === 2");
-    await check("安全数据默认启用且可执行与安全策略逐项暂缓", "(() => { const checks = [...document.querySelectorAll('.backup-resource input[type=checkbox]')]; return checks[0].checked && checks.slice(1).every(item => !item.checked); })()");
-    await check("无最终consent时不允许恢复", buttonDisabled("确认恢复"));
-    await scrollTo(".backup-preview"); await geometry("恢复预览宽屏"); await shot("restore-preview");
-    await resize(420, 760); await geometry("恢复预览窄屏"); await shot("restore-preview-narrow");
-    await resize(1080, 700);
-    await checkbox(".backup-resource:nth-of-type(2) input[type=checkbox]");
-    await check("单独启用插件不连带启用安全策略", "(() => { const checks = [...document.querySelectorAll('.backup-resource input[type=checkbox]')]; return checks[1].checked && !checks[2].checked; })()");
-    await checkbox(".backup-resource:nth-of-type(3) input[type=checkbox]");
-    await check("风险逐项确认后仍需最终consent", buttonDisabled("确认恢复"));
-    await checkbox(".backup-consent input");
-    await check("consent允许恢复已确认项，未确认风险继续暂缓", `!${buttonDisabled("确认恢复")}`);
-    await checkbox(".backup-resource:nth-of-type(4) input[type=checkbox]");
-    await check("显式选择未映射资源会阻止恢复", buttonDisabled("确认恢复"));
-    await check("未映射阻断提示显示", "document.querySelector('.backup-preview [role=alert]')?.getBoundingClientRect().height > 0");
-    await click("选择/更改恢复目录"); await wait("window.__backupFixture.calls.some(item => item.method === 'backupSelectMappingTarget') && !document.querySelector('.backup-progress')");
-    await check("合成映射解除未映射阻断并保留选择", `!${buttonDisabled("确认恢复")} && [...document.querySelectorAll('.backup-resource input[type=checkbox]')].slice(1,4).every(item => item.checked)`);
-    await checkbox(".backup-resource:nth-of-type(5) input[type=checkbox]");
-    await check("选择已阻断资源后最终consent也无法绕过", buttonDisabled("确认恢复"));
-    await scrollTo(".backup-resource:nth-of-type(5)"); await shot("restore-blocked");
-    await checkbox(".backup-resource:nth-of-type(5) input[type=checkbox]");
-    await checkbox(".backup-consent input");
-    await check("撤销最终consent再次禁止恢复", buttonDisabled("确认恢复"));
-    await checkbox(".backup-consent input");
-    await check("暂缓阻断项且最终consent后允许恢复", `!${buttonDisabled("确认恢复")}`);
-    await shot("restore-consent");
-    await click("确认恢复"); await wait("window.__backupFixture.restoreRequests.length === 1 && !document.querySelector('.backup-progress')");
-    await check("仅合成恢复调用收到准确逐资源决策与最新指纹", "(() => { const request = window.__backupFixture.restoreRequests[0]; return request.configurationConsent === true && request.planFingerprint === 'synthetic-restore-plan-v2' && request.decisions.length === 5 && request.decisions.filter(item => item.activation === 'enable').length === 4 && request.decisions.find(item => item.resourceId === 'blocked-fixture').activation === 'defer' && !('password' in request); })()");
-    await check("合成恢复结果呈现且清理预览", "!document.querySelector('.backup-preview') && document.querySelector('.backup-feedback').textContent.includes('已恢复 4 项')");
-    await check("从未调用任何导出（包括合成导出）", "window.__backupFixture.exportCalls === 0");
-    await check("所有桥调用均为明确合成方法", "window.__backupFixture.calls.every(item => ['backupSelectProjects','backupScan','backupInspect','backupSelectMappingTarget','backupRestore','backupCancel','onBackupProgress','unsubscribeProgress'].includes(item.method))");
-    report.bridgeCalls = await evaluate("window.__backupFixture.calls");
-    if (runtimeErrors.length) throw new Error(`Renderer errors: ${runtimeErrors.join('; ')}`);
-    report.passed = true;
-    console.log(`Backup UI: ${assertions.length}/${assertions.length} passed; ${screenshots.length} screenshots`);
-  } catch (error) {
-    report.passed = false; report.failure = error.stack || String(error);
-    console.error(report.failure);
-    if (win && !win.isDestroyed()) { try { await shot("failure"); } catch {} }
+    await app.whenReady(); nativeTheme.themeSource="light";
+    const isolated=session.fromPartition("backup-ui-fixture");
+    isolated.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
+    isolated.webRequest.onBeforeRequest((details,callback)=>callback({cancel:!details.url.startsWith("file:") && !details.url.startsWith("devtools:")}));
+    win=new BrowserWindow({show:true,width:1080,height:780,useContentSize:true,autoHideMenuBar:true,
+      webPreferences:{session:isolated,nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}});
+    win.webContents.on("console-message",details=>{if(details.level==="error")runtimeErrors.push(details.message);});
+    win.webContents.on("render-process-gone",(_event,details)=>runtimeErrors.push(JSON.stringify(details)));
+    await win.loadFile(config.html); await wait("document.querySelector('h2')?.textContent==='备份'");
+    await wait("document.querySelector('.backup-checkpoints select option')");
+    await check("进入页面读取真实留档入口", "window.__backupFixture.calls.some(c=>c.method==='backupListCheckpoints') && document.querySelector('.backup-checkpoints select').value==='synthetic-earlier-checkpoint'");
+    await check("初始只两项密码，没有扫描、资源或风险选项", "document.querySelectorAll('input[type=password]').length===2 && !document.querySelector('input[type=checkbox],input[type=radio],.backup-scan,.backup-resource,.backup-mappings,details') && document.querySelectorAll('.backup-section').length===2");
+    await check("空密码创建按钮禁用",disabled("创建备份"));
+    await geometry("初始宽屏"); await shot("initial-wide");
+    await password(0,"1234567"); await password(1,"1234567"); await check("短密码不能创建",disabled("创建备份"));
+    await password(0,"12345678"); await password(1,"87654321"); await check("不匹配密码不能创建",disabled("创建备份"));
+    await password(1,"12345678"); await click("创建备份"); await wait("document.querySelector('.backup-result') && !document.querySelector('.backup-progress')");
+    await check("一键创建请求不含扫描和范围，数量来自接口", "window.__backupFixture.createRequests.length===1 && window.__backupFixture.createRequests[0].keys.join(',')==='confirmPassword,operationId,password' && window.__backupFixture.createRequests[0].validPasswords && document.querySelector('.backup-result > p').textContent==='已导出 307 个文件（2048 字节）。'");
+    await check("创建成功清空密码且没有主动提示区", "[...document.querySelectorAll('input[type=password]')].every(i=>i.value==='') && !document.querySelector('.backup-result-details,[role=alert]')");
+    await act("window.__backupFixture.createError='synthetic creation failure 12345678'");
+    await password(0,"12345678"); await password(1,"12345678"); await click("创建备份"); await wait("document.querySelector('[role=alert]') && !document.querySelector('.backup-progress')");
+    await check("仅发生异常才显示错误", "document.querySelector('[role=alert]').textContent.includes('synthetic creation failure') && !document.querySelector('[role=alert]').textContent.includes('12345678') && !document.querySelector('.backup-result')");
+    await act("window.__backupFixture.createError='';window.__backupFixture.holdCreate=true;window.__backupFixture.cancelCreate=true");
+    await password(0,"12345678"); await password(1,"12345678"); await click("创建备份"); await wait("typeof window.__backupFixture.finishCreate==='function'");
+    await click("取消操作"); await check("创建取消请求不立即伪造取消结果", "!document.querySelector('.backup-result') && !document.querySelector('.backup-feedback') && document.querySelector('.backup-progress').textContent.includes('等待操作结果')");
+    await act("window.__backupFixture.finishCreate()"); await wait("!document.querySelector('.backup-progress')");
+    await check("创建接口明确取消后才显示取消", "document.querySelector('.backup-feedback').textContent==='操作已取消。' && !document.querySelector('.backup-result')");
+    await act("window.__backupFixture.holdCreate=false;window.__backupFixture.cancelCreate=false");
+    await click("从文件恢复"); await wait("document.querySelector('.backup-unlock')");
+    await check("所选长文件名省略且title保留全文，可重新选择", "(() => {const n=document.querySelector('.backup-filename');return n.title===window.__backupFixture.archiveName && n.scrollWidth>n.clientWidth && getComputedStyle(n).textOverflow==='ellipsis' && [...document.querySelectorAll('button')].some(b=>b.textContent==='重新选择');})()");
+    await check("验证前不能恢复且空密码不能解锁", `${disabled("解锁并验证")} && !document.querySelector('.backup-preview')`);
+    await password(2,"wrong-password"); await click("解锁并验证"); await wait("document.querySelector('[role=alert]') && !document.querySelector('.backup-progress')");
+    await check("密码错误不解锁，输入清空", "!document.querySelector('.backup-preview') && document.querySelectorAll('input[type=password]')[2].value===''");
+    await password(2,"fixture-restore-password"); await click("解锁并验证"); await wait("typeof window.__backupFixture.finishUnlock==='function'");
+    await act("window.__backupFixture.emit('verify',307,307)");
+    await check("忙时控件禁用，验证显示确定进度", "document.querySelector('.backup-progress progress').value===307 && [...document.querySelectorAll('.backup-content button,input')].every(n=>n.disabled)");
+    await act("window.__backupFixture.emit('plan',0,0)");
+    await check("未知总量使用不确定进度，不伪造百分比", "!document.querySelector('.backup-progress progress').hasAttribute('value') && !document.querySelector('.backup-progress > span')");
+    await act("window.__backupFixture.emit('plan',14,47,{resource:'synthetic-resource-'.repeat(20),checked:125})");
+    await check("真实资源进度省略长名", "document.querySelector('.backup-progress-detail').title.length>200 && document.querySelector('.backup-progress-detail').textContent.includes('已检查 125 项') && document.querySelector('.backup-progress > span').textContent==='14 / 47'");
+    await act("window.__backupFixture.emit('plan',14,47,{resource:'synthetic-resource-'.repeat(20)})");
+    await check("未提供检查数量时不补造零值", "!document.querySelector('.backup-progress-detail').textContent.includes('已检查')");
+    await geometry("验证进度宽屏"); await shot("restore-plan-wide");
+    await resize(760,780); await geometry("验证进度窄屏"); await shot("restore-plan-narrow");
+    await resize(1080,780); await act("window.__backupFixture.finishUnlock()"); await wait("document.querySelector('.backup-preview') && !document.querySelector('.backup-progress')");
+    await check("验证后仅短摘要和两个动作，不显示资源明细或风险门槛", "document.querySelector('.backup-summary-count').textContent==='共 36 项' && document.querySelector('.backup-summary-date').textContent.includes('2026') && document.querySelector('.backup-kind-summary').textContent.includes('MCP 5') && !document.querySelector('.backup-unlock,.backup-legacy,input[type=checkbox],input[type=radio],.backup-resource,details')");
+    await check("完整快照允许主恢复和次合并", `!${disabled("恢复备份")} && !${disabled("合并导入")} && document.querySelector('.backup-restore-actions .config-button-primary').textContent==='恢复备份'`);
+    await check("主次恢复操作保持相邻，不分散在卡片两端", "(() => {const b=document.querySelectorAll('.backup-restore-actions button');return b[1].getBoundingClientRect().left-b[0].getBoundingClientRect().right<=16;})()");
+    await scrollTo(".backup-section[aria-labelledby=backup-restore-heading]"); await geometry("恢复摘要宽屏"); await shot("restore-preview-wide");
+    await resize(760,780); await geometry("恢复摘要窄屏"); await shot("restore-preview-narrow"); await resize(1080,780);
+    await click("恢复备份"); await wait("typeof window.__backupFixture.finishRestore==='function'");
+    await check("完整恢复请求只有token、模式、operationId、指纹", "(() => {const r=window.__backupFixture.restoreRequests[0];return r.mode==='full' && r.planFingerprint==='synthetic-plan-v1' && Object.keys(r).sort().join(',')==='mode,operationId,planFingerprint,token';})()");
+    await act("window.__backupFixture.emit('checkpoint',1,2)"); await check("留档阶段正确显示", "document.querySelector('.backup-progress p').textContent==='保存恢复前留档'");
+    await act("window.__backupFixture.emit('commit',1,1)"); await check("提交阶段不能误取消",disabled("取消操作"));
+    await act("window.__backupFixture.emit('reload',0,0)"); await check("重载阶段不能误取消",disabled("取消操作"));
+    await act("window.__backupFixture.emit('done',1,1)");
+    await check("done事件不产生成功或运行已生效结论", "!document.querySelector('.backup-result') && document.querySelector('.backup-progress p').textContent==='正在确认结果…'");
+    await act("window.__backupFixture.finishRestore()"); await wait("document.querySelector('.backup-result') && !document.querySelector('.backup-progress')");
+    await check("结果只读真实计数，committed不等于运行验证", "document.querySelector('.backup-result > p').textContent==='已恢复 8 项，保留 1 项，暂缓 2 项。' && !document.querySelector('.backup-result').textContent.includes('已验证当前运行配置') && !document.querySelector('.backup-preview')");
+    await check("恢复完成后有真实回退入口", "[...document.querySelectorAll('button')].some(b=>b.textContent==='回退此次恢复')");
+    await click("回退此次恢复"); await wait("typeof window.__backupFixture.finishRollback==='function'");
+    await check("回退使用恢复接口返回的留档ID", "window.__backupFixture.rollbackRequests[0].id==='synthetic-restore-checkpoint'");
+    await act("window.__backupFixture.finishRollback()"); await wait("document.querySelector('.backup-result') && !document.querySelector('.backup-progress')");
+    await check("回退结果及运行验证仅来自API", "document.querySelector('.backup-result > p').textContent==='已回退 8 项，保留 0 项，暂缓 0 项。' && document.querySelector('.backup-result').textContent.includes('已验证当前运行配置。')");
+    await click("回退到此留档"); await wait("typeof window.__backupFixture.finishRollback==='function'");
+    await check("历史留档入口使用选中真实ID", "window.__backupFixture.rollbackRequests[1].id===document.querySelector('.backup-checkpoints select').value");
+    await act("window.__backupFixture.finishRollback()"); await wait("!document.querySelector('.backup-progress')");
+    await act("window.__backupFixture.complete=false"); await selectAndUnlock();
+    await check("仅实际遇到不完整快照才提示并禁用完整恢复", `${disabled("恢复备份")} && !${disabled("合并导入")} && document.querySelector('.backup-legacy').textContent.includes('仅支持合并导入')`);
+    await scrollTo(".backup-preview"); await shot("restore-legacy");
+    await act("window.__backupFixture.restoreResult={restored:3,skipped:2,deferred:1,warnings:['synthetic dependency warning'],committed:true,runtimeVerified:false,unavailable:1,loginRequired:true,restartRequired:true,rollbackId:'synthetic-merge-checkpoint'}");
+    await click("合并导入"); await wait("typeof window.__backupFixture.finishRestore==='function'");
+    await check("旧版备份仅发merge请求", "window.__backupFixture.restoreRequests[1].mode==='merge'");
+    await click("取消操作");
+    await check("提交前请求取消仍等待API，不显示假取消或提前释放token", "!document.querySelector('.backup-result') && !!document.querySelector('.backup-preview') && !document.querySelector('.backup-feedback') && !window.__backupFixture.calls.some(c=>c.method==='backupCancel' && c.token===window.__backupFixture.restoreRequests[1].token)");
+    await act("window.__backupFixture.finishRestore()"); await wait("document.querySelector('.backup-result') && !document.querySelector('.backup-progress')");
+    await check("取消请求后若实际已完成，显示真实结果和后续操作", "document.querySelector('.backup-result > p').textContent==='已恢复 3 项，保留 2 项，暂缓 1 项。' && !document.querySelector('.backup-result').textContent.includes('操作已取消') && ['尚未验证当前运行配置','1 项当前不可用','需要重新登录','需要重启应用'].every(s=>document.querySelector('.backup-result').textContent.includes(s))");
+    await check("异常信息按需显示，不产生资源清单", "!!document.querySelector('.backup-result-details') && !document.querySelector('.backup-resource,.backup-mappings,input[type=checkbox]')");
+    await act("document.querySelector('.backup-result-details summary').click()"); await scrollTo(".backup-result"); await geometry("恢复结果"); await shot("restore-result");
+    await act("window.__backupFixture.restoreResult={committed:true,warnings:[]}");
+    await selectAndUnlock(); await click("合并导入"); await wait("typeof window.__backupFixture.finishRestore==='function'");
+    await act("window.__backupFixture.finishRestore()"); await wait("document.querySelector('[role=alert]') && !document.querySelector('.backup-progress')");
+    await check("只有committed缺少结果时不宣告恢复成功", "!document.querySelector('.backup-result') && document.querySelector('[role=alert]').textContent.includes('无效结果')");
+    await click("重新选择"); await wait("document.querySelector('.backup-unlock')");
+    await password(2,"fixture-restore-password"); await click("解锁并验证"); await wait("typeof window.__backupFixture.finishUnlock==='function'");
+    await click("取消操作"); await act("window.__backupFixture.finishUnlock()"); await wait("!document.querySelector('.backup-progress')");
+    await check("取消验证不接受迟到预览且清理token和密码", "!document.querySelector('.backup-preview,.backup-unlock') && [...document.querySelectorAll('input[type=password]')].every(n=>n.value==='') && window.__backupFixture.calls.some(c=>c.method==='backupCancel' && c.token)");
+    await click("从文件恢复"); await wait("document.querySelector('.backup-unlock')");
+    await password(2,"fixture-restore-password"); await click("解锁并验证"); await wait("typeof window.__backupFixture.finishUnlock==='function'");
+    await act("window.__unmountBackup();window.__backupFixture.finishUnlock()");
+    await check("卸载只取消自有operation和token，并退订进度", "!document.querySelector('.backup-settings') && window.__backupFixture.calls.some(c=>c.method==='unsubscribeProgress') && window.__backupFixture.calls.filter(c=>c.method==='backupCancel' && c.operationId).length>=3 && window.__backupFixture.calls.filter(c=>c.method==='backupCancel' && c.token).length>=4");
+    await check("全程仅调用新备份UI的合成API", "window.__backupFixture.calls.every(c=>['backupCreate','backupListCheckpoints','backupInspect','backupRestore','backupRollback','backupCancel','onBackupProgress','unsubscribeProgress'].includes(c.method))");
+    report.bridgeCalls=await evaluate("window.__backupFixture.calls");
+    if(runtimeErrors.length) throw new Error(`Renderer errors: ${runtimeErrors.join('; ')}`);
+    report.passed=true; console.log(`Backup UI: ${assertions.length}/${assertions.length} passed; ${screenshots.length} screenshots`);
+  } catch(error) {
+    report.passed=false;report.failure=error.stack||String(error);console.error(report.failure);
+    if(win && !win.isDestroyed()) {try {await shot("failure");} catch {}}
   } finally {
-    await fs.writeFile(path.join(config.output, "backup-ui-report.json"), JSON.stringify(report, null, 2));
-    if (win && !win.isDestroyed()) win.destroy();
-    app.exit(report.passed ? 0 : 1);
+    await fs.writeFile(path.join(config.output,"backup-ui-report.json"),JSON.stringify(report,null,2));
+    if(win && !win.isDestroyed())win.destroy();app.exit(report.passed?0:1);
   }
 }
 
 try {
   await fs.access(electron);
-  const assets = path.join(root, "dist/renderer/assets");
-  const css = (await fs.readdir(assets)).filter(name => name.endsWith(".css")).sort().map(name => path.join(assets, name));
-  if (!css.length) throw new Error("Missing built renderer CSS. Run the existing UI build first; this script never rebuilds production files.");
-  // Append the actual current source stylesheet to avoid a stale build hiding recent UI changes.
-  css.push(path.join(root, "app/settings.css"));
-  const inputs = await Promise.all(["scripts/test-backup-ui.mjs", "components/BackupSettings.tsx", "shared/backup.ts", "hooks/useI18n.tsx", "lib/i18n/messages/backup.ts", ...css.map(file => path.relative(root, file))].map(async file => ({
-    file, sha256: createHash("sha256").update(await fs.readFile(path.join(root, file))).digest("hex"),
-  })));
-  await fs.mkdir(output, { recursive: true });
-  // Do not let a previous report/failure image masquerade as this run's evidence.
-  await Promise.all(["backup-ui-report.json", "backup-failure.png"].map(name => fs.rm(path.join(output, name), { force: true })));
-  const entry = path.join(temporary, "renderer.tsx");
-  await fs.writeFile(entry, `import React from 'react';\nimport { createRoot } from 'react-dom/client';\nimport { BackupSettings } from ${JSON.stringify(path.join(root, "components/BackupSettings.tsx"))};\nimport { I18nProvider } from ${JSON.stringify(path.join(root, "hooks/useI18n.tsx"))};\n(${installSyntheticBridge.toString()})();\ncreateRoot(document.getElementById('root')).render(<I18nProvider><BackupSettings /></I18nProvider>);\n`);
-  await build({ absWorkingDir: root, entryPoints: [entry], outfile: path.join(temporary, "renderer.js"), bundle: true, platform: "browser", format: "iife", jsx: "automatic", nodePaths: [path.join(root, "node_modules")], alias: { "@": root }, define: { "process.env.NODE_ENV": '"production"' }, logLevel: "warning" });
-  const html = path.join(temporary, "index.html");
-  const escapeAttribute = value => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
-  await fs.writeFile(html, `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">${css.map(file => `<link rel="stylesheet" href="${escapeAttribute(pathToFileURL(file).href)}">`).join("")}<style>/* Harness geometry only. All component rules and theme tokens are actual project CSS. */html,body,#root{width:100%;height:100%;margin:0}body{background:var(--bg);color:var(--text)}#root{box-sizing:border-box;padding:24px;display:flex;justify-content:center;align-items:flex-start}</style></head><body><div id="root"></div><script src="renderer.js"></script></body></html>`);
-  const main = path.join(temporary, "main.cjs");
-  await build({ stdin: { contents: `(${runElectron.toString()})(${JSON.stringify({ temporary, output, html, inputs, css })}).catch(error => {console.error(error);require('electron').app.exit(1)});`, resolveDir: root }, outfile: main, bundle: true, platform: "node", format: "cjs", external: ["electron"], logLevel: "warning" });
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) if (/ELECTRON_RUN_AS_NODE|(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|CLIENT_KEY|NPM_CONFIG_USERCONFIG|^(?:PI_|XDG_|OPENAI|ANTHROPIC|GOOGLE|GEMINI|AWS_|AZURE_|GCP_|CLOUDSDK_|VERTEX_))/i.test(key)) delete env[key];
-  Object.assign(env, { HOME: temporary, USERPROFILE: temporary, APPDATA: path.join(temporary, "appdata"), LOCALAPPDATA: path.join(temporary, "localappdata"), TEMP: path.join(temporary, "tmp"), TMP: path.join(temporary, "tmp") });
-  for (const directory of [env.APPDATA, env.LOCALAPPDATA, env.TEMP]) await fs.mkdir(directory, { recursive: true });
-  const child = spawn(electron, [main], { cwd: temporary, env, stdio: "inherit", windowsHide: false });
-  const timeout = setTimeout(() => { console.error("Backup UI Electron timeout (120 seconds)"); child.kill(); }, 120_000);
-  try {
-    const code = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", code => resolve(code ?? 1)); });
-    process.exitCode = Number(code);
-  } finally { clearTimeout(timeout); }
+  const assets=path.join(root,"dist/renderer/assets");
+  const css=(await fs.readdir(assets)).filter(name=>name.endsWith(".css")).sort().map(name=>path.join(assets,name));
+  if(!css.length)throw new Error("Missing built renderer CSS. Run the existing UI build first; this script never rebuilds production files.");
+  css.push(path.join(root,"app/settings.css"),path.join(root,"renderer/backup-settings.css"));
+  const inputs=await Promise.all(["scripts/test-backup-ui.mjs","components/BackupSettings.tsx","shared/backup.ts","hooks/useI18n.tsx","lib/i18n/messages/backup.ts",...css.map(file=>path.relative(root,file))].map(async file=>({file,sha256:createHash("sha256").update(await fs.readFile(path.join(root,file))).digest("hex")})));
+  await fs.mkdir(output,{recursive:true});
+  await Promise.all(["backup-ui-report.json","backup-failure.png"].map(name=>fs.rm(path.join(output,name),{force:true})));
+  const entry=path.join(temporary,"renderer.tsx");
+  await fs.writeFile(entry,`import React from 'react';\nimport {createRoot} from 'react-dom/client';\nimport {BackupSettings} from ${JSON.stringify(path.join(root,"components/BackupSettings.tsx"))};\nimport {I18nProvider} from ${JSON.stringify(path.join(root,"hooks/useI18n.tsx"))};\n(${installSyntheticBridge.toString()})();\nconst root=createRoot(document.getElementById('root'));root.render(<I18nProvider><BackupSettings/></I18nProvider>);window.__unmountBackup=()=>root.unmount();\n`);
+  await build({absWorkingDir:root,entryPoints:[entry],outfile:path.join(temporary,"renderer.js"),bundle:true,platform:"browser",format:"iife",jsx:"automatic",nodePaths:[path.join(root,"node_modules")],alias:{"@":root},define:{"process.env.NODE_ENV":'"production"'},logLevel:"warning"});
+  const html=path.join(temporary,"index.html"), escapeAttribute=value=>value.replaceAll("&","&amp;").replaceAll('"',"&quot;");
+  await fs.writeFile(html,`<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">${css.map(file=>`<link rel="stylesheet" href="${escapeAttribute(pathToFileURL(file).href)}">`).join("")}<style>html,body,#root{width:100%;height:100%;margin:0}body{background:var(--bg);color:var(--text)}#root{box-sizing:border-box;padding:24px;display:flex;justify-content:center;align-items:flex-start}</style></head><body><div id="root"></div><script src="renderer.js"></script></body></html>`);
+  const main=path.join(temporary,"main.cjs");
+  await build({stdin:{contents:`(${runElectron.toString()})(${JSON.stringify({temporary,output,html,inputs,css})}).catch(error=>{console.error(error);require('electron').app.exit(1)});`,resolveDir:root},outfile:main,bundle:true,platform:"node",format:"cjs",external:["electron"],logLevel:"warning"});
+  const env={...process.env};
+  for(const key of Object.keys(env))if(/ELECTRON_RUN_AS_NODE|(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|CLIENT_KEY|NPM_CONFIG_USERCONFIG|^(?:PI_|XDG_|OPENAI|ANTHROPIC|GOOGLE|GEMINI|AWS_|AZURE_|GCP_|CLOUDSDK_|VERTEX_))/i.test(key))delete env[key];
+  Object.assign(env,{HOME:temporary,USERPROFILE:temporary,APPDATA:path.join(temporary,"appdata"),LOCALAPPDATA:path.join(temporary,"localappdata"),TEMP:path.join(temporary,"tmp"),TMP:path.join(temporary,"tmp")});
+  for(const directory of [env.APPDATA,env.LOCALAPPDATA,env.TEMP])await fs.mkdir(directory,{recursive:true});
+  const child=spawn(electron,[main],{cwd:temporary,env,stdio:"inherit",windowsHide:false});
+  const timeout=setTimeout(()=>{console.error("Backup UI Electron timeout (120 seconds)");child.kill();},120_000);
+  try{process.exitCode=Number(await new Promise((resolve,reject)=>{child.once("error",reject);child.once("exit",code=>resolve(code??1));}));}finally{clearTimeout(timeout);}
 } finally {
-  await fs.rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await fs.rm(temporary,{recursive:true,force:true,maxRetries:5,retryDelay:200});
 }

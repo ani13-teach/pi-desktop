@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { transform } from "esbuild";
+import { build, transform } from "esbuild";
+import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
 
 const source = await readFile(new URL("./McpConfig.tsx", import.meta.url), "utf8");
+const css = await readFile(new URL("../renderer/mcp-settings.css", import.meta.url), "utf8");
 const jiti = createJiti(import.meta.url);
 const { MCP_REDACTED } = await jiti.import("../lib/mcp-types.ts");
 // Execute only the real pure helper segment, not a component or personal configuration.
@@ -160,6 +162,83 @@ test("scope/session isolation, draft-safe polling and serialized writes are wire
   assert.match(source, /if \(!request\.isCurrent\(\) \|\| !mounted\.current\) return/);
   assert.match(source, /view\?\.servers\.some\(\(item\) => item\.name === name\)/);
   assert.match(source, /revision, name: original\?\.name \?\? name/);
+});
+
+// Render real JSX with inert effects and fixture state, never a live MCP service.
+const fixtureKey = "__mcpConfigLayoutFixture";
+const fixtureBuild = await build({
+  stdin: { contents: `${source}\nexport { McpScopeEditor };`, resolveDir: fileURLToPath(new URL(".", import.meta.url)), loader: "tsx" },
+  bundle: true, write: false, platform: "node", format: "esm", jsx: "automatic",
+  plugins: [{ name: "mcp-layout-fixture", setup(plugin) {
+    plugin.onResolve({ filter: /^(react(?:\/jsx-runtime)?|@\/hooks\/useI18n|\.\/SettingsUi)$/ }, ({ path }) => ({ path, namespace: "fixture" }));
+    plugin.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => {
+      if (path === "react") return { contents: `export const useState = value => globalThis.${fixtureKey}.state(value); export const useRef = value => ({current: value}); export const useEffect = () => {}; export const useCallback = fn => fn;` };
+      if (path === "react/jsx-runtime") return { contents: "export const jsx = (type, props) => ({type, props}); export const jsxs = jsx; export const Fragment = 'Fragment';" };
+      if (path === "@/hooks/useI18n") return { contents: "export const useI18n = () => ({ t: (key, values) => values?.count !== undefined ? key + ':' + values.count : key });" };
+      const names = [...source.matchAll(/\b(Config[A-Z]\w+)/g)].map(match => match[1]);
+      return { contents: [...new Set(names)].map(name => `export const ${name} = '${name}';`).join("\n") };
+    });
+  } }],
+});
+const { McpScopeEditor: FixtureEditor } = await import(`data:text/javascript;base64,${Buffer.from(fixtureBuild.outputFiles[0].text).toString("base64")}`);
+function renderFixture({ entry, live, provider = "builtin" }) {
+  const overview = { config: { global: { editable: true, revision: "fixture", servers: [entry] } }, affectedSessions: [], session: { ...session, provider, snapshot: { servers: live ? [live] : [], errors: [] }, pending: false, applyState: "idle" } };
+  const slots = [overview, mcpDraftFrom(entry), entry, "fixture"];
+  let cursor = 0;
+  globalThis[fixtureKey] = { state(initial) {
+    const index = cursor++;
+    if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial;
+    return [slots[index], next => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }];
+  } };
+  const tree = FixtureEditor({ cwd: null, sessionId: "fixture", onReloaded: () => {}, scope: "global", onDirtyChange: () => {}, scopeControls: null });
+  delete globalThis[fixtureKey];
+  const nodes = [];
+  const walk = node => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!node || typeof node !== "object") return;
+    nodes.push(node); walk(node.props?.children);
+  };
+  walk(tree);
+  return nodes;
+}
+
+test("real MCP form masks credentials and renders only reported tools and connection status", () => {
+  const entry = { name: "fixture", config: { command: "fixture", env: { TOKEN: MCP_REDACTED, NEW_TOKEN: "fixture-secret" } } };
+  const live = { ...server, tools: [{ name: "reported_tool", exposure: "deferred" }] };
+  const nodes = renderFixture({ entry, live });
+  const values = nodes.filter(node => node.type === "input" && node.props["aria-label"]?.startsWith("mcp.variableValue"));
+  assert.equal(values.length, 3);
+  assert.ok(values.every(node => node.props.type === "password"));
+  assert.equal(values[0].props.value, "");
+  assert.equal(values[0].props.placeholder, "mcp.secretPlaceholder");
+  assert.equal(values[1].props.value, "fixture-secret");
+  assert.ok(nodes.some(node => node.type === "code" && node.props.children === "reported_tool"));
+  assert.ok(nodes.some(node => node.type === "span" && node.props.children === "mcp.exposure.deferred"));
+  assert.ok(nodes.some(node => node.type === "strong" && node.props.children === "mcp.tools:1"));
+  const unloaded = renderFixture({ entry });
+  assert.ok(unloaded.some(node => node.type === "p" && node.props.children === "mcp.notLoaded"));
+  assert.ok(!unloaded.some(node => node.type === "code" && node.props.children === "reported_tool"));
+});
+
+test("external MCP providers never claim builtin configuration was applied", () => {
+  const nodes = renderFixture({ entry: { name: "fixture", config: { command: "fixture" } }, provider: "external" });
+  assert.ok(nodes.some(node => node.type === "strong" && node.props.children === "mcp.configStored"));
+  assert.ok(!nodes.some(node => node.type === "strong" && node.props.children === "mcp.applied"));
+  const apply = nodes.find(node => node.type === "ConfigButton" && node.props.children === "mcp.apply");
+  const check = nodes.find(node => node.type === "ConfigButton" && node.props.children === "mcp.check");
+  assert.equal(apply.props.disabled, true);
+  assert.equal(check.props.disabled, true);
+});
+
+test("MCP layout keeps two editing columns, a separate footer and a single-column narrow layout", () => {
+  assert.match(source, /className="mcp-form-grid"/);
+  assert.equal((source.match(/className="mcp-form-column"/g) ?? []).length, 2);
+  assert.match(css, /\.mcp-form-grid \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/);
+  assert.match(css, /@container \(max-width: 680px\)[^\n]*grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(css, /\.mcp-input \{[^}]*min-height: 40px;[^}]*border-radius: 8px/);
+  assert.match(source, /<\/ConfigSplitView>\s*<ConfigFooter/);
+  assert.match(source, /kind: dirty \? "saveApply" : "apply"/);
+  assert.match(source, /dirty && !window\.confirm\(t\("mcp.discardConfirm"\)\)/);
 });
 
 test("English and Chinese cover all literal MCP labels and all dynamic status families", async () => {

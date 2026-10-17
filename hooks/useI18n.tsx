@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { BACKUP_RESTORED_EVENT } from "@/shared/backup-preferences";
 import { getLocalePlugin, getSupportedLocales, resolveBrowserLocale } from "@/lib/i18n/registry";
 import { translateMessage } from "@/lib/i18n/format";
 import type { Locale, LocalePlugin, TranslationParams } from "@/lib/i18n/types";
@@ -49,10 +50,15 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   const messages = useMemo(() => getMessages(), []);
 
   useEffect(() => {
-    const next = readInitialLocale();
-    setLocaleState(next);
-    document.documentElement.lang = next;
+    const syncLocale = () => {
+      const next = readInitialLocale();
+      setLocaleState(next);
+      document.documentElement.lang = next;
+    };
+    syncLocale();
     setHydrated(true);
+    window.addEventListener(BACKUP_RESTORED_EVENT, syncLocale);
+    return () => window.removeEventListener(BACKUP_RESTORED_EVENT, syncLocale);
   }, []);
 
   const setLocale = useCallback((next: Locale) => {

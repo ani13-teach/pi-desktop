@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { useIsMobile } from "@/hooks/useIsMobile";
 import type { SubagentProfilesResponse, SubagentSettingsResponse } from "@/lib/api-types";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { formatModelSpecLabel } from "@/lib/model-label";
@@ -19,6 +18,7 @@ import {
   ConfigDetailHeader,
   ConfigDetailHeaderInfo,
   ConfigDetailStack,
+  ConfigDetailTitle,
   ConfigEmptyState,
   ConfigField,
   ConfigFooter,
@@ -60,14 +60,13 @@ const EMPTY_PROFILE: EditableProfile = {
 const inputStyle: CSSProperties = {
   width: "100%",
   minWidth: 0,
-  height: 34,
-  padding: "0 9px",
+  height: 40,
+  padding: "0 12px",
   border: "1px solid var(--border)",
-  borderRadius: 5,
+  borderRadius: 8,
   background: "var(--bg)",
   color: "var(--text)",
-  fontSize: 12,
-  outline: "none",
+  fontSize: 14,
 };
 
 const disabledInputStyle: CSSProperties = {
@@ -162,7 +161,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 function Toggle({ checked, disabled, label, onChange }: { checked: boolean; disabled: boolean; label: string; onChange: (checked: boolean) => void }) {
   return (
-    <label style={{ display: "flex", alignItems: "center", gap: 7, color: disabled ? "var(--text-dim)" : "var(--text-muted)", fontSize: 12, cursor: disabled ? "default" : "pointer" }}>
+    <label className={`agents-toggle${disabled ? " is-disabled" : ""}`}>
       <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
       {label}
     </label>
@@ -182,7 +181,6 @@ export function AgentsConfig({
   onReloaded?: () => void;
   embedded?: boolean;
 }) {
-  const isMobile = useIsMobile();
   const { t } = useI18n();
   const [profiles, setProfiles] = useState<SubagentProfile[]>([]);
   const [modelOptions, setModelOptions] = useState<ModelsData["modelList"]>([]);
@@ -497,12 +495,13 @@ export function AgentsConfig({
   };
 
   return (
+    <div className="agents-settings">
     <ConfigPanelShell embedded={embedded} title={t("common.agents")} subtitle={shortenPath(cwd)} closeLabel={t("agents.close")} onClose={onClose}>
       <div className="agents-feature-setting">
         <div className="agents-feature-copy">
           <strong>{t("agents.builtInTitle")}</strong>
           <span>{t("agents.builtInDescription")}</span>
-          {runtimeSettingsOpen && (settingsError || error) && <span role="alert" style={{ color: "#ef4444" }}>{settingsError || error}</span>}
+          {runtimeSettingsOpen && (settingsError || error) && <span role="alert" style={{ color: "var(--error, #ef4444)" }}>{settingsError || error}</span>}
           {reloadNeeded && <span role="status" className="agents-feature-reload-notice">{t("agents.reloadRequired")}</span>}
         </div>
         <div className="agents-feature-actions">
@@ -524,11 +523,11 @@ export function AgentsConfig({
       <ConfigSplitView>
         <ConfigSidebar>
           <ConfigSidebarList>
-              <ConfigSidebarItem active={runtimeSettingsOpen} onClick={() => setRuntimeSettingsOpen(true)}>
+              <ConfigSidebarItem className="agents-runtime-entry" active={runtimeSettingsOpen} onClick={() => setRuntimeSettingsOpen(true)}>
                 <ConfigSidebarText>{t("agents.runtime.title")}</ConfigSidebarText>
               </ConfigSidebarItem>
               {loading ? (
-                <div style={{ padding: 10, color: "var(--text-dim)", fontSize: 12 }}>{t("agents.loading")}</div>
+                <div className="agents-loading" role="status">{t("agents.loading")}</div>
               ) : (["builtin", "project", "workspace", "global"] as const).map((scope) => {
                 const scopedProfiles = profiles.filter((profile) => profile.scope === scope);
                 if (scopedProfiles.length === 0) return null;
@@ -573,16 +572,12 @@ export function AgentsConfig({
                 <ConfigEmptyState>{t("agents.empty")}</ConfigEmptyState>
               ) : (
                 <ConfigDetailStack>
-                  <ConfigDetailHeader>
+                  <ConfigDetailHeader className="agents-detail-heading">
                     <ConfigDetailHeaderInfo>
-                      {displayedScope && (
-                        <span className={`config-scope-tag${displayedScope === "project" ? " is-project" : ""}`}>
-                          {t(`agents.scope.${displayedScope}`)}
-                        </span>
-                      )}
-                      <span title={fullPath} className="config-detail-path">
-                        {displayedPath}
-                      </span>
+                      <div className="agents-heading-copy">
+                        <ConfigDetailTitle>{creating ? draft.displayName || t("agents.new") : selected?.displayName}</ConfigDetailTitle>
+                        {(creating ? draft.description : selected?.description) && <p className="agents-heading-description">{creating ? draft.description : selected?.description}</p>}
+                      </div>
                     </ConfigDetailHeaderInfo>
                     <ConfigDetailActions>
                       {selected && (mode === "view" || mode === "edit") && <ConfigButton size="small" onClick={beginDuplicate} disabled={saving || toggling || loading || !profilesReady}>{t("agents.duplicate")}</ConfigButton>}
@@ -591,8 +586,19 @@ export function AgentsConfig({
                     </ConfigDetailActions>
                   </ConfigDetailHeader>
 
+                  <div className="agents-source-row">
+                      {displayedScope && (
+                        <span className={`config-scope-tag${displayedScope === "project" ? " is-project" : ""}`}>
+                          {t(`agents.scope.${displayedScope}`)}
+                        </span>
+                      )}
+                      <span title={fullPath} className="config-detail-path">
+                        {displayedPath}
+                      </span>
+                  </div>
+
                   {!creating && (
-                    <span role="status" style={{ color: "var(--text-muted)", fontSize: 11 }}>
+                    <span role="status" style={{ color: "var(--text-muted)", fontSize: 12 }}>
                       {effectiveProfile
                         ? t("agents.effectiveSource", { source: displayProfilePath(effectiveProfile, cwd) ?? t("agents.builtinPath") })
                         : t("agents.noEffectiveSource")}
@@ -602,10 +608,10 @@ export function AgentsConfig({
                       {` · ${t("agents.callModeOverride")}`}
                     </span>
                   )}
-                  {editingBuiltin && <span role="status" style={{ color: "var(--text-muted)", fontSize: 11 }}>{t("agents.builtinEditHint")}</span>}
+                  {editingBuiltin && <span role="status" style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("agents.builtinEditHint")}</span>}
                   {creating && (
                     <Field label={t("agents.saveScope")}>
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 3, padding: 3, border: "1px solid var(--border)", borderRadius: 5, background: "var(--bg-panel)" }}>
+                      <div className="agents-scope-options">
                         {(["builtin", "global", "project"] as const).map((scope) => (
                           <button
                             key={scope}
@@ -613,7 +619,6 @@ export function AgentsConfig({
                             aria-pressed={targetScope === scope}
                             onClick={() => changeTargetScope(scope)}
                             disabled={disabled}
-                            style={{ height: 28, border: "none", borderRadius: 4, background: targetScope === scope ? "var(--bg-selected)" : "transparent", color: targetScope === scope ? "var(--text)" : "var(--text-muted)", cursor: saving ? "default" : "pointer", fontSize: 11, fontWeight: targetScope === scope ? 600 : 400 }}
                           >
                             {t(`agents.scope.${scope}`)}
                           </button>
@@ -622,7 +627,7 @@ export function AgentsConfig({
                     </Field>
                   )}
 
-                  <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
+                  <div className="agents-field-grid">
                     <Field label={t("agents.name")}>
                       <input aria-label={t("agents.name")} title={t("agents.nameRules")} value={draft.name} disabled={disabled} onChange={(event) => update("name", event.target.value)} style={controlStyle} />
                     </Field>
@@ -631,17 +636,20 @@ export function AgentsConfig({
                     </Field>
                   </div>
                   {(creating || (selected && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(selected.name))) && (
-                    <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{t("agents.nameRules")}</span>
+                    <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("agents.nameRules")}</span>
                   )}
                   <Field label={t("agents.description")}>
                     <input aria-label={t("agents.description")} value={draft.description} disabled={disabled} onChange={(event) => update("description", event.target.value)} style={controlStyle} />
                   </Field>
                   <Field label={t("agents.prompt")}>
-                    <textarea className="agents-system-prompt" aria-label={t("agents.prompt")} value={draft.systemPrompt} disabled={disabled} onChange={(event) => update("systemPrompt", event.target.value)} style={{ ...controlStyle, height: 195, minHeight: 195, maxHeight: "60vh", padding: 9, overflow: "auto", resize: disabled ? "none" : "vertical", lineHeight: 1.5 }} />
+                    <textarea className="agents-system-prompt" aria-label={t("agents.prompt")} value={draft.systemPrompt} disabled={disabled} onChange={(event) => update("systemPrompt", event.target.value)} style={{ ...controlStyle, height: 260, minHeight: 260, maxHeight: "60vh", padding: 12, overflow: "auto", resize: disabled ? "none" : "vertical", lineHeight: 1.6 }} />
                   </Field>
 
+                  <details className="agents-options-group">
+                    <summary>{t("agents.tools")} · {t("agents.resources")}</summary>
+                    <div className="agents-group-content">
                   <Field label={t("agents.tools")}>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 16px" }}>
+                    <div className="agents-toggle-row">
                       {TOOL_OPTIONS.map((tool) => (
                         <Toggle key={tool} label={tool} disabled={disabled} checked={draft.tools.includes(tool)} onChange={(checked) => update("tools", checked ? [...draft.tools, tool] : draft.tools.filter((item) => item !== tool))} />
                       ))}
@@ -649,13 +657,19 @@ export function AgentsConfig({
                   </Field>
 
                   <Field label={t("agents.resources")}>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 20px" }}>
+                    <div className="agents-toggle-row">
                       <Toggle label={t("agents.loadSkills")} disabled={disabled} checked={draft.loadSkills} onChange={(checked) => update("loadSkills", checked)} />
                       <Toggle label={t("agents.loadExtensions")} disabled={disabled} checked={draft.loadExtensions} onChange={(checked) => update("loadExtensions", checked)} />
                     </div>
                   </Field>
 
-                  <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: 12 }}>
+                    </div>
+                  </details>
+
+                  <details className="agents-options-group">
+                    <summary>{t("agents.model")}</summary>
+                    <div className="agents-group-content">
+                  <div className="agents-field-grid">
                     <Field label={t("agents.model")}>
                       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                         <ModelSelector
@@ -670,7 +684,7 @@ export function AgentsConfig({
                           variant="field"
                           placement="auto"
                         />
-                        {modelsError && <span style={{ color: "#ef4444", fontSize: 10 }}>{modelsError}</span>}
+                        {modelsError && <span style={{ color: "var(--error, #ef4444)", fontSize: 12 }}>{modelsError}</span>}
                       </div>
                     </Field>
                     <Field label={t("agents.fallbackModel")}>
@@ -687,12 +701,12 @@ export function AgentsConfig({
                           variant="field"
                           placement="auto"
                         />
-                        <span style={{ color: "var(--text-muted)", fontSize: 10 }}>{t("agents.fallbackHint")}</span>
+                        <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("agents.fallbackHint")}</span>
                       </div>
                     </Field>
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: 12 }}>
+                  <div className="agents-field-grid">
                     <Field label={t("agents.thinking")}>
                       <select aria-label={t("agents.thinking")} value={draft.thinking ?? ""} disabled={disabled} onChange={(event) => update("thinking", (event.target.value || undefined) as EditableProfile["thinking"])} style={controlStyle}>
                         {THINKING_OPTIONS.map((value) => <option key={value || "default"} value={value}>{value || t("agents.inherit")}</option>)}
@@ -703,19 +717,22 @@ export function AgentsConfig({
                     </Field>
                   </div>
 
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "10px 20px" }}>
+                    </div>
+                  </details>
+
+                  <div className="agents-toggle-row">
                     <Toggle label={t("agents.inheritContext")} disabled={disabled} checked={draft.inheritContext} onChange={(checked) => update("inheritContext", checked)} />
                     <Toggle label={t("agents.background")} disabled={disabled} checked={draft.runInBackground} onChange={(checked) => update("runInBackground", checked)} />
                   </div>
-                  <details>
-                    <summary style={{ cursor: "pointer", color: "var(--text-muted)", fontSize: 12 }}>{t("agents.advanced")}</summary>
-                    <ConfigDetailStack>
+                  <details className="agents-options-group">
+                    <summary>{t("agents.advanced")}</summary>
+                    <ConfigDetailStack className="agents-group-content">
                       <Field label={t("agents.promptMode")}>
                         <select aria-label={t("agents.promptMode")} value={draft.promptMode} disabled={disabled} onChange={(event) => update("promptMode", event.target.value as EditableProfile["promptMode"])} style={controlStyle}>
                           <option value="append">{t("agents.promptAppend")}</option>
                           <option value="replace">{t("agents.promptReplace")}</option>
                         </select>
-                        <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{t("agents.promptModeHint")}</span>
+                        <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("agents.promptModeHint")}</span>
                       </Field>
                       <Field label={t("agents.isolation")}>
                         <select aria-label={t("agents.isolation")} value={draft.isolation ?? ""} disabled={disabled} onChange={(event) => update("isolation", (event.target.value || undefined) as EditableProfile["isolation"])} style={controlStyle}>
@@ -723,7 +740,7 @@ export function AgentsConfig({
                           <option value="off">{t("agents.isolationOff")}</option>
                           <option value="worktree">{t("agents.isolationWorktree")}</option>
                         </select>
-                        <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{t("agents.isolationHint")}</span>
+                        <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("agents.isolationHint")}</span>
                       </Field>
                       <Field label={t("agents.persistSession")}>
                         <select aria-label={t("agents.persistSession")} value={draft.persistSession === undefined ? "" : String(draft.persistSession)} disabled={disabled} onChange={(event) => update("persistSession", event.target.value === "" ? undefined : event.target.value === "true")} style={controlStyle}>
@@ -734,7 +751,7 @@ export function AgentsConfig({
                       </Field>
                       <Field label={t("agents.extensionTools")}>
                         <input aria-label={t("agents.extensionTools")} value={(draft.extensionTools ?? []).join(",")} disabled={disabled} onChange={(event) => update("extensionTools", event.target.value.split(","))} style={controlStyle} />
-                        <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{t("agents.extensionToolsHint")}</span>
+                        <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("agents.extensionToolsHint")}</span>
                       </Field>
                       <Field label={t("agents.color")}>
                         <input aria-label={t("agents.color")} value={draft.color ?? ""} disabled={disabled} onChange={(event) => update("color", event.target.value || undefined)} style={controlStyle} />
@@ -747,7 +764,7 @@ export function AgentsConfig({
           )}
         </ConfigDetail>
       </ConfigSplitView>
-      {!runtimeSettingsOpen && <ConfigFooter status={(settingsError || error) && <span role="alert" style={{ color: "#ef4444" }}>{settingsError || error}</span>}>
+      {!runtimeSettingsOpen && <ConfigFooter status={(settingsError || error) && <span role="alert" style={{ color: "var(--error, #ef4444)" }}>{settingsError || error}</span>}>
         {editing && (
           <ConfigButton
             variant="primary"
@@ -765,5 +782,6 @@ export function AgentsConfig({
         )}
       </ConfigFooter>}
     </ConfigPanelShell>
+    </div>
   );
 }

@@ -26,6 +26,7 @@ const [panel, navigation, config, route, testRoute, draft] = await Promise.all([
   read("components/automode-draft.ts"),
 ]);
 
+const refreshMessages = await read("lib/i18n/messages/settings-refresh.ts");
 const locales = {
   en: await read("lib/i18n/messages/en.ts"),
   "zh-CN": await read("lib/i18n/messages/zh-CN.ts"),
@@ -36,7 +37,7 @@ test("the settings dialog registers an auto-mode tab", () => {
   assert.match(navigation, /"automode",/);
   assert.match(panel, /id: "automode", label: t\("common\.autoMode"\), requiresProject: false/);
   assert.match(panel, /if \(section === "automode"\) return <svg/);
-  assert.match(panel, /<AutomodeConfig cwd=\{cwd\} sessionId=\{sessionId\} onReloaded=\{onSessionReloaded\} \/>/);
+  assert.match(panel, /<AutomodeConfig cwd=\{cwd\} sessionId=\{sessionId\} onReloaded=\{onSessionReloaded\} onDirtyChange=\{setAutomodeDirty\} onSavingChange=\{setAutomodeSaving\} \/>/);
 });
 
 test("the page reads the effective values, saves to one scope, and can reload the session", () => {
@@ -47,8 +48,11 @@ test("the page reads the effective values, saves to one scope, and can reload th
   assert.match(config, /sendAgentCommand\(sessionId, \{ type: "reload" \}\)/);
   // A switch is what the request asked for; the list rows carry the ordering controls.
   assert.match(config, /<ConfigSwitch/);
-  assert.match(config, /moveFallback\(index, -1\)/);
-  assert.match(config, /moveFallback\(index, 1\)/);
+  assert.match(config, /moveModel\(index, -1\)/);
+  assert.match(config, /moveModel\(index, 1\)/);
+  assert.match(config, /key=\{row.id\}/);
+  assert.match(config, /item.id === row.id && item.revision === row.revision/);
+  assert.doesNotMatch(config, /t\("automode\.(primaryModel|fallbackModel|fallbackModels|addFallback)"/);
 });
 
 test("the model fields are a picker fed by models.json and the registry, not a free-text box", () => {
@@ -57,13 +61,13 @@ test("the model fields are a picker fed by models.json and the registry, not a f
   assert.match(config, /getJson\("\/api\/models-config"\)/);
   assert.match(config, /getJson\(`\/api\/models\?cwd=\$\{encodeURIComponent\(cwd \?\? ""\)\}`\)/);
   assert.match(config, /setModelOptions\(collectModelOptions\(modelsConfig, registry\)\)/);
-  // Both fields go through the shared component instead of a <datalist> hint list.
+  // Every row uses the same selector, including the first row.
   assert.doesNotMatch(config, /datalist/);
   const fields = [...config.matchAll(/<ModelSpecField\s([\s\S]*?)\/>/g)].map((match) => match[1]);
-  assert.equal(fields.length, 2, "expected the primary model and the fallback rows to use ModelSpecField");
+  assert.equal(fields.length, 1, "expected one unified ModelSpecField in the list renderer");
   for (const field of fields) {
     assert.match(field, /options=\{modelOptions\}/);
-    assert.match(field, /loading=\{modelsLoading\}/);
+    assert.match(field, /loading=\{modelsLoading \|\| saving \|\| reloading\}/);
     assert.match(field, /onChange=\{/);
   }
   assert.match(config, /onClear=\{\(\) => onChange\(""\)\}/);
@@ -127,7 +131,7 @@ test("every label the page asks for exists in all three locales", async () => {
 
   assert.ok(keys.size > 40, `expected the page to use many labels, found ${keys.size}`);
   for (const [locale, source] of Object.entries(locales)) {
-    const missing = [...keys.keys()].filter((key) => !source.includes(`"${key}":`));
+    const missing = [...keys.keys()].filter((key) => !source.includes(`"${key}":`) && !(key.startsWith("settingsUi.") && (refreshMessages.match(new RegExp(`"${key.replaceAll(".", "\\.")}":`, "g")) ?? []).length === 3));
     assert.deepEqual(missing, [], `${locale} is missing: ${missing.join(", ")}`);
   }
 });

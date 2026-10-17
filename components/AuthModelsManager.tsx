@@ -73,49 +73,69 @@ export function AuthModelsManager({
                 onClick={() => selectShown(false)}>{t(term ? "authModels.clearResults" : "authModels.clearAll")}</ConfigButton>
             </div>
           </div>
-          <div className="auth-model-table">
-            <div className="auth-model-table-head" aria-hidden="true">
-              <span>{t("authModels.whitelist")}</span>
-              <span>{t("authModels.context")}</span>
-              <span />
-            </div>
-            {shown.length === 0 && <p className="auth-model-message">{t("authModels.noResults")}</p>}
-            {shown.map(model => {
-              const value = contextDrafts?.[model.id] ?? authContextValue(overrides, model.id);
-              const valid = isValidAuthContext(value);
-              const inputId = `auth-context-${providerId}-${model.id}`;
-              return (
-                <div className="auth-model-row" key={model.id} data-enabled={selected.has(model.id)}>
-                  <label className="auth-model-choice">
-                    <input type="checkbox" checked={selected.has(model.id)} disabled={busy}
-                      onChange={() => toggle(model.id)} aria-label={t("authModels.include", { model: model.name || model.id })} />
-                    <span className="auth-model-name">
-                      <strong>{model.name || model.id}</strong>
-                      {model.name !== model.id && <code>{model.id}</code>}
-                    </span>
-                  </label>
-                  <div className="auth-model-context">
-                    <span className="auth-model-mobile-label">{t("authModels.context")}</span>
-                    <input id={inputId} type="text" inputMode="numeric" value={value} disabled={busy}
-                      aria-label={t("authModels.contextFor", { model: model.name || model.id })}
-                      aria-invalid={!valid} aria-describedby={!valid ? inputId + "-error" : undefined}
-                      placeholder={t("authModels.followDefault")}
-                      onChange={event => onContextChange(model.id, event.target.value)} />
-                    {!valid ? <span className="auth-model-field-error" id={inputId + "-error"}>{t("authModels.invalidContext")}</span>
-                      : <span className="auth-model-current">{t("authModels.current", { value: model.contextWindow.toLocaleString() })}</span>}
-                  </div>
-                  <ConfigButton size="small" variant="ghost" className="auth-model-reset" disabled={busy || value === ""}
-                    onClick={() => onContextChange(model.id, "")} aria-label={t("authModels.resetFor", { model: model.name || model.id })}>
-                    {t("authModels.reset")}
-                  </ConfigButton>
-                </div>
-              );
-            })}
+          {shown.length === 0 && <p className="auth-model-message" role="status">{t("authModels.noResults")}</p>}
+          <div className="auth-model-table-scroll">
+            <table className="auth-model-table" aria-labelledby={`auth-model-title-${providerId}`}>
+              <colgroup>
+                <col className="auth-model-column-name" />
+                <col className="auth-model-column-id" />
+                <col className="auth-model-column-context" />
+                <col className="auth-model-column-action" />
+              </colgroup>
+              <thead>
+                <tr className="auth-model-table-head">
+                  <th scope="col">{t("authModels.whitelist")}</th>
+                  <th scope="col">ID</th>
+                  <th scope="col">{t("authModels.context")}</th>
+                  <th scope="col">{t("authModels.reset")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map(model => {
+                  const value = contextDrafts?.[model.id] ?? authContextValue(overrides, model.id);
+                  const valid = isValidAuthContext(value);
+                  const inputId = `auth-context-${providerId}-${model.id}`;
+                  return (
+                    <tr className="auth-model-row" key={model.id} data-enabled={selected.has(model.id)}>
+                      <td>
+                        <label className="auth-model-choice">
+                          <input type="checkbox" checked={selected.has(model.id)} disabled={busy}
+                            onChange={() => toggle(model.id)} aria-label={t("authModels.include", { model: model.name || model.id })} />
+                          <span className="auth-model-name"><strong>{model.name || model.id}</strong></span>
+                        </label>
+                      </td>
+                      <td className="auth-model-id"><code title={model.id}>{model.id}</code></td>
+                      <td>
+                        <div className="auth-model-context">
+                          <span className="auth-model-mobile-label">{t("authModels.context")}</span>
+                          <input id={inputId} type="text" inputMode="numeric" value={value} disabled={busy}
+                            aria-label={t("authModels.contextFor", { model: model.name || model.id })}
+                            aria-invalid={!valid} aria-describedby={!valid ? inputId + "-error" : undefined}
+                            placeholder={t("authModels.followDefault")}
+                            onChange={event => onContextChange(model.id, event.target.value)} />
+                          {!valid ? <span className="auth-model-field-error" id={inputId + "-error"}>{t("authModels.invalidContext")}</span>
+                            : <span className="auth-model-current">{t("authModels.current", { value: model.contextWindow.toLocaleString() })}</span>}
+                        </div>
+                      </td>
+                      <td className="auth-model-action">
+                        <ConfigButton size="small" variant="ghost" className="auth-model-reset" disabled={busy || value === ""}
+                          onClick={() => onContextChange(model.id, "")} aria-label={t("authModels.resetFor", { model: model.name || model.id })}>
+                          {t("authModels.reset")}
+                        </ConfigButton>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
           {selectedCount === 0 && <p className="auth-model-warning" role="status">{t("authModels.noneSelected")}</p>}
           <div className="auth-model-notes">
-            <p>{t("authModels.contextHelp")}</p>
-            <details><summary>{t("authModels.scopeTitle")}</summary><p>{t("authModels.scopeHelp")}</p></details>
+            <details>
+              <summary>{t("authModels.scopeTitle")}</summary>
+              <p>{t("authModels.contextHelp")}</p>
+              <p>{t("authModels.scopeHelp")}</p>
+            </details>
           </div>
         </>
       )}

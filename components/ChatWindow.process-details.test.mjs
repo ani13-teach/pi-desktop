@@ -13,7 +13,8 @@ test("groups live subagent calls without opening their process by default", () =
   assert.match(source, /splitFinalAssistantBlocks\(streamingMessage, \{ \.\.\.displayOptions, isStreaming: true \}\)/);
   assert.match(source, /streamingProcessAnswer = withAssistantBlocks\(streamingMessage, streamingSplit\.answerBlocks\)/);
   assert.match(source, /\(!streamingInProcess \|\| streamingProcessAnswer\)/);
-  assert.match(source, /onClick=\{\(\) => setExpanded\(\(v\) => !v\)\}/);
+  assert.match(source, /onClick=\{\(\) => \{ onBeforeResize\(\); setExpanded\(\(v\) => !v\); \}\}/);
+  assert.match(source, /if \(previous.expanded !== expanded \|\| previous.reveal !== reveal\) onAfterResize\(\)/);
 });
 
 test("expands process details when a completed turn has no final answer", () => {

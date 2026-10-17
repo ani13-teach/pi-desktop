@@ -1,6 +1,7 @@
 import { authModelMessages } from "./auth-models";
 import { backupMessages } from "./backup";
 import { mcpMessages } from "./mcp";
+import { settingsRefreshMessages } from "./settings-refresh";
 import type { LocalePlugin } from "../types";
 
 /** Pi Web 内置英语语言包。 */
@@ -9,6 +10,7 @@ export const enLocale: LocalePlugin = {
   label: "English",
   messages: {
     ...authModelMessages("en"),
+    ...settingsRefreshMessages("en"),
     "common.ok": "OK",
     "common.language": "Language",
     "common.models": "Models",
@@ -824,7 +826,15 @@ export const enLocale: LocalePlugin = {
     "automode.switch": "Switch",
     "automode.enabled": "Enable auto mode",
     "automode.enabledHint": "Applies to new sessions. Turning it off also disables its permission rules.",
-    "automode.models": "Which model judges",
+    "automode.discardConfirm": "Discard unsaved auto-mode changes?",
+    "automode.models": "Model list",
+    "automode.addModel": "Add model",
+    "automode.modelRow": "Model {index}",
+    "automode.selectModel": "Select model",
+    "automode.modelOrderHint": "Models are tried in list order.",
+    "automode.emptyModels": "No model specified. Existing settings will be inherited.",
+    "automode.modelRules": "Model attempt rules",
+    "automode.modelRulesHint": "Try the next model if one is unavailable, errors, times out, or lacks capacity. An explicit denial stops attempts; if all fail, the action is blocked. Blank rows are skipped.",
     "automode.primaryModel": "Preferred model",
     "automode.pickModel": "Change model",
     "automode.emptyFallback": "No model in this row",

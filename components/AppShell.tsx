@@ -29,6 +29,7 @@ import { sendAgentCommand } from "@/lib/agent-client";
 import { getFileName } from "@/lib/file-paths";
 import type { LocalFileOpenOptions } from "@/lib/file-links";
 import type { DesktopBridge } from "@/shared/contract";
+import { BACKUP_RESTORED_EVENT } from "@/shared/backup-preferences";
 import { buildAtMentionText, buildFileAtMentionsText, buildFileLineMentionText } from "@/lib/file-fuzzy";
 import {
   claimExtensionAttentionNotification,
@@ -103,11 +104,16 @@ export function AppShell() {
   const { soundEnabled, onSoundToggle, playDoneSound, unlockAudio, soundEnabledRef } = useAudio();
   const [quoteSelectionEnabled, setQuoteSelectionEnabled] = useState(false);
   useEffect(() => {
-    try {
-      setQuoteSelectionEnabled(localStorage.getItem("pi-quote-selection-enabled") === "true");
-    } catch {
-      // Browser storage is best-effort.
-    }
+    const syncQuoteSelection = () => {
+      try {
+        setQuoteSelectionEnabled(localStorage.getItem("pi-quote-selection-enabled") === "true");
+      } catch {
+        // Browser storage is best-effort.
+      }
+    };
+    syncQuoteSelection();
+    window.addEventListener(BACKUP_RESTORED_EVENT, syncQuoteSelection);
+    return () => window.removeEventListener(BACKUP_RESTORED_EVENT, syncQuoteSelection);
   }, []);
   const handleQuoteSelectionChange = useCallback((enabled: boolean) => {
     setQuoteSelectionEnabled(enabled);
@@ -166,6 +172,16 @@ export function AppShell() {
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
+  useEffect(() => {
+    const refreshRestoredState = () => {
+      setRefreshKey((key) => key + 1);
+      setExplorerRefreshKey((key) => key + 1);
+      setSessionKey((key) => key + 1);
+      setModelsRefreshKey((key) => key + 1);
+    };
+    window.addEventListener(BACKUP_RESTORED_EVENT, refreshRestoredState);
+    return () => window.removeEventListener(BACKUP_RESTORED_EVENT, refreshRestoredState);
+  }, []);
   const [projectTrust, setProjectTrust] = useState<ProjectTrustStatus | null>(null);
   const [projectTrustDialogOpen, setProjectTrustDialogOpen] = useState(false);
   const [projectTrustBusy, setProjectTrustBusy] = useState(false);

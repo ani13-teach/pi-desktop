@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { formatModelSpecLabel } from "@/lib/model-label";
@@ -9,6 +9,8 @@ import {
   changedKeys,
   draftFrom,
   numberErrors,
+  modelListOf,
+  withModelList,
   REASONING_LEVELS,
   type Draft,
   type EffectiveValues,
@@ -33,21 +35,25 @@ interface AutomodeResponse {
   trusted: boolean;
   global: { values: Record<string, unknown>; error: string | null };
   project: { values: Record<string, unknown>; error: string | null };
+  globalEffective?: EffectiveValues;
   effective: EffectiveValues;
   defaults: Record<string, number | boolean | object>;
   diagnostics: string[];
 }
 
 type Scope = "global" | "project";
-type TestKey = "primary" | `fallback-${number}`;
+interface ModelRow { id: number; spec: string; revision: number }
+interface ModelResult { revision: number; ok: boolean; text: string }
 
 interface Props {
   cwd: string | null;
   sessionId: string | null;
   onReloaded: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
 }
 
-export function AutomodeConfig({ cwd, sessionId, onReloaded }: Props) {
+export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSavingChange }: Props) {
   const { t } = useI18n();
   const [state, setState] = useState<AutomodeResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -61,25 +67,47 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded }: Props) {
   const [saved, setSaved] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [testing, setTesting] = useState<TestKey | null>(null);
-  const [results, setResults] = useState<Partial<Record<TestKey, { ok: boolean; text: string }>>>({});
+  const [testing, setTesting] = useState<ModelRow | null>(null);
+  const [results, setResults] = useState<Record<number, ModelResult>>({});
+  const [modelRows, setModelRows] = useState<ModelRow[]>([]);
+  const rowsRef = useRef<ModelRow[]>([]);
+  const nextRowId = useRef(0);
+  const generation = useRef(0);
+  const contextRef = useRef(cwd);
+  contextRef.current = cwd;
+  const [loadedCwd, setLoadedCwd] = useState<string | null | undefined>(undefined);
+  const savingRef = useRef(false);
+
+  const resetRows = (next: Draft) => {
+    const rows = modelListOf(next).map((spec) => ({ id: ++nextRowId.current, spec, revision: 0 }));
+    rowsRef.current = rows;
+    setModelRows(rows);
+    setResults({});
+    setTesting(null);
+  };
 
   const load = useCallback(async () => {
-    setLoadError(null);
+    const requestGeneration = ++generation.current;
+    const current = () => requestGeneration === generation.current && contextRef.current === cwd;
+    setLoadError(null); setState(null); setDraft(null); setBaseline(null);
+    rowsRef.current = []; setModelRows([]); setResults({}); setTesting(null);
+    setSaved(false); setSaveError(null); setSaving(false); savingRef.current = false;
     try {
       const response = await fetch(`/api/automode?cwd=${encodeURIComponent(cwd ?? "")}`);
       const body = await response.json() as AutomodeResponse & { error?: string };
       if (!response.ok || body.error) throw new Error(body.error ?? `HTTP ${response.status}`);
-      setState(body);
+      if (!current()) return null;
+      setLoadedCwd(cwd); setState(body);
       return body;
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
+      if (current()) setLoadError(error instanceof Error ? error.message : String(error));
       return null;
     }
   }, [cwd]);
 
   useEffect(() => {
     void load();
+    return () => { generation.current++; rowsRef.current = []; };
   }, [load]);
 
   useEffect(() => {
@@ -101,30 +129,48 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded }: Props) {
   }, [cwd]);
 
   useEffect(() => {
-    if (!state) return;
+    if (!state || loadedCwd !== cwd) return;
+    if (scope === "project" && (!cwd || !state.trusted)) {
+      setScope("global");
+      return;
+    }
     const values = scope === "project" ? state.project.values : state.global.values;
-    const nextDraft = draftFrom(values, state.effective);
+    const inherited = scope === "global" ? state.globalEffective ?? state.effective : state.effective;
+    const nextDraft = draftFrom(values, inherited);
     setDraft(nextDraft);
     setBaseline(nextDraft);
+    resetRows(nextDraft);
     // Re-derive the editor whenever the scope or the loaded state changes.
-  }, [scope, state]);
+  }, [scope, state, cwd, loadedCwd]);
 
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    if (savingRef.current || loadedCwd !== cwd) return;
     setDraft((current) => (current ? { ...current, [key]: value } : current));
     setSaveError(null);
     setSaved(false);
   };
 
   const dirty = draft && baseline ? changedKeys(draft, baseline) : [];
+  useEffect(() => { onDirtyChange?.(dirty.length > 0); }, [dirty.length, onDirtyChange]);
+  useEffect(() => { onSavingChange?.(saving || reloading); }, [saving, reloading, onSavingChange]);
+
+  const changeScope = (next: Scope) => {
+    if (savingRef.current || reloading || next === scope) return;
+    if (dirty.length > 0 && !window.confirm(t("automode.discardConfirm"))) return;
+    setScope(next); setSaved(false); setSaveError(null);
+  };
 
   const save = async () => {
-    if (!draft || !baseline || dirty.length === 0) return;
+    if (savingRef.current || !state || loadedCwd !== cwd || scope === "project" && (!cwd || !state.trusted) || !draft || !baseline || dirty.length === 0) return;
     const errors = numberErrors(draft, t);
     if (errors.length > 0) {
       setAdvancedOpen(true);
       setSaveError(errors.join("；"));
       return;
     }
+    const requestGeneration = generation.current;
+    const current = () => requestGeneration === generation.current && contextRef.current === cwd;
+    savingRef.current = true;
     setSaving(true);
     setSaveError(null);
     setSaved(false);
@@ -139,29 +185,32 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded }: Props) {
         global?: AutomodeResponse["global"];
         project?: AutomodeResponse["project"];
         effective?: EffectiveValues;
+        globalEffective?: EffectiveValues;
         diagnostics?: string[];
       };
       if (!response.ok || body.error) throw new Error(body.error ?? `HTTP ${response.status}`);
+      if (!current()) return;
       const next = state
         ? {
             ...state,
             global: body.global ?? state.global,
             project: body.project ?? state.project,
             effective: body.effective ?? state.effective,
+            globalEffective: body.globalEffective ?? state.globalEffective,
             diagnostics: body.diagnostics ?? state.diagnostics,
           }
         : null;
       if (next) setState(next);
       setSaved(true);
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : String(error));
+      if (current()) setSaveError(error instanceof Error ? error.message : String(error));
     } finally {
-      setSaving(false);
+      if (current()) { savingRef.current = false; setSaving(false); }
     }
   };
 
   const reloadSession = async () => {
-    if (!sessionId) return;
+    if (!sessionId || savingRef.current) return;
     setReloading(true);
     try {
       await sendAgentCommand(sessionId, { type: "reload" });
@@ -173,11 +222,20 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded }: Props) {
     }
   };
 
-  const runTest = async (key: TestKey, spec: string) => {
-    const model = spec.trim();
+  const runTest = async (row: ModelRow) => {
+    const model = row.spec.trim();
     if (!model) return;
-    setTesting(key);
-    setResults((current) => ({ ...current, [key]: undefined }));
+    setTesting(row);
+    setResults((current) => {
+      const next = { ...current };
+      delete next[row.id];
+      return next;
+    });
+    const record = (result: { ok: boolean; text: string }) => {
+      // A request belongs to one row revision, not its current list position.
+      if (!rowsRef.current.some((item) => item.id === row.id && item.revision === row.revision)) return;
+      setResults((current) => ({ ...current, [row.id]: { ...result, revision: row.revision } }));
+    };
     try {
       const response = await fetch("/api/automode/test", {
         method: "POST",
@@ -185,65 +243,71 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded }: Props) {
         body: JSON.stringify({ model, timeoutMs: Number(draft?.classifierTimeoutMs) || undefined }),
       });
       const body = await response.json() as { ok?: boolean; latencyMs?: number; text?: string; error?: string };
-      setResults((current) => ({
-        ...current,
-        [key]: body.ok
-          ? { ok: true, text: t("automode.testOk", { ms: body.latencyMs ?? 0, text: body.text ?? "" }) }
-          : { ok: false, text: t("automode.testFailed", { error: body.error ?? `HTTP ${response.status}` }) },
-      }));
+      record(response.ok && body.ok
+        ? { ok: true, text: t("automode.testOk", { ms: body.latencyMs ?? 0, text: body.text ?? "" }) }
+        : { ok: false, text: t("automode.testFailed", { error: body.error ?? `HTTP ${response.status}` }) });
     } catch (error) {
-      setResults((current) => ({
-        ...current,
-        [key]: { ok: false, text: t("automode.testFailed", { error: error instanceof Error ? error.message : String(error) }) },
-      }));
+      record({ ok: false, text: t("automode.testFailed", { error: error instanceof Error ? error.message : String(error) }) });
     } finally {
-      setTesting(null);
+      setTesting((current) => current === row ? null : current);
     }
   };
 
-  const setFallback = (index: number, value: string) => {
-    if (!draft) return;
-    const next = [...draft.classifierFallbackModels];
-    next[index] = value;
-    update("classifierFallbackModels", next);
+  const updateRows = (rows: ModelRow[]) => {
+    if (savingRef.current || loadedCwd !== cwd) return;
+    rowsRef.current = rows;
+    setModelRows(rows);
+    setDraft((current) => current ? withModelList(current, rows.map((row) => row.spec)) : current);
+    setSaveError(null);
+    setSaved(false);
   };
 
-  const moveFallback = (index: number, delta: number) => {
-    if (!draft) return;
-    const next = [...draft.classifierFallbackModels];
+  const setModel = (id: number, spec: string) => {
+    updateRows(rowsRef.current.map((row) => row.id === id ? { ...row, spec, revision: row.revision + 1 } : row));
+  };
+
+  const moveModel = (index: number, delta: number) => {
+    const next = [...rowsRef.current];
     const target = index + delta;
     if (target < 0 || target >= next.length) return;
-    const [moved] = next.splice(index, 1);
-    next.splice(target, 0, moved ?? "");
-    update("classifierFallbackModels", next);
+    [next[index], next[target]] = [next[target], next[index]];
+    updateRows(next);
   };
 
-  const effective = state?.effective;
+  const effective = loadedCwd === cwd ? state?.effective : undefined;
   const placeholder = (value: string | number | null) => value === null || value === "" ? t("automode.inherited") : String(value);
 
   return (
     <div className="settings-general automode-settings">
       <div className="automode-content">
-        <div className="automode-form">
+        <fieldset className="automode-form automode-editor" disabled={saving || reloading || loadedCwd !== cwd}>
           <header className="automode-header">
-            <div>
-              <h2 className="settings-general-title">{t("common.autoMode")}</h2>
-              <p className="settings-general-description">{t("automode.description")}</p>
+            <div className="automode-heading">
+              <span className="automode-shield" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z" /><path d="m8.5 12 2.5 2.5 4.5-5" /></svg>
+              </span>
+              <div>
+                <h2 className="settings-general-title">{t("common.autoMode")}</h2>
+                <p className="settings-general-description">{t("automode.description")}</p>
+              </div>
             </div>
             {state && (
-              <label className="automode-scope">
-                <span>{t("automode.scope")}</span>
-                <select
-                  value={scope}
-                  onChange={(event) => setScope(event.target.value as Scope)}
-                  className="automode-input"
-                >
-                  <option value="global">{t("automode.scopeGlobal")}</option>
-                  <option value="project" disabled={!cwd || !state.trusted}>
-                    {t("automode.scopeProject")}
-                  </option>
-                </select>
-              </label>
+              <div className="automode-header-controls">
+                <label className="automode-scope">
+                  <span>{t("automode.scope")}</span>
+                  <select
+                    value={scope}
+                    onChange={(event) => changeScope(event.target.value as Scope)}
+                    className="automode-input"
+                  >
+                    <option value="global">{t("automode.scopeGlobal")}</option>
+                    <option value="project" disabled={!cwd || !state.trusted}>
+                      {t("automode.scopeProject")}
+                    </option>
+                  </select>
+                </label>
+                {draft && <ConfigSwitch checked={draft.enabled} label={t("automode.enabled")} onChange={(next) => update("enabled", next)} />}
+              </div>
             )}
           </header>
 
@@ -259,106 +323,49 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded }: Props) {
                 </ul>
               )}
 
-              <section className="automode-enabled">
-                <div>
-                  <h3 className="settings-general-heading">{t("automode.enabled")}</h3>
-                  <p className="settings-general-description">{t("automode.enabledHint")}</p>
-                </div>
-                <ConfigSwitch
-                  checked={draft.enabled}
-                  label={t("automode.enabled")}
-                  onChange={(next) => update("enabled", next)}
-                />
-              </section>
-
-              <section className="settings-general-section">
-                <h3 className="settings-general-heading">{t("automode.models")}</h3>
-                <div className="automode-models">
-                  <div className="automode-field">
-                    <span className="automode-label">{t("automode.primaryModel")}</span>
-                    <div className="automode-primary-row">
-                      <ModelSpecField
-                        label={t("automode.primaryModel")}
-                        value={draft.classifierModel}
-                        options={modelOptions}
-                        loading={modelsLoading}
-                        emptyLabel={t("automode.inherited")}
-                        onChange={(spec) => update("classifierModel", spec)}
-                      />
-                      <ConfigButton
-                        variant="secondary"
-                        size="small"
-                        disabled={!draft.classifierModel.trim() || testing !== null}
-                        onClick={() => void runTest("primary", draft.classifierModel)}
-                      >
-                        {testing === "primary" ? t("automode.testing") : t("automode.test")}
-                      </ConfigButton>
-                    </div>
-                    {!draft.classifierModel.trim() && effective.classifierModel && (
-                      <p className="settings-general-description">
-                        {t("automode.inheritedModel", { model: formatModelSpecLabel(effective.classifierModel) })}
-                      </p>
-                    )}
-                    <ResultLine result={results.primary} />
+              <section className="automode-model-card">
+                <div className="automode-model-header">
+                  <div>
+                    <h3 className="settings-general-heading">{t("automode.models")}</h3>
+                    <p className="settings-general-description">{t("automode.modelOrderHint")}</p>
                   </div>
-
-                  <div className="automode-field">
-                    <div className="automode-fallback-header">
-                      <span className="automode-label">{t("automode.fallbackModels")}</span>
-                      <ConfigButton
-                        variant="ghost"
-                        size="small"
-                        onClick={() => update("classifierFallbackModels", [...draft.classifierFallbackModels, ""])}
-                      >
-                        <span aria-hidden="true">＋</span>{t("automode.addFallback")}
-                      </ConfigButton>
-                    </div>
-                    {draft.classifierFallbackModels.map((spec, index) => (
-                      <div key={`fallback-${index}`} className="automode-fallback">
-                        <div className="automode-fallback-row">
-                          <span className="automode-order">{index + 1}</span>
-                          <ModelSpecField
-                            label={t("automode.fallbackModel", { index: index + 1 })}
-                            value={spec}
-                            options={modelOptions}
-                            loading={modelsLoading}
-                            emptyLabel={t("automode.emptyFallback")}
-                            onChange={(next) => setFallback(index, next)}
-                          />
-                          <div className="automode-row-actions">
-                            <ConfigButton className="automode-icon-button" variant="ghost" size="small" title={t("automode.moveUp")} aria-label={t("automode.moveUp")} disabled={index === 0} onClick={() => moveFallback(index, -1)}>↑</ConfigButton>
-                            <ConfigButton className="automode-icon-button" variant="ghost" size="small" title={t("automode.moveDown")} aria-label={t("automode.moveDown")} disabled={index === draft.classifierFallbackModels.length - 1} onClick={() => moveFallback(index, 1)}>↓</ConfigButton>
-                            <ConfigButton
-                              variant="secondary"
-                              size="small"
-                              disabled={!spec.trim() || testing !== null}
-                              onClick={() => void runTest(`fallback-${index}`, spec)}
-                            >
-                              {testing === `fallback-${index}` ? t("automode.testing") : t("automode.test")}
-                            </ConfigButton>
-                            <ConfigButton
-                              variant="ghost"
-                              size="small"
-                              className="automode-icon-button"
-                              title={t("automode.remove")}
-                              aria-label={t("automode.remove")}
-                              onClick={() => update("classifierFallbackModels", draft.classifierFallbackModels.filter((_, i) => i !== index))}
-                            >
-                              ✕
-                            </ConfigButton>
-                          </div>
-                        </div>
-                        <div className="automode-fallback-result">
-                          <ResultLine result={results[`fallback-${index}`]} />
+                  <ConfigButton variant="secondary" size="small" onClick={() => updateRows([...rowsRef.current, { id: ++nextRowId.current, spec: "", revision: 0 }])}>
+                    <span aria-hidden="true">＋</span>{t("automode.addModel")}
+                  </ConfigButton>
+                </div>
+                <div className="automode-models">
+                  {modelRows.map((row, index) => (
+                    <div key={row.id} className="automode-model" data-model-row={row.id}>
+                      <div className="automode-model-row">
+                        <span className="automode-order">{index + 1}</span>
+                        <ModelSpecField
+                          label={t("automode.modelRow", { index: index + 1 })}
+                          value={row.spec}
+                          options={modelOptions}
+                          loading={modelsLoading || saving || reloading}
+                          emptyLabel={t("automode.selectModel")}
+                          onChange={(spec) => setModel(row.id, spec)}
+                        />
+                        <div className="automode-row-actions">
+                          <ConfigButton className="automode-icon-button" variant="ghost" size="small" title={t("automode.moveUp")} aria-label={t("automode.moveUp")} disabled={index === 0} onClick={() => moveModel(index, -1)}>↑</ConfigButton>
+                          <ConfigButton className="automode-icon-button" variant="ghost" size="small" title={t("automode.moveDown")} aria-label={t("automode.moveDown")} disabled={index === modelRows.length - 1} onClick={() => moveModel(index, 1)}>↓</ConfigButton>
+                          <ConfigButton variant="secondary" size="small" disabled={!row.spec.trim() || testing !== null} onClick={() => void runTest(row)}>
+                            {testing?.id === row.id && testing.revision === row.revision ? t("automode.testing") : t("automode.test")}
+                          </ConfigButton>
+                          <ConfigButton variant="ghost" size="small" className="automode-icon-button" title={t("automode.remove")} aria-label={t("automode.remove")} onClick={() => updateRows(rowsRef.current.filter((item) => item.id !== row.id))}>✕</ConfigButton>
                         </div>
                       </div>
-                    ))}
-                    <details className="automode-help">
-                      <summary>{t("automode.fallbackRules")}</summary>
-                      <p className="settings-general-description">{t("automode.fallbackHint")}</p>
-                    </details>
-                  </div>
+                      <div className="automode-model-result">
+                        <ResultLine result={results[row.id]?.revision === row.revision ? results[row.id] : undefined} />
+                      </div>
+                    </div>
+                  ))}
+                  {modelRows.length === 0 && <p className="settings-general-description">{t("automode.emptyModels")}</p>}
                 </div>
+                <details className="automode-help">
+                  <summary>{t("automode.modelRules")}</summary>
+                  <p className="settings-general-description">{t("automode.modelRulesHint")}</p>
+                </details>
               </section>
 
               <details className="automode-advanced" open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}>
@@ -463,12 +470,13 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded }: Props) {
               </details>
             </>
           )}
-        </div>
+        </fieldset>
       </div>
 
       {state && effective && draft && baseline && (
         <footer className="automode-footer">
           <div className="automode-footer-inner">
+            <div className="automode-footer-status" role="status">{dirty.length > 0 ? t("automode.unsaved", { count: dirty.length }) : saved ? `${t("automode.saved")} ${t("agents.reloadRequired")}` : t("settingsUi.saveHint")}</div>
             <div className="automode-footer-actions">
               <ConfigButton variant="primary" disabled={dirty.length === 0 || saving} onClick={() => void save()}>
                 {saving ? t("automode.saving") : t("i18n.save")}
@@ -476,28 +484,20 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded }: Props) {
               <ConfigButton
                 variant="secondary"
                 disabled={dirty.length === 0 || saving}
-                onClick={() => { if (baseline) setDraft(baseline); setSaveError(null); setSaved(false); }}
+                onClick={() => { if (baseline) { setDraft(baseline); resetRows(baseline); } setSaveError(null); setSaved(false); }}
               >
                 {t("automode.discard")}
               </ConfigButton>
               <ConfigButton
                 variant="secondary"
-                disabled={!sessionId || reloading}
+                disabled={!sessionId || reloading || saving}
                 title={sessionId ? t("i18n.reloadSession") : t("automode.noSession")}
                 onClick={() => void reloadSession()}
               >
                 {reloading ? t("i18n.reloading") : t("i18n.reloadSession")}
               </ConfigButton>
-              {dirty.length > 0 && <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{t("automode.unsaved", { count: dirty.length })}</span>}
             </div>
             {saveError && <p role="alert" className="settings-general-error" style={{ whiteSpace: "pre-wrap" }}>{saveError}</p>}
-            {saved && (
-              <p className="settings-general-description">
-                {t("automode.saved")}
-                {" "}
-                {t("agents.reloadRequired")}
-              </p>
-            )}
           </div>
         </footer>
       )}

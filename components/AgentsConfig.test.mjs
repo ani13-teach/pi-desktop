@@ -4,8 +4,23 @@ import test from "node:test";
 
 const source = await readFile(new URL("./AgentsConfig.tsx", import.meta.url), "utf8");
 const cssSource = await readFile(new URL("../app/settings.css", import.meta.url), "utf8");
+const agentsCss = await readFile(new URL("../renderer/agents-settings.css", import.meta.url), "utf8");
 const chatInputSource = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
 const modelSelectorSource = await readFile(new URL("./ModelSelector.tsx", import.meta.url), "utf8");
+
+test("places selected identity above the main prompt and keeps real actions and low-frequency groups", () => {
+  assert.match(source, /className="agents-settings"/);
+  const header = source.slice(source.indexOf('<ConfigDetailHeader className="agents-detail-heading">'), source.indexOf('<div className="agents-source-row">'));
+  assert.match(header, /<ConfigDetailTitle>[\s\S]*selected\?\.displayName/);
+  assert.match(header, /selected\?\.description/);
+  assert.match(header, /onClick=\{beginDuplicate\}/);
+  assert.match(header, /onClick=\{\(\) => void remove\(\)\}/);
+  assert.ok(source.indexOf('className="agents-system-prompt"') < source.indexOf('className="agents-options-group"'));
+  assert.equal((source.match(/<details className="agents-options-group">/g) ?? []).length, 3);
+  assert.match(agentsCss, /\.agents-settings \.agents-feature-setting \{[^}]*border-radius: 8px;[^}]*background: var\(--bg\)/);
+  assert.match(agentsCss, /\.agents-settings \.config-footer \{[^}]*min-height: 72px/);
+  assert.doesNotMatch(source, /agents\.restoreDefaults/);
+});
 
 test("keeps same-name profiles selectable and groups built-ins before project, workspace and global", () => {
   assert.match(source, /return `\$\{profile\.scope\}:\$\{profile\.filePath \?\? profile\.name\}`/);
@@ -106,7 +121,9 @@ test("fallback model picker is beside the primary, uses scoped options and expli
   assert.match(fallback, /onClear=\{\(\) => update\("fallbackModel", ""\)\}/);
   assert.match(fallback, /disabled=\{disabled \|\| modelsLoading/);
   assert.match(fallback, /!fallbackModelAvailable.*agents\.modelUnavailable/);
-  assert.match(source, /gridTemplateColumns: isMobile \? "1fr" : "repeat\(2, minmax\(0, 1fr\)\)"/);
+  assert.match(source, /className="agents-field-grid"/);
+  assert.match(agentsCss, /\.agents-field-grid \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(agentsCss, /@container \(max-width: 600px\)[^\n]*grid-template-columns: minmax\(0, 1fr\)/);
 });
 
 test("editor serialization preserves configured fallback and includes an explicit empty default", async () => {
@@ -154,7 +171,7 @@ test("uses the same form controls for editable and readonly profiles", () => {
 test("shows disabled controls with a gray background", () => {
   const disabledStyle = source.match(/const disabledInputStyle: CSSProperties = \{([\s\S]*?)\n\};/)?.[1] ?? "";
   assert.match(source, /<textarea[^>]*aria-label=\{t\("agents\.prompt"\)\}[\s\S]*?disabled=\{disabled\}/);
-  assert.match(source, /height: 195,[\s\S]*?minHeight: 195,[\s\S]*?maxHeight: "60vh"[\s\S]*?resize: disabled \? "none" : "vertical"/);
+  assert.match(source, /height: 260,[\s\S]*?minHeight: 260,[\s\S]*?maxHeight: "60vh"[\s\S]*?resize: disabled \? "none" : "vertical"/);
   assert.doesNotMatch(source, /agents-system-prompt[^\n]*fontFamily/);
   assert.match(disabledStyle, /background: "var\(--bg-panel\)"/);
   assert.match(disabledStyle, /color: "var\(--text-dim\)"/);
@@ -480,7 +497,7 @@ test("saving runtime defaults refreshes the actual profile projection before lat
 
 test("failed refresh blocks stale profile saves, supports retry and does not clear reload notices", async () => {
   const load = source.slice(source.indexOf("const loadProfiles ="), source.indexOf("useEffect(() =>"));
-  const reload = source.slice(source.indexOf("const reloadSession ="), source.indexOf("  return (\n    <ConfigPanelShell"));
+  const reload = source.slice(source.indexOf("const reloadSession ="), source.indexOf("  return (\n    <div className=\"agents-settings\""));
   const callback = source.match(/onSaved=\{(\(\) => \{\s*setReloadNeeded[\s\S]*?\n\s*\})\} \/>/)?.[1];
   const { code } = await transform(`
     ${helperSource}
@@ -535,7 +552,7 @@ test("failed refresh blocks stale profile saves, supports retry and does not cle
 });
 
 test("runtime settings share the sidebar and do not submit profiles when open", () => {
-  assert.match(source, /<ConfigSidebarItem active=\{runtimeSettingsOpen\}/);
+  assert.match(source, /<ConfigSidebarItem className="agents-runtime-entry" active=\{runtimeSettingsOpen\}/);
   assert.match(source, /runtimeSettingsOpen \? \(\s*<SubagentRuntimeSettings cwd=\{cwd\} onSaved=\{\(\) => \{\s*setReloadNeeded\(Boolean\(sessionId\)\);\s*void loadProfiles\(selectedKey \?\? undefined\)/);
   assert.match(source, /!runtimeSettingsOpen && <ConfigFooter/);
   const editor = editorHarness({ selected: preset });

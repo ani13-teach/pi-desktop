@@ -36,13 +36,18 @@ window.fetch = async (input, init) => {
   if (url === "/api/models-config") return json({});
   if (url.startsWith("/api/models?")) return json({ modelList: fixture.modelsEmpty ? [] : models.map(model => ({ ...model, id: model.modelId })) });
   if (url === "/api/automode/test") {
+    if (fixture.deferTest) {
+      return new Promise<Response>((resolve) => {
+        fixture.finishTest = () => resolve(new Response(JSON.stringify({ ok: true, latencyMs: 321, text: body.model }), { status: 200 }));
+      });
+    }
     return fixture.testFail ? json({ ok: false, error: "模拟连接失败" }, 500) : json({ ok: true, latencyMs: 125, text: "allow" });
   }
   if (url.startsWith("/api/automode")) {
     if (fixture.loadFail) return json({ error: "模拟加载失败" }, 500);
     if (init?.method === "PUT") Object.assign(fixture.current, body.patch);
     return json({
-      trusted: fixture.trusted, global: { values: {}, error: null },
+      trusted: fixture.trusted, global: { values: fixture.current, error: null }, globalEffective: fixture.current,
       project: { values: {}, error: null }, effective: fixture.current, defaults, diagnostics: [],
     });
   }
@@ -53,7 +58,7 @@ localStorage.setItem("pi-locale", "zh-CN");
 const root = createRoot(document.getElementById("root")!);
 let revision = 0;
 fixture.mount = (options = {}) => {
-  Object.assign(fixture, { trusted: true, modelsEmpty: false, loadFail: false, testFail: false, current: structuredClone(effective) }, options);
+  Object.assign(fixture, { trusted: true, modelsEmpty: false, loadFail: false, testFail: false, deferTest: false, finishTest: null, current: structuredClone(effective) }, options);
   root.render(
     <I18nProvider key={++revision}>
       <AutomodeConfig cwd="C:/mock-project" sessionId="mock-session" onReloaded={() => { fixture.reloads++; }} />

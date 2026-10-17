@@ -160,6 +160,7 @@ export interface UseAgentSessionOptions {
   onSessionStatsPanelOpen?: () => void;
   setToolPreset?: (preset: ToolPreset) => void;
   deferInitialScroll?: boolean;
+  onBeforeHistoryPrepend?: () => void;
 }
 
 export type ThinkingLevelOption = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -350,10 +351,27 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleAgentEventRef = useRef<((event: AgentEvent) => void) | null>(null);
   const initialScrollDoneRef = useRef(Boolean(opts.deferInitialScroll));
   const historyPrependPendingRef = useRef(false);
+  const onBeforeHistoryPrependRef = useRef(opts.onBeforeHistoryPrepend);
+  onBeforeHistoryPrependRef.current = opts.onBeforeHistoryPrepend;
+  const contextGenerationRef = useRef(0);
+  const contextLeafIdRef = useRef<string | null>(null);
+  const historyCursorRef = useRef<string | null>(null);
+  const historyRequestSequenceRef = useRef(0);
+  const historyRequestRef = useRef<{
+    id: number; sid: string; generation: number; leafId: string | null; before: string;
+    promise?: Promise<SessionData["context"] | undefined>;
+  } | null>(null);
+  const appliedHistoryCursorsRef = useRef(new Set<string>());
+  const appliedContextRef = useRef<{
+    sid: string; leafId: string | null; cursor: string | null; hasMore: boolean; cursors: Set<string>;
+  } | null>(null);
+  const sessionStateRequestRef = useRef(0);
   const lastUserMsgRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollToUserRef = useRef(false);
   const isNearBottomRef = useRef(true);
   const previousScrollTopRef = useRef(0);
+  const scrollCompensationTopRef = useRef<number | null>(null);
+  const scrollNavigationRevisionRef = useRef(0);
   const liveFollowFrameRef = useRef<number | null>(null);
   const executeBashRef = useRef<(command: string, excludeFromContext: boolean) => Promise<void> | undefined>(undefined);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -367,6 +385,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const draftKeyAliasesRef = useRef(new Map<string, string>());
   const sessionHookMountedRef = useRef(true);
 
+  if (sessionPropIdRef.current !== (session?.id ?? null)) {
+    contextGenerationRef.current += 1;
+    contextLeafIdRef.current = null;
+    historyCursorRef.current = null;
+    historyRequestRef.current = null;
+    appliedHistoryCursorsRef.current.clear();
+    appliedContextRef.current = null;
+  }
   sessionPropIdRef.current = session?.id ?? null;
 
   if (!eventConnectionRef.current) {
@@ -475,14 +501,43 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } satisfies SessionStatsInfo;
   }, [messages, sessionStatsOverride, contextUsage, data?.context.messages, data?.filePath, data?.totalActiveMs, data?.stats, session?.id, session?.name]);
 
+  const replaceContext = useCallback((leafId: string | null) => {
+    contextGenerationRef.current += 1;
+    contextLeafIdRef.current = leafId;
+    historyCursorRef.current = null;
+    historyRequestRef.current = null;
+    appliedHistoryCursorsRef.current.clear();
+    historyPrependPendingRef.current = false;
+    setLoading(false);
+    return contextGenerationRef.current;
+  }, []);
+
+  const restoreAppliedContext = useCallback((sid: string) => {
+    const applied = appliedContextRef.current;
+    const displayed = applied?.sid === sid ? applied : null;
+    contextLeafIdRef.current = displayed?.leafId ?? null;
+    historyCursorRef.current = displayed?.cursor ?? null;
+    appliedHistoryCursorsRef.current = new Set(displayed?.cursors);
+    setActiveLeafId(displayed?.leafId ?? null);
+    setHistoryCursor(displayed?.cursor ?? null);
+    setHasEarlierMessages(displayed?.hasMore ?? false);
+    return Boolean(displayed);
+  }, []);
+
   const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false) => {
+    if (!sessionHookMountedRef.current || sessionIdRef.current !== sid) return null;
+    const generation = replaceContext(null);
+    const stateRequest = includeState ? ++sessionStateRequestRef.current : null;
+    const isCurrentSession = () => sessionHookMountedRef.current && sessionIdRef.current === sid;
+    const isCurrentContext = () => isCurrentSession() && contextGenerationRef.current === generation;
     let messagesLoaded = false;
     try {
       if (showLoading) setLoading(true);
       const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1" });
       const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?${params}`);
       if (res.status === 404) {
-        if (showLoading) {
+        if (showLoading && isCurrentContext()) {
+          appliedContextRef.current = null;
           setData(null);
           setActiveLeafId(null);
           setMessages([]);
@@ -495,30 +550,39 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json() as SessionData;
-      if (sessionIdRef.current !== sid) return null;
-      const persistedMessages = d.context.messages;
-      setData(d);
-      setActiveLeafId(d.leafId);
-      setMessages(persistedMessages);
-      setEntryIds(d.context.entryIds ?? []);
-      setHistoryCursor(d.context.oldestEntryId);
-      setHasEarlierMessages(d.context.hasMore);
-      setToolPresetState(d.toolNames !== undefined ? getPresetFromToolNames(d.toolNames) : "default");
-      setCurrentModelOverride((current) => modelSwitchPendingRef.current ? current : null);
-      setError(null);
-      if (d.context.thinkingLevel && d.context.thinkingLevel !== "off") {
-        setThinkingLevel(d.context.thinkingLevel as ThinkingLevelOption);
-      }
+      if (!isCurrentSession()) return null;
+      // State inspection belongs to the session, not to a particular branch.
+      // A concurrent context refresh must not cancel initial runtime discovery.
+      if (isCurrentContext()) {
+        contextLeafIdRef.current = d.leafId;
+        historyCursorRef.current = d.context.oldestEntryId;
+        appliedContextRef.current = {
+          sid, leafId: d.leafId, cursor: d.context.oldestEntryId, hasMore: d.context.hasMore, cursors: new Set(),
+        };
+        const persistedMessages = d.context.messages;
+        setData(d);
+        setActiveLeafId(d.leafId);
+        setMessages(persistedMessages);
+        setEntryIds(d.context.entryIds ?? []);
+        setHistoryCursor(d.context.oldestEntryId);
+        setHasEarlierMessages(d.context.hasMore);
+        setToolPresetState(d.toolNames !== undefined ? getPresetFromToolNames(d.toolNames) : "default");
+        setCurrentModelOverride((current) => modelSwitchPendingRef.current ? current : null);
+        setError(null);
+        if (d.context.thinkingLevel && d.context.thinkingLevel !== "off") {
+          setThinkingLevel(d.context.thinkingLevel as ThinkingLevelOption);
+        }
 
-      messagesLoaded = true;
-      if (showLoading) setLoading(false);
+        messagesLoaded = true;
+        if (showLoading) setLoading(false);
+      }
       if (!includeState) return null;
 
       try {
         const stateRes = await fetch(`/api/sessions/${encodeURIComponent(sid)}/state`);
         if (!stateRes.ok) throw new Error(`HTTP ${stateRes.status}`);
         const agentState = await stateRes.json() as { running: boolean; runtimeActive?: boolean; backgroundActive?: boolean; state?: AgentStateResponse };
-        if (sessionIdRef.current !== sid) return null;
+        if (!isCurrentSession() || sessionStateRequestRef.current !== stateRequest) return null;
 
         const liveState = agentState.state;
         syncLiveModel(liveState);
@@ -538,54 +602,111 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return null;
       }
     } catch (e) {
-      setError(String(e));
+      if (isCurrentContext() && appliedContextRef.current?.sid !== sid) setError(String(e));
       return null;
     } finally {
-      if (showLoading && !messagesLoaded) setLoading(false);
+      if (!messagesLoaded && isCurrentContext()) {
+        restoreAppliedContext(sid);
+        if (showLoading) setLoading(false);
+      }
     }
-  }, [setToolPresetState, syncLiveModel]);
+  }, [replaceContext, restoreAppliedContext, setToolPresetState, syncLiveModel]);
 
   const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal }) => {
-    try {
-      const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1" });
-      if (leafId) params.set("leafId", leafId);
-      // Page upward: ask the server for the `tail` ancestors preceding `before`,
-      // then prepend them. Omitting `before` fetches the most-recent `tail`.
-      if (before) params.set("before", before);
-      if (options?.tail) params.set("tail", String(options.tail));
-      const url = `/api/sessions/${encodeURIComponent(sid)}/context?${params}`;
-      const res = await fetch(url, { signal: options?.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await res.json() as { context: SessionData["context"] };
-      if (sessionIdRef.current !== sid || options?.signal?.aborted || !sessionHookMountedRef.current) return;
-      setHistoryCursor(d.context.oldestEntryId);
-      setHasEarlierMessages(d.context.hasMore);
-      setData((prev) => {
-        if (!prev || prev.sessionId !== sid) return prev;
-        const context = before ? {
-          ...prev.context,
-          messages: [...d.context.messages, ...prev.context.messages],
-          entryIds: [...d.context.entryIds, ...prev.context.entryIds],
-          oldestEntryId: d.context.oldestEntryId,
-          hasMore: d.context.hasMore,
-        } : d.context;
-        return { ...prev, context };
-      });
-      if (before) {
-        // Older pages grow `messages` too, but they must not trigger the
-        // new-message auto-scroll-to-bottom effect below.
-        historyPrependPendingRef.current = true;
-        setMessages((prev) => [...d.context.messages, ...prev]);
-        setEntryIds((prev) => [...d.context.entryIds, ...prev]);
-      } else {
-        setMessages(d.context.messages);
-        setEntryIds(d.context.entryIds ?? []);
+    if (!sessionHookMountedRef.current || sessionIdRef.current !== sid || options?.signal?.aborted) return;
+    const generation = before ? contextGenerationRef.current : replaceContext(leafId);
+    const awaitPage = async (promise: Promise<SessionData["context"] | undefined>) => {
+      const context = await promise;
+      if (options?.signal?.aborted || !sessionHookMountedRef.current || sessionIdRef.current !== sid
+        || contextGenerationRef.current !== generation || contextLeafIdRef.current !== leafId) return;
+      return context;
+    };
+    if (before) {
+      if (contextLeafIdRef.current !== leafId || historyCursorRef.current !== before
+        || appliedHistoryCursorsRef.current.has(before)) return;
+      const pending = historyRequestRef.current;
+      if (pending) {
+        if (pending.sid === sid && pending.generation === generation && pending.leafId === leafId
+          && pending.before === before && pending.promise) return awaitPage(pending.promise);
+        return;
       }
-      return d.context;
-    } catch (e) {
-      if (!options?.signal?.aborted) console.error("Failed to load context:", e);
     }
-  }, []);
+    const request = before ? {
+      id: ++historyRequestSequenceRef.current, sid, generation, leafId, before,
+      promise: undefined as Promise<SessionData["context"] | undefined> | undefined,
+    } : null;
+    if (request) historyRequestRef.current = request;
+    const isCurrent = () => (
+      sessionHookMountedRef.current && sessionIdRef.current === sid
+      && contextGenerationRef.current === generation && contextLeafIdRef.current === leafId
+      && (Boolean(before) || !options?.signal?.aborted)
+      && (!request || (historyRequestRef.current === request && historyCursorRef.current === request.before))
+    );
+    const operation = async () => {
+      let applied = false;
+      try {
+        const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1" });
+        if (leafId) params.set("leafId", leafId);
+        // History consumers share the page, so their signals only cancel their own result.
+        if (before) params.set("before", before);
+        if (options?.tail) params.set("tail", String(options.tail));
+        const url = `/api/sessions/${encodeURIComponent(sid)}/context?${params}`;
+        const res = await fetch(url, { signal: before ? undefined : options?.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json() as { context: SessionData["context"] };
+        if (!isCurrent()) return;
+        const prepend = Boolean(before && d.context.messages.length > 0);
+        if (prepend) {
+          onBeforeHistoryPrependRef.current?.();
+          if (!isCurrent()) return;
+        }
+        if (before) appliedHistoryCursorsRef.current.add(before);
+        historyCursorRef.current = d.context.oldestEntryId;
+        setHistoryCursor(d.context.oldestEntryId);
+        const hasMore = d.context.hasMore && (!before || d.context.oldestEntryId !== before);
+        setHasEarlierMessages(hasMore);
+        appliedContextRef.current = {
+          sid, leafId, cursor: d.context.oldestEntryId, hasMore, cursors: new Set(appliedHistoryCursorsRef.current),
+        };
+        setData((prev) => {
+          if (!prev || prev.sessionId !== sid) return prev;
+          const context = before ? {
+            ...prev.context,
+            ...(prepend ? {
+              messages: [...d.context.messages, ...prev.context.messages],
+              entryIds: [...d.context.entryIds, ...prev.context.entryIds],
+            } : {}),
+            oldestEntryId: d.context.oldestEntryId,
+            hasMore,
+          } : { ...d.context, hasMore };
+          return { ...prev, leafId, context };
+        });
+        if (prepend) {
+          // Older pages must not trigger the new-message auto-scroll effect.
+          historyPrependPendingRef.current = true;
+          setMessages((prev) => [...d.context.messages, ...prev]);
+          setEntryIds((prev) => [...d.context.entryIds, ...prev]);
+        } else if (!before) {
+          setActiveLeafId(leafId);
+          setMessages(d.context.messages);
+          setEntryIds(d.context.entryIds ?? []);
+        }
+        applied = true;
+        return { ...d.context, hasMore };
+      } catch (e) {
+        if (isCurrent()) console.error("Failed to load context:", e);
+      } finally {
+        // Restoring the displayed identity keeps this generation; invalidated requests stay stale.
+        if (!before && !applied && sessionHookMountedRef.current && sessionIdRef.current === sid
+          && contextGenerationRef.current === generation) restoreAppliedContext(sid);
+        // A stale completion never releases a newer page's request ownership.
+        if (request && historyRequestRef.current === request) historyRequestRef.current = null;
+      }
+    };
+    const promise = operation();
+    if (request) request.promise = promise;
+    return awaitPage(promise);
+  }, [replaceContext, restoreAppliedContext]);
 
   const loadTools = useCallback(async (sid: string) => {
     try {
@@ -1659,8 +1780,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setActiveLeafId(leafId);
     const sid = sessionIdRef.current;
     if (!sid) return;
-    await loadContext(sid, leafId);
-    if (leafId) {
+    const contextRequest = loadContext(sid, leafId);
+    const generation = contextGenerationRef.current;
+    const context = await contextRequest;
+    if (context && leafId && sessionHookMountedRef.current && sessionIdRef.current === sid
+      && contextGenerationRef.current === generation && contextLeafIdRef.current === leafId) {
       sendAgentCommand(sid, { type: "navigate_tree", targetId: leafId }).catch(() => {});
     }
   }, [loadContext]);
@@ -2025,6 +2149,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const scrollToMessage = useCallback((element: HTMLElement, viewportOffset = 16) => {
     const container = scrollContainerRef.current;
     if (!container) return;
+    scrollNavigationRevisionRef.current += 1;
+    scrollCompensationTopRef.current = null;
     if (liveFollowFrameRef.current !== null) {
       cancelAnimationFrame(liveFollowFrameRef.current);
       liveFollowFrameRef.current = null;
@@ -2047,6 +2173,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const container = scrollContainerRef.current;
     const el = lastUserMsgRef.current;
     if (!container || !el) return;
+    scrollNavigationRevisionRef.current += 1;
+    scrollCompensationTopRef.current = null;
     const elAbsTop = el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
     const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
     const targetTop = Math.min(Math.max(0, elAbsTop - 16), maxScrollTop);
@@ -2060,10 +2188,27 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     container.scrollTo({ top: targetTop, behavior: "auto" });
   }, []);
 
+  const applyScrollCompensation = useCallback((top: number) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    container.scrollTop = top;
+    // Use the browser's clamped value, not the requested coordinate.
+    previousScrollTopRef.current = container.scrollTop;
+    scrollCompensationTopRef.current = container.scrollTop;
+  }, []);
+
+  const isFollowingTail = useCallback(() => isNearBottomRef.current, []);
+
   const handleScrollPositionChange = useCallback(() => {
     const container = scrollContainerRef.current;
     if (container) {
       const { scrollTop, clientHeight, scrollHeight } = container;
+      const compensationTop = scrollCompensationTopRef.current;
+      scrollCompensationTopRef.current = null;
+      if (compensationTop !== null && scrollTop === compensationTop) {
+        previousScrollTopRef.current = scrollTop;
+        return;
+      }
       const isAgentRunning = agentRunningRef.current;
       const wasAttached = isNearBottomRef.current;
       const isAttached = getLiveFollowAttached(
@@ -2130,6 +2275,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       runtimeActiveRef.current = false;
       runtimeActivityRevisionRef.current += 1;
       sessionHookMountedRef.current = false;
+      contextGenerationRef.current += 1;
+      historyRequestRef.current = null;
+      appliedHistoryCursorsRef.current.clear();
       const abandonedDraftKey = isNew ? newSessionDraftKey : null;
       if (abandonedDraftKey) {
         queueMicrotask(() => {
@@ -2193,6 +2341,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
     }
   }, [messages.length, agentRunning, scrollToBottom, scrollUserMsgToTop]);
+
+  // A frame scheduled from an SSE callback can run before React commits its
+  // new bubble. Follow the committed height as well, without reattaching readers.
+  useLayoutEffect(() => {
+    if (!pendingScrollToUserRef.current && isNearBottomRef.current) {
+      scrollToBottom("auto");
+    }
+  }, [streamState.streamingMessage, scrollToBottom]);
 
   const [modelSettingsRevision, setModelSettingsRevision] = useState(0);
   useEffect(() => {
@@ -2288,7 +2444,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     isNew,
     promptAnchorActive,
     // Refs
-    sessionIdRef, scrollContainerRef,
+    sessionIdRef, scrollContainerRef, scrollNavigationRevisionRef,
     lastUserMsgRef, pendingScrollToUserRef, initialScrollDoneRef,
     // Actions
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
@@ -2297,7 +2453,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     handleBuiltinSlashCommand,
     setNoticePaused: setPausedNoticeId,
     handleToolPresetChange, handleThinkingLevelChange, loadTools, loadSlashCommands, setActiveLeafId, setData, setMessages, loadContext,
-    scrollToBottom, scrollUserMsgToTop, scrollToMessage,
+    scrollToBottom, scrollUserMsgToTop, scrollToMessage, applyScrollCompensation, isFollowingTail,
     dispatch, setAgentRunning, setForkingEntryId,
     bashRunning, pendingBash,
     // Subscriptions

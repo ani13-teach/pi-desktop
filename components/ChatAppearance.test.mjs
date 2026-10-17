@@ -5,7 +5,7 @@ import { createJiti } from "jiti";
 
 const chatWindow = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const chatInput = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
-const settingsPanel = await readFile(new URL("./SettingsPanel.tsx", import.meta.url), "utf8");
+const generalSettings = await readFile(new URL("./GeneralSettings.tsx", import.meta.url), "utf8");
 const globals = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
 const chatAppearanceHook = await readFile(new URL("../hooks/useChatAppearance.ts", import.meta.url), "utf8");
 const jiti = createJiti(import.meta.url);
@@ -23,11 +23,11 @@ test("chat content keeps the existing 820px default behind one shared variable",
 
 test("General chat settings own the chat width preference", () => {
   assert.match(chatInput, /useChatAppearance\(\)/);
-  assert.match(settingsPanel, /useChatAppearance\(\)/);
-  assert.match(settingsPanel, /type="range"/);
-  assert.match(settingsPanel, /min=\{CHAT_CONTENT_WIDTH_MIN\}/);
-  assert.match(settingsPanel, /max=\{CHAT_CONTENT_WIDTH_MAX\}/);
-  assert.match(settingsPanel, /step=\{10\}/);
+  assert.match(generalSettings, /useChatAppearance\(\)/);
+  assert.match(generalSettings, /type="range"/);
+  assert.match(generalSettings, /min=\{CHAT_CONTENT_WIDTH_MIN\}/);
+  assert.match(generalSettings, /max=\{CHAT_CONTENT_WIDTH_MAX\}/);
+  assert.match(generalSettings, /step=\{10\}/);
   assert.match(chatAppearanceHook, /pi-chat-content-width/);
   assert.match(chatAppearanceHook, /localStorage\.setItem/);
 });

@@ -106,7 +106,7 @@ test("plugin sidebar rows omit detail metadata", () => {
 test("skill scope group labels are localized", () => {
   const skillsSource = Object.fromEntries(configSources).SkillsConfig;
   for (const scope of ["global", "project", "path"]) {
-    assert.match(skillsSource, new RegExp(`t\\("skills\\.scope\\.${scope}"\\)`));
+    assert.match(skillsSource, /t\(`skills\.scope\.\$\{(?:label|group\.scope)\}`\)/);
     assert.match(enSource, new RegExp(`"skills\\.scope\\.${scope}":`));
     assert.match(zhSource, new RegExp(`"skills\\.scope\\.${scope}":`));
   }

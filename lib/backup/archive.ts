@@ -7,10 +7,13 @@ import { checkLegacyPublic, readLegacyV1 } from "./legacy-v1.ts";
 import { executableConfig, securityConfig, requiresExecutable } from "./resource-safety.ts";
 import { checkParents, renameNoReplace, syncDirectory, verifyParents } from "./platform.ts";
 import { BACKUP_PREFERENCE_KEYS, BACKUP_UI_RESOURCE_ID, validateBackupUiState } from "../../shared/backup-preferences.ts";
+import { BACKUP_PATH_LIMITS, backupPathProblem } from "./paths.ts";
+import { IDENTITY_FILE, MANAGED_DIR, SNAPSHOT_FILES, UNAVAILABLE_DIR } from "./snapshot-rules.ts";
+import { UUID } from "./identities.ts";
 
 // Fixed, bounded v2 header: magic[8], N/r/p uint32 BE, salt[16], nonce[12].
 // One GCM stream: count frame, (entry frame + body)*, manifest frame, tag[16].
-export const ARCHIVE_LIMITS = Object.freeze({ file: 8 * 1024 ** 3, total: 16 * 1024 ** 3, entries: 100000, meta: 16384, manifest: 32 * 1024 ** 2, path: 1024, depth: 64 });
+export const ARCHIVE_LIMITS = Object.freeze({ file: 8 * 1024 ** 3, total: 16 * 1024 ** 3, entries: 100000, meta: 16384, manifest: 32 * 1024 ** 2, ...BACKUP_PATH_LIMITS });
 const MAGIC = Buffer.from("PIDESK02"), LEGACY_MAGIC = Buffer.from("PIDESK01"), INVALID = "Invalid backup or password";
 const fold = (s: string) => s.normalize("NFC").toLowerCase();
 function fail(): never { throw new Error(INVALID); }
@@ -19,8 +22,7 @@ function progress(o: OperationOptions, phase: "export" | "verify" | "stage", com
   o.progress?.({ operationId: o.operationId ?? "", phase, completed, total }); abort(o);
 }
 export function validArchivePath(s: unknown): s is string {
-  return typeof s === "string" && !!s && s.length <= ARCHIVE_LIMITS.path && s.split("/").length <= ARCHIVE_LIMITS.depth && !/[\\\u0000-\u001f\u007f:<>"|?*]/.test(s) &&
-    s.split("/").every((p) => !!p && p !== "." && p !== ".." && !/[. ]$/.test(p) && !/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(p));
+  return backupPathProblem(s) === null;
 }
 function object(v: unknown): v is Record<string, unknown> { return !!v && typeof v === "object" && !Array.isArray(v); }
 function fields(v: unknown, required: string[], optional: string[] = []): asserts v is Record<string, unknown> {
@@ -30,9 +32,9 @@ const text = (v: unknown, max = 4096) => typeof v === "string" && v.length <= ma
 const id = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(v) && validArchivePath(v);
 const SHA = /^[0-9a-f]{64}$/;
 const KINDS = new Set(["settings", "models", "auth", "credentials", "configuration", "config", "session", "sessions", "skill", "skills", "extension", "extensions", "agent", "agents", "prompt", "prompts", "theme", "themes", "workflow", "workflows", "memory", "instructions", "instruction", "policy", "security-policy", "lock", "skill-lock", "ui", "custom", "project", "package"]);
-const AGENT_FILES = new Set(["settings.json", "models.json", "auth.json", "web-push.json", "subagents.json", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md", "agent-tool-description.md", "automode.json", "automode.local.json", "automode.settings.json"]);
-const TOOL_DIRS = ["skills", "extensions", "agents", "prompts", "themes", "workflows", "agent-memory", "sessions", "desktop-agents"];
-const PROJECT_FILES = new Set(["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "skills-lock.json", ...["settings.json", "models.json", "auth.json", "web-push.json", "subagents.json", "automode.local.json", "automode.json", "automode.settings.json", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md", "agent-tool-description.md"].map((p) => `.pi/${p}`)]);
+const AGENT_FILES = new Set([IDENTITY_FILE, ...SNAPSHOT_FILES, "settings.json", "models.json", "auth.json", "web-push.json", "subagents.json", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md", "agent-tool-description.md", "automode.json", "automode.local.json", "automode.settings.json"]);
+const TOOL_DIRS = [MANAGED_DIR, UNAVAILABLE_DIR, "skills", "extensions", "agents", "prompts", "themes", "workflows", "agent-memory", "sessions", "desktop-agents"];
+const PROJECT_FILES = new Set([...SNAPSHOT_FILES.map(p => `.pi/${p}`), "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "skills-lock.json", ...["settings.json", "models.json", "auth.json", "web-push.json", "subagents.json", "automode.local.json", "automode.json", "automode.settings.json", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md", "agent-tool-description.md"].map((p) => `.pi/${p}`)]);
 const HOME_FILES = new Set([".agents/.skill-lock.json", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md"]);
 const HOME_DIRS = [".agents/skills", ".agents/agents", ".agents/workflows", ".pi/agent-memory"];
 const PROJECT_DIRS = ["skills", "extensions", "agents", "prompts", "themes", "workflows", "agent-memory", "agent-memory-local"].map((p) => `.pi/${p}`).concat([".agents/skills", ".agents/agents", ".agents/workflows"]);
@@ -42,6 +44,19 @@ function allowedResource(root: BackupRoot, relative: string): boolean {
   const files = root.kind === "agent" ? AGENT_FILES : root.kind === "project" ? PROJECT_FILES : HOME_FILES;
   const dirs = root.kind === "agent" ? TOOL_DIRS : root.kind === "project" ? PROJECT_DIRS : HOME_DIRS;
   return files.has(relative) || dirs.some((d) => relative === d || relative.startsWith(`${d}/`));
+}
+/** Directory-only checkpoint records may include managed-container ancestors, never singleton files. */
+export function allowedCheckpointDirectory(root: BackupRoot, relative: string): boolean {
+  if (!validArchivePath(relative) || root.kind === "ui") return false;
+  if (root.kind === "external") return true;
+  const dirs = root.kind === "agent" ? TOOL_DIRS : root.kind === "project" ? PROJECT_DIRS : HOME_DIRS;
+  return dirs.some(d => relative === d || relative.startsWith(`${d}/`) || d.startsWith(`${relative}/`));
+}
+function checkpointPermissions(item: unknown): asserts item is { rootId: string; relativePath: string; mode: number; uid: number; gid: number; acl?: string } {
+  fields(item, ["rootId", "relativePath", "mode", "uid", "gid"], ["acl"]);
+  if (!id(item.rootId) || !validArchivePath(item.relativePath) || !Number.isSafeInteger(item.mode) || (item.mode as number) < 0 || (item.mode as number) > 0o777 ||
+    [item.uid, item.gid].some(n => !Number.isSafeInteger(n) || (n as number) < 0 || (n as number) > 0xffffffff) ||
+    (Object.hasOwn(item, "acl") && (!text(item.acl, 1024 * 1024) || item.acl === ""))) fail();
 }
 // This list is intentionally not a generic localStorage/profile export. Unknown keys fail closed.
 export const ARCHIVE_UI_KEYS = new Set<string>(BACKUP_PREFERENCE_KEYS);
@@ -53,12 +68,21 @@ function entry(value: unknown): asserts value is BackupEntry {
 }
 /** Paths are logical descriptors, never an authorization to read or restore originalPath. */
 export function validateManifest(value: unknown, legacy = false): asserts value is BackupManifest {
-  fields(value, ["formatVersion", "archiveId", "appVersion", "sdkVersion", "createdAt", "roots", "resources", "entries", "warnings"], ["uiState"]);
-  if (value.formatVersion !== 2 || !id(value.archiveId) || !text(value.appVersion, 128) || !text(value.sdkVersion, 128) || typeof value.createdAt !== "string" ||
+  fields(value, ["formatVersion", "archiveId", "appVersion", "sdkVersion", "createdAt", "roots", "resources", "entries", "warnings"], ["uiState", "snapshot", "checkpoint"]);
+  if (![2, 3].includes(value.formatVersion as number) || !id(value.archiveId) || !text(value.appVersion, 128) || !text(value.sdkVersion, 128) || typeof value.createdAt !== "string" ||
     !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value.createdAt) || !Number.isFinite(Date.parse(value.createdAt)) ||
     !Array.isArray(value.roots) || value.roots.length > ARCHIVE_LIMITS.entries || !Array.isArray(value.resources) || value.resources.length > ARCHIVE_LIMITS.entries ||
     !Array.isArray(value.entries) || value.entries.length > ARCHIVE_LIMITS.entries || !Array.isArray(value.warnings) || value.warnings.length > 10000 || value.warnings.some((s) => !text(s))) fail();
   if (new Date(value.createdAt).toISOString() !== value.createdAt || Buffer.byteLength(JSON.stringify(value)) > ARCHIVE_LIMITS.manifest) fail();
+  if (value.formatVersion === 3) {
+    fields(value.snapshot, ["ruleVersion", "complete", "categories"], ["platform", "counts"]);
+    if (value.snapshot.counts !== undefined && (!object(value.snapshot.counts) || Object.entries(value.snapshot.counts).length > 100 || Object.entries(value.snapshot.counts).some(([key, count]) => !text(key, 64) || ["__proto__", "constructor", "prototype"].includes(key) || !Number.isSafeInteger(count) || (count as number) < 0 || (count as number) > 1000000))) fail();
+    if (value.snapshot.platform !== undefined) {
+      fields(value.snapshot.platform, ["os", "arch"]);
+      if (!text(value.snapshot.platform.os, 32) || !text(value.snapshot.platform.arch, 32)) fail();
+    }
+    if (value.snapshot.ruleVersion !== 1 || value.snapshot.complete !== true || !Array.isArray(value.snapshot.categories) || value.snapshot.categories.length > 100 || value.snapshot.categories.some(c => !text(c, 64)) || new Set(value.snapshot.categories).size !== value.snapshot.categories.length) fail();
+  } else if (Object.hasOwn(value, "snapshot")) fail();
   const roots = new Map<string, BackupRoot>(), resources = new Map<string, BackupResource>();
   for (const r of value.roots) {
     fields(r, ["id", "kind", "label", "originalPath"]);
@@ -66,16 +90,20 @@ export function validateManifest(value: unknown, legacy = false): asserts value 
     roots.set(fold(r.id), r as BackupRoot);
   }
   if (["agent", "home", "ui"].some((kind) => [...roots.values()].filter((r) => r.kind === kind).length > 1)) fail();
-  const resourcePaths = new Set<string>(), externalCounts = new Map<string, number>();
+  const resourcePaths = new Set<string>(), externalCounts = new Map<string, number>(), stableIds = new Set<string>();
   for (const r of value.resources) {
-    fields(r, ["id", "rootId", "relativePath", "label", "kind", "executable", "sensitive", "availability"], ["securityPolicy", "source", "version", "requiredRootIds"]);
+    fields(r, ["id", "rootId", "relativePath", "label", "kind", "executable", "sensitive", "availability"], ["securityPolicy", "source", "version", "requiredRootIds", "stableId"]);
+    if (Object.hasOwn(r, "stableId")) {
+      if (typeof r.stableId !== "string" || !UUID.test(r.stableId) || stableIds.has(r.stableId.toLowerCase())) fail();
+      stableIds.add(r.stableId.toLowerCase());
+    } else if (value.formatVersion === 3 && !(r.id === "identity-catalog" && r.relativePath === IDENTITY_FILE) && r.kind !== "package") fail();
     const root = typeof r.rootId === "string" && roots.get(fold(r.rootId));
     if (!id(r.id) || r.id === BACKUP_UI_RESOURCE_ID || resources.has(fold(r.id)) || !root || root.id !== r.rootId || !validArchivePath(r.relativePath) || !allowedResource(root, r.relativePath) ||
       !text(r.label) || typeof r.kind !== "string" || !KINDS.has(r.kind) || typeof r.executable !== "boolean" || typeof r.sensitive !== "boolean" ||
       !["offlineReady", "requiresReinstall", "unresolved"].includes(r.availability as string) ||
       (Object.hasOwn(r, "securityPolicy") && typeof r.securityPolicy !== "boolean") || (Object.hasOwn(r, "source") && !text(r.source)) || (Object.hasOwn(r, "version") && !text(r.version, 256))) fail();
     if (Object.hasOwn(r,"requiredRootIds") && (!Array.isArray(r.requiredRootIds) || r.requiredRootIds.length > 10000 || new Set(r.requiredRootIds).size!==r.requiredRootIds.length || r.requiredRootIds.some(id=>typeof id!=="string" || roots.get(fold(id))?.id!==id || roots.get(fold(id))?.kind!=="project"))) fail();
-    const configKind = /(?:^|\/)auth\.json$|(?:^|\/)web-push\.json$/.test(r.relativePath) ? "auth" : /(?:^|\/)models\.json$/.test(r.relativePath) ? "models" : /(?:^|\/)(?:settings|subagents|automode(?:\.(?:local|settings))?)\.json$/.test(r.relativePath) ? "settings" : undefined;
+    const configKind = /(?:^|\/)(?:auth|mcp-auth|provider-credentials|web-push)\.json$/.test(r.relativePath) ? "auth" : /(?:^|\/)models\.json$/.test(r.relativePath) ? "models" : /(?:^|\/)(?:settings|subagents|skills-lock|mcp|keybindings|automode(?:\.(?:local|settings))?)\.json$/.test(r.relativePath) ? "settings" : undefined;
     if (configKind && (r.kind !== configKind || !r.sensitive)) fail();
     if (requiresExecutable(root, r.relativePath, r.kind as string) && r.executable !== true) fail();
     if (/(?:^|\/)(?:automode(?:\.(?:local|settings))?\.json|trust\.json)$/.test(r.relativePath) && r.securityPolicy !== true) fail();
@@ -105,13 +133,82 @@ export function validateManifest(value: unknown, legacy = false): asserts value 
     const target = `${fold(e.rootId)}/${fold(e.relativePath)}`;
     if (targetPaths.has(target)) fail(); targetPaths.add(target); seen.add(fold(e.path));
   }
+  let absent: { rootId: string; relativePath: string }[] = [], checkpointDirectories: typeof absent = [];
+  if (Object.hasOwn(value, "checkpoint")) {
+    fields(value.checkpoint, ["version", "absent", "permissions"], ["directories", "removedDirectories"]);
+    const checkpoint = value.checkpoint;
+    if (value.formatVersion !== 2 || checkpoint.version !== 1 || !Array.isArray(checkpoint.absent) || !Array.isArray(checkpoint.permissions) ||
+      checkpoint.absent.length + value.entries.length > ARCHIVE_LIMITS.entries || checkpoint.permissions.length !== value.entries.length) fail();
+    const resourceByPath = new Map([...resources.values()].map(r => [`${r.rootId}/${r.relativePath}`, r]));
+    const referenced = new Set(value.entries.map(e => e.resourceId));
+    for (const item of checkpoint.absent) {
+      fields(item, ["rootId", "relativePath"]);
+      if (!id(item.rootId) || !validArchivePath(item.relativePath)) fail();
+      const root = roots.get(fold(item.rootId));
+      if (!root || root.id !== item.rootId || !allowedResource(root, item.relativePath)) fail();
+      const parts = item.relativePath.split("/");
+      let resource: BackupResource | undefined;
+      for (let n = parts.length; n > 0; n--) {
+        resource = resourceByPath.get(`${item.rootId}/${parts.slice(0, n).join("/")}`);
+        if (resource) break;
+      }
+      if (!resource || resource.kind === "package") fail();
+      const singletons = root.kind === "agent" ? AGENT_FILES : root.kind === "project" ? PROJECT_FILES : HOME_FILES, relative = item.relativePath;
+      if ([...singletons].some(p => relative.startsWith(`${p}/`))) fail();
+      const target = `${fold(item.rootId)}/${fold(item.relativePath)}`;
+      if (targetPaths.has(target)) fail();
+      targetPaths.add(target); referenced.add(resource.id);
+    }
+    const directoryTargets = new Set<string>();
+    if (Object.hasOwn(checkpoint, "removedDirectories")) {
+      if (!Array.isArray(checkpoint.removedDirectories) || checkpoint.removedDirectories.length > ARCHIVE_LIMITS.entries) fail();
+      for (const item of checkpoint.removedDirectories) {
+        checkpointPermissions(item);
+        const root = roots.get(fold(item.rootId)), target = `${fold(item.rootId)}/${fold(item.relativePath)}`;
+        if (!root || root.id !== item.rootId || !allowedCheckpointDirectory(root, item.relativePath) || directoryTargets.has(target)) fail();
+        const parts = target.split("/");
+        // Restoring a directory must never reinterpret a file/absence record as a parent directory.
+        for (let n = 1; n <= parts.length; n++) if (targetPaths.has(parts.slice(0, n).join("/"))) fail();
+        directoryTargets.add(target); checkpointDirectories.push(item);
+      }
+    }
+    if (Object.hasOwn(checkpoint, "directories")) {
+      if (!Array.isArray(checkpoint.directories) || checkpoint.directories.length + directoryTargets.size > ARCHIVE_LIMITS.entries) fail();
+      const supportedParents = new Set<string>();
+      for (const item of [...checkpoint.absent, ...checkpointDirectories]) {
+        const parts = item.relativePath.split("/");
+        for (let n = 1; n < parts.length; n++) supportedParents.add(`${item.rootId}/${parts.slice(0, n).join("/")}`);
+      }
+      for (const item of checkpoint.directories) {
+        fields(item, ["rootId", "relativePath"]);
+        if (!id(item.rootId) || !validArchivePath(item.relativePath)) fail();
+        const root = roots.get(fold(item.rootId)), target = `${item.rootId}/${item.relativePath}`;
+        if (!root || root.id !== item.rootId || !allowedCheckpointDirectory(root, item.relativePath) || directoryTargets.has(fold(target))) fail();
+        // Broad home/project containers require a concrete file absence or directory restoration below them.
+        if (["home", "project"].includes(root.kind) && [".pi", ".agents"].includes(item.relativePath) && !supportedParents.has(target)) fail();
+        const parts = fold(target).split("/");
+        for (let n = 1; n <= parts.length; n++) if (targetPaths.has(parts.slice(0, n).join("/"))) fail();
+        directoryTargets.add(fold(target));
+        checkpointDirectories.push(item as { rootId: string; relativePath: string });
+      }
+    }
+    const oldTargets = new Set(value.entries.map(e => `${e.rootId}/${e.relativePath}`)), permissionTargets = new Set<string>();
+    for (const item of checkpoint.permissions) {
+      checkpointPermissions(item);
+      const target = `${item.rootId}/${item.relativePath}`;
+      if (!oldTargets.has(target) || permissionTargets.has(target)) fail();
+      permissionTargets.add(target);
+    }
+    if (value.resources.some(r => !referenced.has(r.id))) fail();
+    absent = checkpoint.absent as typeof absent;
+  }
   // Reject case aliases in ANY path component, not only equal complete filenames, and file/dir conflicts.
   const components = new Map<string, string>();
   for (const p of targetPaths) {
     const parts = p.split("/");
     for (let i = 1; i < parts.length; i++) if (targetPaths.has(parts.slice(0, i).join("/"))) fail();
   }
-  for (const r of [...value.resources, ...value.entries]) {
+  for (const r of [...value.resources, ...value.entries, ...absent, ...checkpointDirectories]) {
     const p = `${r.rootId}/${r.relativePath}`, parts = p.split("/");
     for (let i = 1; i <= parts.length; i++) {
       const prefix = parts.slice(0, i).join("/"), old = components.get(fold(prefix));
@@ -206,11 +303,12 @@ export async function readArchive(o: { archivePath: string; password?: string; k
     reader = new Reader(plaintext());
     const stage = o.stageDir ? await safeStage(o.stageDir) : undefined;
     const sessionHeaders = new Map<number,string>();
-    const riskyConfigs = new Set<number>(), policyConfigs = new Set<number>();
+    const riskyConfigs = new Set<number>(), policyConfigs = new Set<number>(), invalidConfigs = new Set<number>();
     async function consume(e: { size: number; kind?: string; relativePath?: string }, i: number, publicMode = false) {
       abort(o); const digest = createHash("sha256"), publicChunks: Buffer[] = [];
       const checkConfig = e.relativePath?.endsWith(".json") && ["auth", "models", "settings"].includes(e.kind ?? "");
-      if (checkConfig && e.size > 16 * 1024 ** 2) fail();
+      const parseableConfig = checkConfig && e.size <= 16 * 1024 ** 2;
+      if (checkConfig && !parseableConfig) invalidConfigs.add(i);
       const configChunks: Buffer[] = [], sessionChunks:Buffer[]=[]; let sessionBytes=0;
       let out: Awaited<ReturnType<typeof fs.open>> | undefined;
       try {
@@ -220,12 +318,15 @@ export async function readArchive(o: { archivePath: string; password?: string; k
           const dest = path.join(stage.path, String(i)); out = await fs.open(dest, "wx", 0o600);
           const identity = await out.stat(); made.push({ path: dest, dev: identity.dev, ino: identity.ino });
         }
-        await reader!.take(e.size, async (p) => { abort(o); digest.update(p); if (publicMode) publicChunks.push(Buffer.from(p)); if (checkConfig) configChunks.push(Buffer.from(p)); if(e.kind==="session" && sessionBytes<65536){const prefix=p.subarray(0,65536-sessionBytes);sessionChunks.push(Buffer.from(prefix));sessionBytes+=prefix.length;} if (out) await out.writeFile(p); });
+        await reader!.take(e.size, async (p) => { abort(o); digest.update(p); if (publicMode) publicChunks.push(Buffer.from(p)); if (parseableConfig) configChunks.push(Buffer.from(p)); if(e.kind==="session" && sessionBytes<65536){const prefix=p.subarray(0,65536-sessionBytes);sessionChunks.push(Buffer.from(prefix));sessionBytes+=prefix.length;} if (out) await out.writeFile(p); });
         if (publicMode) checkLegacyPublic(Buffer.concat(publicChunks));
-        if (checkConfig) {
-          const config = JSON.parse(Buffer.concat(configChunks).toString("utf8"));
-          if (executableConfig(config)) riskyConfigs.add(i);
-          if (securityConfig(config)) policyConfigs.add(i);
+        if (parseableConfig) {
+          try {
+            const config = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(Buffer.concat(configChunks)));
+            if (!object(config)) invalidConfigs.add(i);
+            if (executableConfig(config)) riskyConfigs.add(i);
+            if (securityConfig(config)) policyConfigs.add(i);
+          } catch { invalidConfigs.add(i); }
         }
         if (sessionBytes) { try { const header=JSON.parse(Buffer.concat(sessionChunks).toString("utf8").split("\n")[0]); if(header.type==="session" && typeof header.cwd==="string" && path.isAbsolute(header.cwd))sessionHeaders.set(i,path.resolve(header.cwd)); } catch { /* Raw damaged history is retained, never executed. */ } }
         if (out) await out.sync();
@@ -252,7 +353,7 @@ export async function readArchive(o: { archivePath: string; password?: string; k
     }
     const resourcesById=new Map(manifest.resources.map(resource=>[resource.id,resource]));
     const workspaceRoots=new Map(manifest.roots.filter(root=>root.kind==="project" && root.originalPath).map(root=>[fold(path.resolve(root.originalPath)),root]));
-    for (const [index,cwd] of sessionHeaders) {
+    for (const [index,cwd] of manifest.checkpoint ? [] : sessionHeaders) {
       const resource=resourcesById.get(manifest.entries[index].resourceId)!;
       let root=workspaceRoots.get(fold(cwd));
       if (legacy && !root) { root={id:"legacy-workspace-"+createHash("sha256").update(cwd).digest("hex").slice(0,20),kind:"project",label:"Historical session workspace: "+cwd,originalPath:cwd};manifest.roots.push(root);workspaceRoots.set(fold(cwd),root); }
@@ -262,8 +363,15 @@ export async function readArchive(o: { archivePath: string; password?: string; k
     }
     if(legacy)for(const index of policyConfigs)resourcesById.get(manifest.entries[index].resourceId)!.securityPolicy=true;
     validateManifest(manifest, legacy);
-    for (const i of riskyConfigs) if (!manifest.resources.find(r => r.id === manifest.entries[i].resourceId)?.executable) fail();
-    for (const i of policyConfigs) if (!manifest.resources.find(r => r.id === manifest.entries[i].resourceId)?.securityPolicy) fail();
+    // Authenticated undo records are opaque pre-mutation bytes, not portable configuration.
+    if (!manifest.checkpoint) {
+      for (const i of invalidConfigs) {
+        const resource=resourcesById.get(manifest.entries[i].resourceId)!;
+        if (manifest.formatVersion !== 3 || resource.availability === "offlineReady") fail();
+      }
+      for (const i of riskyConfigs) if (!manifest.resources.find(r => r.id === manifest.entries[i].resourceId)?.executable) fail();
+      for (const i of policyConfigs) if (!manifest.resources.find(r => r.id === manifest.entries[i].resourceId)?.securityPolicy) fail();
+    }
     await stable(o.archivePath, file, initial); abort(o);
     if (stage) {
       const current = await safeStage(stage.path);
@@ -333,6 +441,16 @@ export async function writeArchive(o: { outputPath: string; password: string; co
       for (const [i, e] of entries.entries()) {
         await put(frame(manifest.entries[i])); const hash = createHash("sha256"); let read = 0;
         if (e.data !== undefined) {
+          if (e.source && e.sourceFingerprint) {
+            const source = await checkedOpen(e.source);
+            try {
+              const before = await source.stat();
+              if (before.size !== e.sourceFingerprint.size || before.dev !== e.dev || before.ino !== e.ino || before.mtimeMs !== e.mtimeMs || before.ctimeMs !== e.ctimeMs) throw new Error("Source changed during backup");
+              const rawHash = createHash("sha256"); for await (const b of source.createReadStream({autoClose: false})) { abort(o); rawHash.update(b); }
+              await stable(e.source, source, before);
+              if (rawHash.digest("hex") !== e.sourceFingerprint.sha256) throw new Error("Source changed during backup");
+            } finally { await source.close(); }
+          }
           if (e.data.length !== e.size) throw new Error("Source changed during backup");
           hash.update(e.data); await put(e.data); read = e.data.length;
         } else if (e.source) {

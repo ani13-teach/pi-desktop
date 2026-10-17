@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sendAgentCommand } from "@/lib/agent-client";
 import type { PluginPackageInfo, PluginStandaloneExtensionInfo, PluginUpdateResult, PluginsResponse } from "@/lib/api-types";
 import { useI18n } from "@/hooks/useI18n";
+import { CatalogIcon, CatalogPath } from "./SkillsConfig";
 import {
   getLastSettingsSelection,
   setLastSettingsSelection,
@@ -36,7 +37,7 @@ type PluginScope = PluginPackageInfo["scope"];
 type PluginAction = "install" | "remove" | "update" | "disable" | "enable";
 
 function shortenPath(path: string): string {
-  return path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
+  return path.replace(/^\/(?:Users|home)\/[^/]+/, "~").replace(/^[A-Za-z]:[/\\]Users[/\\][^/\\]+/i, "~");
 }
 
 function normalizePluginSourceInput(value: string): string {
@@ -95,6 +96,19 @@ function statusColor(status: PluginPackageInfo["status"]): string {
   return "#ef4444";
 }
 
+export function pluginSourceKind(source: string): string {
+  if (source.startsWith("npm:")) return "npm";
+  if (source.startsWith("git:") || /^(https?|ssh|git):\/\//i.test(source) || /^git@[^:]+:/.test(source)) return "git";
+  return "path";
+}
+
+export function filterPluginPackages(packages: PluginPackageInfo[], query: string): PluginPackageInfo[] {
+  const search = query.trim().toLocaleLowerCase();
+  if (!search) return packages;
+  return packages.filter((pkg) => [pkg.packageName, pkg.source, pkg.installedPath]
+    .some((value) => value?.toLocaleLowerCase().includes(search)));
+}
+
 function ResourceList({ pkg }: { pkg: PluginPackageInfo }) {
   const { t } = useI18n();
   const groups = ([
@@ -103,78 +117,22 @@ function ResourceList({ pkg }: { pkg: PluginPackageInfo }) {
     ["prompt", t("i18n.prompts")],
     ["theme", t("i18n.themes")],
   ] as const)
-    .map(([kind, label]) => ({
-      kind,
-      label,
-      resources: pkg.resources.filter((resource) => resource.kind === kind),
-    }))
+    .map(([kind, label]) => ({ kind, label, resources: pkg.resources.filter((resource) => resource.kind === kind) }))
     .filter((group) => group.resources.length > 0);
 
   if (groups.length === 0) {
-    return (
-      <div style={{ fontSize: 12, color: "var(--text-dim)" }}>
-        {pkg.disabled ? t("i18n.packageDisabled") : t("i18n.noResolvedResources")}
-      </div>
-    );
+    return <p className="catalog-muted">{pkg.disabled ? t("i18n.packageDisabled") : t("i18n.noResolvedResources")}</p>;
   }
-
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 12,
-      }}
-    >
-      {groups.map((group, groupIndex) => (
-        <div
-          key={group.kind}
-          style={{
-            borderTop: groupIndex === 0 ? "none" : "1px solid var(--border)",
-            paddingTop: groupIndex === 0 ? 0 : 12,
-          }}
-        >
-          <div
-            style={{
-              fontSize: 10,
-              fontWeight: 700,
-              color: "var(--text-dim)",
-              textTransform: "uppercase",
-              marginBottom: 6,
-            }}
-          >
-            {group.label}
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+    <div className="catalog-resource-groups">
+      {groups.map((group) => (
+        <div key={group.kind} className="catalog-resource-group">
+          <div className="catalog-resource-label">{group.label}<span>{group.resources.length}</span></div>
+          <div className="catalog-resources">
             {group.resources.map((resource) => (
-              <div key={`${resource.kind}:${resource.path}`} style={{ minWidth: 0 }}>
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: "var(--text)",
-                    fontFamily: "var(--font-mono)",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                  title={resource.path}
-                >
-                  {resource.name}
-                </div>
-                <div
-                  style={{
-                    fontSize: 10,
-                    color: "var(--text-dim)",
-                    fontFamily: "var(--font-mono)",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                    marginTop: 1,
-                  }}
-                  title={resource.path}
-                >
-                  {resource.relativePath}
-                </div>
+              <div key={`${resource.kind}:${resource.path}`} className="catalog-resource">
+                <strong title={resource.name}>{resource.name}</strong>
+                <CatalogPath path={resource.path} display={resource.relativePath} />
               </div>
             ))}
           </div>
@@ -185,65 +143,26 @@ function ResourceList({ pkg }: { pkg: PluginPackageInfo }) {
 }
 
 function ScopeTag({ scope }: { scope: PluginScope }) {
-  return (
-    <span
-      style={{
-        fontSize: 10,
-        padding: "1px 5px",
-        borderRadius: 3,
-        flexShrink: 0,
-        background: scope === "project" ? "rgba(99,102,241,0.12)" : "rgba(120,120,120,0.12)",
-        color: scope === "project" ? "rgba(99,102,241,0.85)" : "var(--text-dim)",
-      }}
-    >
-      {scope}
-    </span>
-  );
+  const { t } = useI18n();
+  return <span className={`config-scope-tag${scope === "project" ? " is-project" : ""}`}>{t(`skills.scope.${scope}`)}</span>;
 }
 
-function SegmentedScope({
-  value,
-  projectResourcesLoaded,
-  onChange,
-}: {
+function SegmentedScope({ value, projectResourcesLoaded, disabled = false, onChange }: {
   value: PluginScope;
   projectResourcesLoaded: boolean;
+  disabled?: boolean;
   onChange: (scope: PluginScope) => void;
 }) {
   const { t } = useI18n();
   return (
-    <div
-      style={{
-        display: "inline-flex",
-        border: "1px solid var(--border)",
-        borderRadius: 7,
-        overflow: "hidden",
-        height: 30,
-      }}
-    >
+    <div className="catalog-segmented">
       {(["global", "project"] as PluginScope[]).map((scope) => {
-        const active = value === scope;
-        const disabled = scope === "project" && !projectResourcesLoaded;
+        const unavailable = scope === "project" && !projectResourcesLoaded;
         return (
-          <button
-            key={scope}
-            onClick={() => {
-              if (!disabled) onChange(scope);
-            }}
-            disabled={disabled}
-            title={disabled ? t("trust.projectScopeUnavailable") : undefined}
-            style={{
-              width: 76,
-              border: "none",
-              borderRight: scope === "global" ? "1px solid var(--border)" : "none",
-              background: active ? "var(--bg-selected)" : "none",
-              color: active ? "var(--text)" : "var(--text-muted)",
-              cursor: disabled ? "not-allowed" : "pointer",
-              opacity: disabled ? 0.45 : 1,
-              fontSize: 12,
-            }}
-          >
-            {scope}
+          <button key={scope} type="button" aria-pressed={value === scope}
+            onClick={() => { if (!unavailable) onChange(scope); }}
+            disabled={disabled || unavailable} title={unavailable ? t("trust.projectScopeUnavailable") : undefined}>
+            {t(`skills.scope.${scope}`)}
           </button>
         );
       })}
@@ -257,7 +176,6 @@ function AddPluginPanel({
   scope,
   projectResourcesLoaded,
   busy,
-  actionError,
   onSourceChange,
   onScopeChange,
   onInstall,
@@ -267,7 +185,6 @@ function AddPluginPanel({
   scope: PluginScope;
   projectResourcesLoaded: boolean;
   busy: boolean;
-  actionError: string | null;
   onSourceChange: (value: string) => void;
   onScopeChange: (scope: PluginScope) => void;
   onInstall: () => void;
@@ -281,371 +198,163 @@ function AddPluginPanel({
   }, []);
 
   return (
-    <ConfigDetailStack className="is-fill">
-      <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-          <ConfigDetailTitle>{t("i18n.addPlugin")}</ConfigDetailTitle>
-          <a
-            href="https://pi.dev/packages"
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 5,
-              color: "var(--accent)",
-              fontSize: 12,
-              textDecoration: "none",
-              whiteSpace: "nowrap",
-            }}
-          >
-            <svg width="28" height="28" viewBox="0 0 800 800" aria-hidden="true" focusable="false" style={{ flexShrink: 0 }}>
-              <path
-                fill="#000"
-                fillRule="evenodd"
-                d="M165.29 165.29H517.36V400H400V517.36H282.65V634.72H165.29ZM282.65 282.65V400H400V282.65Z"
-              />
-              <path fill="#000" d="M517.36 400H634.72V634.72H517.36Z" />
-            </svg>
-            pi.dev/packages
-          </a>
-        </div>
-        <div style={{ fontSize: 12, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
-          {installLocation(scope, cwd)}
-        </div>
+    <ConfigDetailStack className="catalog-detail-stack catalog-add-panel">
+      <div className="catalog-add-heading">
+        <ConfigDetailTitle>{t("i18n.addPlugin")}</ConfigDetailTitle>
+        <a className="catalog-link" href="https://pi.dev/packages" target="_blank" rel="noopener noreferrer">pi.dev/packages ↗</a>
       </div>
-
-      <ConfigField label="Source">
-        <input
-          id="plugin-source"
-          ref={inputRef}
-          value={source}
-          onChange={(e) => onSourceChange(e.target.value)}
-          onPaste={(e) => {
-            const pasted = e.clipboardData.getData("text");
+      <div className="catalog-muted catalog-truncate" title={installLocation(scope, cwd)}>{installLocation(scope, cwd)}</div>
+      <ConfigField label={t("automode.effectiveSource")}>
+        <input id="plugin-source" ref={inputRef} className="catalog-input catalog-mono"
+          value={source} disabled={busy}
+          onChange={(event) => onSourceChange(event.target.value)}
+          onPaste={(event) => {
+            const pasted = event.clipboardData.getData("text");
             const normalized = normalizePluginSourceInput(pasted);
             if (normalized === pasted) return;
-            e.preventDefault();
+            event.preventDefault();
             onSourceChange(normalized);
           }}
-          onBlur={(e) => onSourceChange(normalizePluginSourceInput(e.currentTarget.value))}
-          placeholder="npm:@scope/package"
-          style={{
-            width: "100%",
-            height: 36,
-            padding: "0 11px",
-            border: "1px solid var(--border)",
-            borderRadius: 6,
-            background: "var(--bg-panel)",
-            color: "var(--text)",
-            fontFamily: "var(--font-mono)",
-            fontSize: 12,
-            outline: "none",
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && source.trim() && !busy) onInstall();
-          }}
+          onBlur={(event) => onSourceChange(normalizePluginSourceInput(event.currentTarget.value))}
+          placeholder="npm:@scope/package" aria-label={t("automode.effectiveSource")}
+          onKeyDown={(event) => { if (event.key === "Enter" && source.trim() && !busy) onInstall(); }}
         />
       </ConfigField>
-
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <SegmentedScope
-          value={scope}
-          projectResourcesLoaded={projectResourcesLoaded}
-          onChange={onScopeChange}
-        />
-        <ConfigButton
-          variant="primary"
-          onClick={onInstall}
-          disabled={busy || !source.trim()}
-          className="is-pushed-right"
-        >
+      <div className="catalog-install-actions">
+        <SegmentedScope value={scope} projectResourcesLoaded={projectResourcesLoaded} disabled={busy} onChange={onScopeChange} />
+        <ConfigButton variant="primary" onClick={onInstall} disabled={busy || !source.trim()} className="is-pushed-right">
           {busy ? t("i18n.installing") : t("i18n.install")}
         </ConfigButton>
       </div>
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)" }}>
-          Examples
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          {examples.map((example) => (
-            <button
-              key={example}
-              type="button"
-              onClick={() => onSourceChange(example)}
-              style={{
-                width: "100%",
-                minHeight: 30,
-                textAlign: "left",
-                padding: "6px 9px",
-                border: "1px solid var(--border)",
-                borderRadius: 6,
-                background: "var(--bg-panel)",
-                color: "var(--text-dim)",
-                cursor: "pointer",
-                fontFamily: "var(--font-mono)",
-                fontSize: 11,
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background = "var(--bg-hover)";
-                e.currentTarget.style.color = "var(--text-muted)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = "var(--bg-panel)";
-                e.currentTarget.style.color = "var(--text-dim)";
-              }}
-            >
-              {example}
-            </button>
-          ))}
-        </div>
+      <div className="catalog-examples">
+        {examples.map((example) => (
+          <button key={example} type="button" className="catalog-example" disabled={busy} onClick={() => onSourceChange(example)}>{example}</button>
+        ))}
       </div>
-
-      {actionError && (
-        <div style={{ fontSize: 12, color: "#ef4444", whiteSpace: "pre-wrap" }}>
-          {actionError}
-        </div>
-      )}
     </ConfigDetailStack>
   );
 }
 
-function PackageDetail({
-  pkg,
-  cwd,
-  busyKey,
-  actionError,
-  actionMessage,
-  sessionId,
-  updateStatus,
-  checkingUpdate,
-  updateError,
-  onAction,
-  onCheckUpdate,
-  onReloadSession,
+export function PackageDetail({
+  pkg, cwd, busyKey, sessionId, updateStatus, checkingUpdate, onAction, onCheckUpdate, onReloadSession,
 }: {
   pkg: PluginPackageInfo;
   cwd: string;
   busyKey: string | null;
-  actionError: string | null;
-  actionMessage: string | null;
   sessionId: string | null;
   updateStatus?: PluginUpdateResult;
   checkingUpdate: boolean;
-  updateError: string | null;
   onAction: (action: PluginAction, pkg: PluginPackageInfo) => void;
   onCheckUpdate: () => void;
   onReloadSession: () => void;
 }) {
   const { t } = useI18n();
   const key = packageKey(pkg);
-  const busy = busyKey?.endsWith(key) ?? false;
+  const busy = busyKey !== null;
   const reloadBusy = busyKey === "reload";
   const enabled = !pkg.disabled;
   const canCheckForUpdates = pkg.canCheckForUpdates;
   const updateAvailable = updateStatus?.state === "update-available";
+  const sourceKind = pluginSourceKind(pkg.source);
 
   return (
-    <ConfigDetailStack>
-      <ConfigDetailHeader className="is-top-aligned">
-        <ConfigDetailHeaderInfo>
-          <ScopeTag scope={pkg.scope} />
-          {pkg.disabled ? (
-            <span
-              style={{
-                fontSize: 10,
-                padding: "1px 5px",
-                borderRadius: 3,
-                background: "rgba(120,120,120,0.12)",
-                color: "var(--text-dim)",
-              }}
-            >
-              {t("i18n.disabled")}
-            </span>
-          ) : pkg.filtered && (
-            <span
-              style={{
-                fontSize: 10,
-                padding: "1px 5px",
-                borderRadius: 3,
-                background: "rgba(245,158,11,0.12)",
-                color: "#d97706",
-              }}
-            >
-              {t("i18n.filtered")}
-            </span>
-          )}
-          <span
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 12,
-              color: "var(--text)",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {pkg.source}
-          </span>
-        </ConfigDetailHeaderInfo>
-
-        <ConfigDetailActions>
-          <ConfigButton
-            size="small"
-            variant={updateAvailable ? "primary" : undefined}
-            onClick={updateAvailable || !canCheckForUpdates
-              ? () => onAction("update", pkg)
-              : onCheckUpdate}
-            disabled={busy || reloadBusy || checkingUpdate}
-            title={updateAvailable ? t("i18n.updateAvailable") : undefined}
-          >
-             {busyKey === `update:${key}`
-               ? t("i18n.updating")
-               : checkingUpdate
-                 ? t("i18n.checking")
-                 : updateAvailable || !canCheckForUpdates
-                   ? t("i18n.update")
-                   : t("i18n.check")}
+    <ConfigDetailStack className="catalog-detail-stack">
+      <div className="catalog-heading">
+        <ConfigDetailHeader>
+          <ConfigDetailHeaderInfo className="catalog-identity">
+            <CatalogIcon kind="plugin" />
+            <div className="catalog-heading-copy">
+              <ConfigDetailTitle>{pkg.packageName ?? pkg.source}</ConfigDetailTitle>
+              <div className="catalog-tags">
+                <ScopeTag scope={pkg.scope} />
+                <span className="catalog-badge">{sourceKind === "path" ? t("skills.scope.path") : sourceKind}</span>
+                <span className={`catalog-state catalog-package-state is-${pkg.status}`}><ConfigStatusDot active={enabled} />{pkg.status === "disabled" ? t("i18n.disabled") : pkg.status === "missing" ? t("i18n.notFound") : pkg.status === "installed" ? t("i18n.installed") : t("i18n.configured")}</span>
+                {pkg.filtered && <span className="catalog-badge">{t("i18n.filtered")}</span>}
+              </div>
+            </div>
+          </ConfigDetailHeaderInfo>
+          <ConfigDetailActions>
+            <ConfigSwitch checked={enabled} loading={busy} disabled={checkingUpdate}
+              onChange={() => onAction(pkg.disabled ? "enable" : "disable", pkg)}
+              label={pkg.disabled ? t("i18n.enablePackage") : t("i18n.disablePackage")} />
+          </ConfigDetailActions>
+        </ConfigDetailHeader>
+        {!pkg.disabled && <p className="catalog-description catalog-muted">{resourceSummary(pkg, t)}</p>}
+        <ConfigDetailActions className="catalog-primary-actions">
+          <ConfigButton variant={updateAvailable ? "primary" : "secondary"}
+            onClick={updateAvailable || !canCheckForUpdates ? () => onAction("update", pkg) : onCheckUpdate}
+            disabled={busy || checkingUpdate} title={updateAvailable ? t("i18n.updateAvailable") : undefined}>
+            {busyKey === `update:${key}` ? t("i18n.updating") : checkingUpdate ? t("i18n.checking") : updateAvailable || !canCheckForUpdates ? t("i18n.update") : t("i18n.check")}
           </ConfigButton>
-          <ConfigButton
-            size="small"
-            onClick={onReloadSession}
-            disabled={!sessionId || reloadBusy || busy}
-             title={sessionId ? t("i18n.reloadSession") : t("i18n.openSessionToReload")}
-          >
-             {reloadBusy ? t("i18n.reloading") : t("i18n.reloadSession")}
+          <ConfigButton onClick={onReloadSession} disabled={!sessionId || busy || checkingUpdate} title={sessionId ? t("i18n.reloadSession") : t("i18n.openSessionToReload")}>
+            {reloadBusy ? t("i18n.reloading") : t("i18n.reloadSession")}
           </ConfigButton>
-          <ConfigButton
-            variant="danger"
-            size="small"
-            onClick={() => onAction("remove", pkg)}
-            disabled={busy || reloadBusy}
-          >
-             {busyKey === `remove:${key}` ? t("i18n.removing") : t("i18n.remove")}
+          <ConfigButton variant="danger" onClick={() => onAction("remove", pkg)} disabled={busy || checkingUpdate}>
+            {busyKey === `remove:${key}` ? t("i18n.removing") : t("i18n.remove")}
           </ConfigButton>
-          <ConfigSwitch
-            checked={enabled}
-            loading={busy || reloadBusy}
-            onChange={() => onAction(pkg.disabled ? "enable" : "disable", pkg)}
-            label={pkg.disabled ? t("i18n.enablePackage") : t("i18n.disablePackage")}
-          />
         </ConfigDetailActions>
-      </ConfigDetailHeader>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(96px, 130px) minmax(0, 1fr)",
-          gap: "9px 14px",
-          fontSize: 12,
-          lineHeight: 1.45,
-        }}
-      >
-        <div style={{ color: "var(--text-dim)" }}>{t("i18n.status")}</div>
-        <div style={{ color: statusColor(pkg.status), textTransform: "capitalize" }}>{pkg.status}</div>
-        <div style={{ color: "var(--text-dim)" }}>{t("i18n.version")}</div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-          <div className="skill-version-row">
-            <span className="skill-version-value">{versionSummary(pkg, t)}</span>
-            {updateAvailable && (
-              <span className="skill-version-value is-update" title={updateStatus.displayName}>
-                {t("i18n.updateAvailable")}
-              </span>
-            )}
-            {canCheckForUpdates && (checkingUpdate || (updateStatus && !updateAvailable)) && (
-              <span
-                className={`skill-update-status ${checkingUpdate
-                  ? "is-checking"
-                  : updateStatus?.state === "up-to-date"
-                    ? "is-success"
-                    : updateStatus?.state === "error"
-                      ? "is-error"
-                      : "is-muted"}`}
-              >
-                {checkingUpdate
-                  ? t("i18n.checking")
-                  : updateStatus?.state === "up-to-date"
-                    ? t("i18n.upToDate")
-                    : updateStatus?.state === "unsupported"
-                      ? t("i18n.automaticChecksUnavailable")
-                      : updateStatus?.message || t("i18n.checkFailed")}
-              </span>
-            )}
-          </div>
-          {updateError && (
-            <span style={{ fontSize: 12, color: "#ef4444" }}>{updateError}</span>
-          )}
-        </div>
-        <div style={{ color: "var(--text-dim)" }}>{t("i18n.package")}</div>
-        <div style={{ color: "var(--text-muted)", fontFamily: "var(--font-mono)", overflowWrap: "anywhere" }}>
-          {pkg.packageName ?? t("i18n.unknown")}
-        </div>
-        <div style={{ color: "var(--text-dim)" }}>{t("i18n.resources")}</div>
-         <div style={{ color: "var(--text-muted)" }}>{resourceSummary(pkg, t)}</div>
-        <div style={{ color: "var(--text-dim)" }}>{t("i18n.installedPath")}</div>
-        <div
-          style={{
-            color: pkg.installedPath ? "var(--text-muted)" : "#ef4444",
-            fontFamily: "var(--font-mono)",
-            overflowWrap: "anywhere",
-          }}
-        >
-          {pkg.installedPath ? shortenPath(pkg.installedPath) : t("i18n.notFound")}
-        </div>
-        <div style={{ color: "var(--text-dim)" }}>{t("i18n.cwd")}</div>
-        <div style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)", overflowWrap: "anywhere" }}>
-          {shortenPath(cwd)}
-        </div>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <section className="catalog-section">
+        <ConfigSectionTitle>{t("mcp.basicInfo")}</ConfigSectionTitle>
+        <dl className="catalog-info-grid">
+          <div><dt>{t("i18n.package")}</dt><dd>{pkg.packageName ?? t("i18n.unknown")}</dd></div>
+          <div><dt>{t("mcp.scope")}</dt><dd>{t(`skills.scope.${pkg.scope}`)}</dd></div>
+          <div className="catalog-info-wide"><dt>{t("automode.effectiveSource")}</dt><dd><CatalogPath path={pkg.source} /></dd></div>
+          <div><dt>{t("i18n.version")}</dt><dd>
+            <div className="skill-version-row">
+              <span>{versionSummary(pkg, t)}</span>
+              {updateAvailable && <span className="skill-version-value is-update" title={updateStatus.displayName}>{t("i18n.updateAvailable")}</span>}
+              {canCheckForUpdates && (checkingUpdate || (updateStatus && !updateAvailable)) && (
+                <span className={`skill-update-status ${checkingUpdate ? "is-checking" : updateStatus?.state === "up-to-date" ? "is-success" : updateStatus?.state === "error" ? "is-error" : "is-muted"}`}>
+                  {checkingUpdate ? t("i18n.checking") : updateStatus?.state === "up-to-date" ? t("i18n.upToDate") : updateStatus?.state === "unsupported" ? t("i18n.automaticChecksUnavailable") : updateStatus?.message || t("i18n.checkFailed")}
+                </span>
+              )}
+            </div>
+          </dd></div>
+          <div><dt>{t("i18n.resources")}</dt><dd>{resourceSummary(pkg, t)}</dd></div>
+        </dl>
+      </section>
+      <section className="catalog-section">
+        <ConfigSectionTitle>{t("i18n.installedPath")}</ConfigSectionTitle>
+        {pkg.installedPath ? <CatalogPath path={pkg.installedPath} display={shortenPath(pkg.installedPath)} /> : <span className="catalog-error">{t("i18n.notFound")}</span>}
+      </section>
+      <section className="catalog-section">
+        <ConfigSectionTitle>{t("i18n.cwd")}</ConfigSectionTitle>
+        <CatalogPath path={cwd} display={shortenPath(cwd)} />
+      </section>
+      <section className="catalog-section">
         <ConfigSectionTitle>{t("i18n.resolvedResources")}</ConfigSectionTitle>
         <ResourceList pkg={pkg} />
-      </div>
-
-      {actionMessage && (
-        <div style={{ fontSize: 12, color: "#16a34a" }}>
-          {actionMessage}
-        </div>
-      )}
-      {actionError && (
-        <div style={{ fontSize: 12, color: "#ef4444", whiteSpace: "pre-wrap" }}>
-          {actionError}
-        </div>
-      )}
+      </section>
     </ConfigDetailStack>
   );
 }
 
-function StandaloneExtensionDetail({ extension }: { extension: PluginStandaloneExtensionInfo }) {
+export function StandaloneExtensionDetail({ extension }: { extension: PluginStandaloneExtensionInfo }) {
   const { t } = useI18n();
-  const status = extension.enabled ? "loaded" : "disabled";
-
   return (
-    <ConfigDetailStack>
+    <ConfigDetailStack className="catalog-detail-stack">
       <ConfigDetailHeader>
-        <ConfigDetailHeaderInfo>
-          <ScopeTag scope={extension.scope} />
-          <ConfigDetailTitle>{extension.name}</ConfigDetailTitle>
+        <ConfigDetailHeaderInfo className="catalog-identity">
+          <CatalogIcon kind="plugin" />
+          <div className="catalog-heading-copy">
+            <ConfigDetailTitle>{extension.name}</ConfigDetailTitle>
+            <div className="catalog-tags"><ScopeTag scope={extension.scope} /><span className="catalog-badge">{t("i18n.extensions")}</span></div>
+          </div>
         </ConfigDetailHeaderInfo>
       </ConfigDetailHeader>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(96px, 130px) minmax(0, 1fr)",
-          gap: "9px 14px",
-          fontSize: 12,
-          lineHeight: 1.45,
-        }}
-      >
-        <div style={{ color: "var(--text-dim)" }}>{t("i18n.status")}</div>
-        <div style={{ color: extension.enabled ? "var(--accent)" : "var(--text-dim)" }}>{status}</div>
-        <div style={{ color: "var(--text-dim)" }}>{t("i18n.installedPath")}</div>
-        <div style={{ color: "var(--text-muted)", fontFamily: "var(--font-mono)", overflowWrap: "anywhere" }}>
-          {shortenPath(extension.path)}
-        </div>
-      </div>
+      <section className="catalog-section">
+        <ConfigSectionTitle>{t("mcp.basicInfo")}</ConfigSectionTitle>
+        <dl className="catalog-info-grid">
+          <div><dt>{t("i18n.status")}</dt><dd>{extension.enabled ? t("i18n.configured") : t("i18n.disabled")}</dd></div>
+          <div><dt>{t("mcp.scope")}</dt><dd>{t(`skills.scope.${extension.scope}`)}</dd></div>
+        </dl>
+      </section>
+      <section className="catalog-section">
+        <ConfigSectionTitle>{t("i18n.installedPath")}</ConfigSectionTitle>
+        <CatalogPath path={extension.path} display={shortenPath(extension.path)} />
+      </section>
     </ConfigDetailStack>
   );
 }
@@ -669,6 +378,7 @@ export function PluginsConfig({
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("plugins", cwd));
   const [addMode, setAddMode] = useState(false);
+  const [listQuery, setListQuery] = useState("");
   const [installSource, setInstallSource] = useState("");
   const [installScope, setInstallScope] = useState<PluginScope>("global");
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -686,11 +396,16 @@ export function PluginsConfig({
   const selectedExtension = standaloneExtensions.find((extension) => extensionKey(extension) === selected) ?? null;
   const projectResourcesLoaded = data?.projectResourcesLoaded ?? true;
 
+  const filteredPackages = useMemo(() => filterPluginPackages(packages, listQuery), [packages, listQuery]);
+  const filteredExtensions = useMemo(() => {
+    const search = listQuery.trim().toLocaleLowerCase();
+    return standaloneExtensions.filter((extension) => [extension.name, extension.path].some((value) => value.toLocaleLowerCase().includes(search)));
+  }, [standaloneExtensions, listQuery]);
   const groupedPackages = useMemo(() => {
-    return (["project", "global"] as PluginScope[])
-      .map((scope) => ({ scope, packages: packages.filter((pkg) => pkg.scope === scope) }))
-      .filter((group) => group.packages.length > 0);
-  }, [packages]);
+    return (["project", "global"] as PluginScope[]).flatMap((scope) =>
+      ["npm", "git", "path"].map((kind) => ({ scope, kind, packages: filteredPackages.filter((pkg) => pkg.scope === scope && pluginSourceKind(pkg.source) === kind) })),
+    ).filter((group) => group.packages.length > 0);
+  }, [filteredPackages]);
 
   const loadPlugins = useCallback(async () => {
     setLoading(true);
@@ -735,6 +450,8 @@ export function PluginsConfig({
     if (keys.length === 0) return;
 
     setUpdateError(null);
+    setActionError(null);
+    setActionMessage(null);
     setCheckingUpdates((current) => new Set([...current, ...keys]));
     if (!pkg) setCheckingAll(true);
     try {
@@ -798,10 +515,13 @@ export function PluginsConfig({
   }, [cwd, sessionId, t]);
 
   const runAction = useCallback(async (action: PluginAction, pkg: PluginPackageInfo) => {
+    if (busyKey !== null || updatingAll) return;
+    if (action === "remove" && !window.confirm(`${t("i18n.remove")} ${pkg.packageName ?? pkg.source}?`)) return;
     const key = packageKey(pkg);
     setBusyKey(`${action}:${key}`);
     setActionError(null);
     setActionMessage(null);
+    setUpdateError(null);
     try {
       const res = await fetch("/api/plugins", {
         method: "POST",
@@ -818,7 +538,7 @@ export function PluginsConfig({
             ? extensionKey(next.standaloneExtensions[0])
             : null);
         if (next.packages.length === 0 && next.standaloneExtensions.length === 0) setAddMode(true);
-        setActionMessage("Package removed.");
+        setActionMessage(t("i18n.packageRemoved"));
         setUpdateStatuses((current) => {
           const nextStatuses = { ...current };
           delete nextStatuses[key];
@@ -826,10 +546,10 @@ export function PluginsConfig({
         });
       } else {
         const messages: Record<Exclude<PluginAction, "remove">, string> = {
-          install: "Package installed.",
-          update: "Package updated.",
-          disable: "Package disabled.",
-          enable: "Package enabled.",
+          install: t("i18n.packageInstalled"),
+          update: t("i18n.packageUpdated"),
+          disable: t("i18n.packageDisabled"),
+          enable: t("i18n.packageEnabled"),
         };
         setActionMessage(messages[action]);
         if (action === "update") {
@@ -845,16 +565,17 @@ export function PluginsConfig({
     } finally {
       setBusyKey(null);
     }
-  }, [cwd]);
+  }, [busyKey, cwd, t, updatingAll]);
 
   const installPlugin = useCallback(async () => {
     const source = normalizePluginSourceInput(installSource).trim();
-    if (!source) return;
+    if (!source || busyKey !== null || updatingAll || (installScope === "project" && !projectResourcesLoaded)) return;
     setInstallSource(source);
     const key = `${installScope}\0${source}`;
     setBusyKey(`install:${key}`);
     setActionError(null);
     setActionMessage(null);
+    setUpdateError(null);
     try {
       const res = await fetch("/api/plugins", {
         method: "POST",
@@ -868,30 +589,31 @@ export function PluginsConfig({
       setSelected(installed ? packageKey(installed) : key);
       setAddMode(false);
       setInstallSource("");
-      setActionMessage("Package installed.");
+      setActionMessage(t("i18n.packageInstalled"));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyKey(null);
     }
-  }, [cwd, installScope, installSource]);
+  }, [busyKey, cwd, installScope, installSource, projectResourcesLoaded, t, updatingAll]);
 
   const reloadSession = useCallback(async () => {
     if (!sessionId) return;
     setBusyKey("reload");
     setActionError(null);
     setActionMessage(null);
+    setUpdateError(null);
     try {
       await sendAgentCommand(sessionId, { type: "reload" });
       onReloaded?.();
       await loadPlugins();
-      setActionMessage("Session reloaded.");
+      setActionMessage(t("i18n.sessionReloaded"));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyKey(null);
     }
-  }, [loadPlugins, onReloaded, sessionId]);
+  }, [loadPlugins, onReloaded, sessionId, t]);
 
   const addBusy = busyKey?.startsWith("install:") ?? false;
   const availableUpdateCount = Object.values(updateStatuses).filter(
@@ -909,27 +631,31 @@ export function PluginsConfig({
           </div>
         )}
 
+        <div className="catalog-layout">
         <ConfigSplitView>
           <ConfigSidebar>
+            <div className="catalog-sidebar-search">
+              <input className="catalog-input" type="search" value={listQuery} onChange={(event) => setListQuery(event.target.value)} placeholder={t("i18n.search")} aria-label={`${t("i18n.search")} ${t("common.plugins")}`} />
+            </div>
             <ConfigSidebarList>
               {loading ? (
                 <div className="config-sidebar-message">
-                  Loading...
+                  {t("i18n.loading")}
                 </div>
               ) : error ? (
                 <div className="config-sidebar-message is-error">
                   {error}
                 </div>
-              ) : packages.length === 0 && standaloneExtensions.length === 0 ? (
+              ) : filteredPackages.length === 0 && filteredExtensions.length === 0 ? (
                 <div className="config-sidebar-message is-empty">
-                  No plugins configured
+                  {listQuery.trim() ? t("i18n.noResults") : t("i18n.noPlugins")}
                 </div>
               ) : (
                 <>
-                  {standaloneExtensions.length > 0 && (
+                  {filteredExtensions.length > 0 && (
                     <div className="config-sidebar-group">
                       <ConfigSidebarGroupLabel>{t("i18n.extensions")}</ConfigSidebarGroupLabel>
-                      {standaloneExtensions.map((extension) => {
+                      {filteredExtensions.map((extension) => {
                         const key = extensionKey(extension);
                         return (
                           <ConfigSidebarItem
@@ -953,9 +679,9 @@ export function PluginsConfig({
                     </div>
                   )}
                   {groupedPackages.map((group) => (
-                    <div key={group.scope} className="config-sidebar-group">
+                    <div key={`${group.scope}:${group.kind}`} className="config-sidebar-group">
                       <ConfigSidebarGroupLabel>
-                        {group.scope}
+                        {t(`skills.scope.${group.scope}`)} / {group.kind === "path" ? t("skills.scope.path") : group.kind}
                       </ConfigSidebarGroupLabel>
                       {group.packages.map((pkg) => {
                         const key = packageKey(pkg);
@@ -964,6 +690,7 @@ export function PluginsConfig({
                           <ConfigSidebarItem
                             key={key}
                             active={isSelected}
+                            title={pkg.source}
                             onClick={() => {
                               setSelected(key);
                               setAddMode(false);
@@ -973,7 +700,7 @@ export function PluginsConfig({
                           >
                             <ConfigStatusDot active={!pkg.disabled} color={statusColor(pkg.status)} />
                             <ConfigSidebarText className={`is-grow${pkg.disabled ? " is-muted" : ""}`}>
-                              {pkg.source}
+                              {pkg.packageName ?? pkg.source}
                             </ConfigSidebarText>
                             {updateStatuses[packageKey(pkg)]?.state === "update-available" && (
                               <span title={t("i18n.updateAvailable")} className="skill-update-indicator">
@@ -1008,8 +735,7 @@ export function PluginsConfig({
                 source={installSource}
                 scope={installScope}
                 projectResourcesLoaded={projectResourcesLoaded}
-                busy={addBusy}
-                actionError={actionError}
+                busy={addBusy || updatingAll || busyKey !== null}
                 onSourceChange={setInstallSource}
                 onScopeChange={setInstallScope}
                 onInstall={installPlugin}
@@ -1021,13 +747,10 @@ export function PluginsConfig({
                 key={packageKey(selectedPackage)}
                 pkg={selectedPackage}
                 cwd={cwd}
-                busyKey={busyKey}
-                actionError={actionError}
-                actionMessage={actionMessage}
+                busyKey={updatingAll ? "update-all" : busyKey}
                 sessionId={sessionId}
                 updateStatus={updateStatuses[packageKey(selectedPackage)]}
                 checkingUpdate={checkingUpdates.has(packageKey(selectedPackage))}
-                updateError={updateError}
                 onAction={runAction}
                 onCheckUpdate={() => void checkForUpdates(selectedPackage)}
                 onReloadSession={reloadSession}
@@ -1038,17 +761,24 @@ export function PluginsConfig({
             </ConfigDetailStack>
           </ConfigDetail>
         </ConfigSplitView>
+        </div>
 
         <ConfigFooter status={
-            availableUpdateCount > 0 ? (
-              <span style={{ fontSize: 12, color: "var(--accent)" }}>
+            actionError || updateError || error ? (
+              <span className="catalog-error" role="alert">{actionError || updateError || error}</span>
+            ) : busyKey || updatingAll || checkingUpdates.size > 0 || loading ? (
+              <span className="catalog-muted" role="status">{updatingAll || busyKey?.startsWith("update:") ? t("i18n.updating") : busyKey === "reload" ? t("i18n.reloading") : busyKey?.startsWith("install:") ? t("i18n.installing") : busyKey?.startsWith("remove:") ? t("i18n.removing") : checkingUpdates.size > 0 ? t("i18n.checking") : loading ? t("i18n.loading") : t("i18n.saving")}</span>
+            ) : actionMessage ? (
+              <span className="catalog-success" role="status">{actionMessage}</span>
+            ) : availableUpdateCount > 0 ? (
+              <span className="catalog-success">
                 {availableUpdateCount}{" "}
                 {availableUpdateCount === 1 ? t("i18n.update") : t("i18n.updates")}
               </span>
             ) : data?.diagnostics.length ? (
               <span
                 title={data.diagnostics.map((d) => `${d.type}: ${d.source ? `${d.source}: ` : ""}${d.message}`).join("\n")}
-                style={{ color: data.diagnostics.some((d) => d.type === "error") ? "#ef4444" : "#d97706" }}
+                className={data.diagnostics.some((d) => d.type === "error") ? "catalog-error" : "catalog-warning"}
               >
                 {data.diagnostics.length} diagnostic{data.diagnostics.length === 1 ? "" : "s"}
               </span>

@@ -19,10 +19,11 @@ import { homedir } from "node:os";
 import { extname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { recoverTransactions } from "../lib/backup/index";
 import { BackupController } from "./backup-controller";
-import { BACKUP_PREFERENCE_KEYS, validateBackupUiState } from "../shared/backup-preferences";
+import { getCheckpointPassword } from "./backup-key";
+import { PORTABLE_BACKUP_PREFERENCE_KEYS, validateBackupUiState } from "../shared/backup-preferences";
 import { openLocalFile } from "./local-file-open";
 import { ProcessTreeScope } from "./process-tree";
 import { createQuitHandler } from "./quit-lifecycle";
@@ -180,6 +181,7 @@ async function serveApi(request: Request): Promise<Response> {
     if (buffer.byteLength > 0) bodyBase64 = buffer.toString("base64");
   }
 
+  if (backupBusy || backupRecoveryBlocked || !backupBooted) return new Response("Backup or recovery in progress", {status: 503});
   const streamId = randomUUID();
   const cancel = () => { void backend.request("http.cancel", { streamId }, 5_000).catch(() => {}); };
   request.signal.addEventListener("abort", cancel, { once: true });
@@ -1539,19 +1541,33 @@ function assertBackupCaller(event: IpcMainInvokeEvent): void {
   }
 }
 
-async function withStoppedBackend<T>(work: (agentDir: string, snapshot: ResultOf<"backup.resources">) => Promise<T>): Promise<T> {
+async function withStoppedBackend<T>(work: (agentDir: string, snapshot: ResultOf<"backup.resources">) => Promise<T>, signal?: AbortSignal): Promise<T> {
   if (backupBusy || backupRecoveryBlocked || !backend.running) throw new Error("Backup unavailable while backend is busy");
   backupBusy = true;
+  let sealed = false, stopped = false;
   try {
-    const state = await backend.request("backup.status", {}, 10_000);
-    if (state.busy) throw new Error("Stop active agent sessions and terminals before backup");
+    while (!sealed) {
+      signal?.throwIfAborted();
+      if (quitting) throw new Error("应用正在退出，备份操作已停止。");
+      const state = await backend.request("backup.status", {}, 10_000);
+      if (!state.busy) sealed = !(await backend.request("backup.quiesce", {}, 10_000)).busy;
+      if (!sealed) await delay(500);
+    }
     const { agentDir } = await backend.request("app.info", {}, 10_000);
     const snapshot = await backend.request("backup.resources", {}, 10_000);
     await backend.shutdown(30_000, true);
+    stopped = true;
+    signal?.throwIfAborted();
     return await work(agentDir, snapshot);
   } finally {
-    if (!backend.running && !quitting && !backupRecoveryBlocked) backend.start();
-    backupBusy = false;
+    try {
+      if (!quitting && !backupRecoveryBlocked) {
+        // A sealed backend cannot be returned to normal use after a failed snapshot.
+        if (sealed && !stopped && backend.running) await backend.shutdown(30_000, true);
+        if (!backend.running) backend.start();
+        await backend.request("app.info", {}, 60_000);
+      }
+    } finally { backupBusy = false; }
   }
 }
 
@@ -1559,14 +1575,14 @@ const preferenceParticipant = {
   read: async (): Promise<Record<string, string>> => {
     if (!mainWindow || mainWindow.isDestroyed()) throw new Error("Preference participant unavailable");
     return validateBackupUiState(await mainWindow.webContents.executeJavaScript(`(() => {
-      const state = {}; for (const key of ${JSON.stringify(BACKUP_PREFERENCE_KEYS)}) { const value = localStorage.getItem(key); if (value !== null) state[key] = value; } return state;
+      const state = {}; for (const key of ${JSON.stringify(PORTABLE_BACKUP_PREFERENCE_KEYS)}) { const value = localStorage.getItem(key); if (value !== null) state[key] = value; } return state;
     })()`));
   },
   write: async (state: Record<string, string>): Promise<void> => {
     validateBackupUiState(state);
     if (!mainWindow || mainWindow.isDestroyed()) throw new Error("Preference participant unavailable");
     await mainWindow.webContents.executeJavaScript(`(() => {
-      const state = ${JSON.stringify(state)}; const keys = ${JSON.stringify(BACKUP_PREFERENCE_KEYS)};
+      const state = ${JSON.stringify(state)}; const keys = ${JSON.stringify(PORTABLE_BACKUP_PREFERENCE_KEYS)};
       window.__piBackupWriting = true;
       try { for (const key of keys) { if (Object.hasOwn(state, key)) localStorage.setItem(key, state[key]); else localStorage.removeItem(key); }
         for (const key of keys) if (localStorage.getItem(key) !== (Object.hasOwn(state, key) ? state[key] : null)) throw new Error('Preference persistence verification failed');
@@ -1574,6 +1590,7 @@ const preferenceParticipant = {
     })()`);
   },
 };
+let checkpointPasswordPromise: Promise<string> | undefined;
 const backupController = new BackupController({
   homeDir: homedir(), appVersion: app.getVersion(), applicationDir: appRoot,
   info: () => backend.request("app.info", {}, 10_000), stopped: withStoppedBackend, ui: preferenceParticipant,
@@ -1582,7 +1599,14 @@ const backupController = new BackupController({
   pickArchive: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openFile"], filters: [{ name: "Encrypted Pi Desktop backup", extensions: ["pibak"] }] }); return s.canceled ? null : s.filePaths[0] ?? null; },
   saveArchive: async () => { const s = await dialog.showSaveDialog(mainWindow!, { defaultPath: `pi-desktop-${new Date().toISOString().slice(0,10)}.pibak`, filters: [{ name: "Encrypted Pi Desktop backup", extensions: ["pibak"] }] }); return s.canceled ? null : s.filePath ?? null; },
   progress: (owner, progress) => { if (mainWindow?.webContents.id === owner && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_CHANNEL.backupProgress, progress); },
-  recoveryRequired: () => { backupRecoveryBlocked = true; },
+  recoveryRequired: () => { backupRecoveryBlocked = true; void backend.shutdown(30_000, true).catch(() => {}); },
+  checkpointPassword: () => checkpointPasswordPromise ??= getCheckpointPassword(join(app.getPath("userData"), "backup-security", "key.bin"), safeStorage).catch(error => { checkpointPasswordPromise = undefined; throw error; }),
+  stopRuntime: () => backend.shutdown(30_000, true),
+  activate: async snapshot => {
+    if (quitting) throw new Error("应用正在退出。");
+    if (!backend.running) backend.start();
+    return backend.request("backup.activate", {sessions: snapshot.sessions ?? []}, 120_000);
+  },
   freezeUi: async (frozen) => {
     if (!mainWindow || mainWindow.isDestroyed()) { if (frozen) throw new Error("Preference participant unavailable"); return; }
     await mainWindow.webContents.executeJavaScript(`(() => {
@@ -1608,6 +1632,9 @@ function backupOwner(event: IpcMainInvokeEvent): number {
   }
   return event.sender.id;
 }
+ipcMain.handle(DESKTOP_CHANNEL.backupCreate, (event, input) => backupController.create(backupOwner(event), input));
+ipcMain.handle(DESKTOP_CHANNEL.backupListCheckpoints, event => backupController.checkpoints(backupOwner(event)));
+ipcMain.handle(DESKTOP_CHANNEL.backupRollback, (event, input) => backupController.rollback(backupOwner(event), input));
 ipcMain.handle(DESKTOP_CHANNEL.backupSelectProjects, event => backupController.selectProjects(backupOwner(event)));
 ipcMain.handle(DESKTOP_CHANNEL.backupScan, (event, input) => backupController.scan(backupOwner(event), input));
 ipcMain.handle(DESKTOP_CHANNEL.backupExport, (event, input) => backupController.export(backupOwner(event), input));
@@ -1615,15 +1642,14 @@ ipcMain.handle(DESKTOP_CHANNEL.backupInspect, (event, input) => backupController
 ipcMain.handle(DESKTOP_CHANNEL.backupSelectMappingTarget, (event, input) => backupController.map(backupOwner(event), input));
 ipcMain.handle(DESKTOP_CHANNEL.backupCancel, (event, input) => backupController.cancel(backupOwner(event), input));
 ipcMain.handle(DESKTOP_CHANNEL.backupRestore, async (event, input) => {
-  const owner = backupOwner(event); const result = await backupController.restore(owner, input);
-  if (result.committed) setTimeout(() => { if (mainWindow?.webContents.id === owner && !mainWindow.isDestroyed() && !backupRecoveryBlocked) mainWindow.reload(); }, 2500).unref();
-  return result;
+  return backupController.restore(backupOwner(event), input);
 });
 ipcMain.handle(DESKTOP_CHANNEL.backupBoot, event => {
   assertBackupCaller(event);
   return backupBootPromise ??= (async () => {
     const recovery = await recoverTransactions({ agentDir: startupAgentDir(), ui: preferenceParticipant });
     if (recovery.blocked) { backupRecoveryBlocked = true; throw new Error("Backup recovery required. Original files and journal retained; backend remains stopped."); }
+    await backupController.recoverPendingRuntime(startupAgentDir());
     await cleanInterruptedRestore(); backupBooted = true; if (!backend.running && !quitting) backend.start();
   })();
 });
@@ -1669,6 +1695,7 @@ ipcMain.handle(DESKTOP_CHANNEL.invoke, async (event, method: BackendMethod, para
       windowRequests.delete(senderId);
     });
   }
+  if (String(method).startsWith("backup.")) throw new Error("Backup methods are restricted to the native backup service");
   if ((backupBusy || backupRecoveryBlocked || !backupBooted) && method !== "http.cancel") throw new Error("Backup or recovery in progress; wait for it to finish");
   const streamId = (params as { streamId?: string } | null)?.streamId;
   if (method === "http.request" && streamId) owned.add(streamId);

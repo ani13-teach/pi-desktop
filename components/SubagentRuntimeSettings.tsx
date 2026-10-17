@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { useIsMobile } from "@/hooks/useIsMobile";
 import {
   DEFAULT_SUBAGENT_RUNTIME_SETTINGS,
   RUNTIME_SETTING_FIELDS,
@@ -115,15 +114,14 @@ export async function saveRuntimeSettings(cwd: string, scope: RuntimeSettingsSco
 }
 
 const inputStyle: CSSProperties = {
-  width: "100%", minWidth: 0, height: 34, padding: "0 9px",
-  border: "1px solid var(--border)", borderRadius: 5,
-  background: "var(--bg)", color: "var(--text)", fontSize: 12,
+  width: "100%", minWidth: 0, height: 40, padding: "0 12px",
+  border: "1px solid var(--border)", borderRadius: 8,
+  background: "var(--bg)", color: "var(--text)", fontSize: 14,
 };
-const hintStyle: CSSProperties = { color: "var(--text-dim)", fontSize: 11, margin: 0, overflowWrap: "anywhere" };
+const hintStyle: CSSProperties = { color: "var(--text-muted)", fontSize: 12, margin: 0, overflowWrap: "anywhere" };
 
 export function SubagentRuntimeSettings({ cwd, onSaved }: { cwd: string; onSaved: () => void }) {
   const { t } = useI18n();
-  const isMobile = useIsMobile();
   const [scope, setScope] = useState<RuntimeSettingsScope>("global");
   const [data, setData] = useState<SubagentRuntimeSettingsResponse | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
@@ -213,9 +211,12 @@ export function SubagentRuntimeSettings({ cwd, onSaved }: { cwd: string; onSaved
   };
 
   return (
-    <ConfigDetailStack className="is-fill" aria-busy={loading || saving}>
-      <ConfigDetailTitle>{t("agents.runtime.title")}</ConfigDetailTitle>
-      <p style={hintStyle}>{t("agents.runtime.description")}</p>
+    <ConfigDetailStack className="is-fill agents-runtime-layout" aria-busy={loading || saving}>
+      <div className="agents-runtime-content">
+      <header className="agents-runtime-heading">
+        <ConfigDetailTitle>{t("agents.runtime.title")}</ConfigDetailTitle>
+        <p style={hintStyle}>{t("agents.runtime.description")}</p>
+      </header>
       <ConfigField label={t("agents.runtime.scope")}>
         <select aria-label={t("agents.runtime.scope")} value={scope} disabled={saving} style={{ ...inputStyle, maxWidth: 320 }} onChange={(event) => {
           if (savingRef.current) return;
@@ -233,7 +234,7 @@ export function SubagentRuntimeSettings({ cwd, onSaved }: { cwd: string; onSaved
         <p>{t("agents.runtime.readFailed", { error: loadError })}</p>
         <ConfigButton onClick={() => setRetry((previous) => previous + 1)}>{t("agents.runtime.retry")}</ConfigButton>
       </div>}
-      {ready && data && <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: 20, alignItems: "start" }}>
+      {ready && data && <div className="agents-runtime-grid">
         {RUNTIME_SETTING_FIELDS.map((field) => {
           const state = runtimeFieldState(data, draft, field.key);
           const label = t(`agents.runtime.field.${field.key}`);
@@ -252,7 +253,7 @@ export function SubagentRuntimeSettings({ cwd, onSaved }: { cwd: string; onSaved
             ) : (
               <input id={id} aria-label={label} aria-describedby={`${id}-hint ${id}-source${error ? ` ${id}-error` : ""}`} aria-invalid={Boolean(error)} type="text" inputMode={field.type === "number" ? "numeric" : undefined} value={state.local ?? ""} placeholder={displayValue(runtimeInheritedValue(data, field.key).value)} disabled={disabled} style={controlStyle} onChange={(event) => update(field.key, event.target.value)} />
             )}
-            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 6 }}>
+            <div className="agents-runtime-field-source">
               <span id={`${id}-source`} style={hintStyle}>{t("agents.runtime.source", { source: t(`agents.runtime.source.${state.source}`) })} · {state.automatic ? t("agents.runtime.automatic") : t("agents.runtime.value", { value: displayValue(state.value) })}</span>
               <ConfigButton size="small" variant="ghost" disabled={disabled || state.local === null} aria-label={t("agents.runtime.inheritField", { field: label })} onClick={() => update(field.key, null)}>{t("agents.runtime.restoreInheritance")}</ConfigButton>
             </div>
@@ -262,7 +263,8 @@ export function SubagentRuntimeSettings({ cwd, onSaved }: { cwd: string; onSaved
           </ConfigField>;
         })}
       </div>}
-      <div style={{ marginTop: "auto" }}>
+      </div>
+      <div className="agents-runtime-footer">
         {saveError && <p role="alert" style={{ color: "var(--danger, #d55)" }}>{t("agents.runtime.saveFailed", { error: saveError })}</p>}
         <ConfigFooter status={<span role="status" style={{ whiteSpace: "normal" }}>{t(savedOk ? "agents.runtime.saved" : "agents.runtime.reloadHint")}</span>}>
           <ConfigButton variant="primary" disabled={disabled || invalid || !dirty} onClick={() => void save()}>{t(saving ? "agents.runtime.saving" : "agents.runtime.save")}</ConfigButton>

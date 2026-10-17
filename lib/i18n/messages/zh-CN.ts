@@ -1,6 +1,7 @@
 import { authModelMessages } from "./auth-models";
 import { backupMessages } from "./backup";
 import { mcpMessages } from "./mcp";
+import { settingsRefreshMessages } from "./settings-refresh";
 import type { LocalePlugin } from "../types";
 
 /** Pi Web 内置简体中文语言包。 */
@@ -9,6 +10,7 @@ export const zhCNLocale: LocalePlugin = {
   label: "简体中文",
   messages: {
     ...authModelMessages("zh-CN"),
+    ...settingsRefreshMessages("zh-CN"),
     "common.ok": "确定",
     "common.language": "语言",
     "common.models": "模型",
@@ -824,7 +826,15 @@ export const zhCNLocale: LocalePlugin = {
     "automode.switch": "开关",
     "automode.enabled": "启用自动模式",
     "automode.enabledHint": "用于新会话；关闭时也停用附带的权限规则。",
-    "automode.models": "用哪个模型判断",
+    "automode.discardConfirm": "放弃未保存的自动模式更改？",
+    "automode.models": "模型列表",
+    "automode.addModel": "添加模型",
+    "automode.modelRow": "第 {index} 个模型",
+    "automode.selectModel": "选择模型",
+    "automode.modelOrderHint": "按列表顺序依次尝试。",
+    "automode.emptyModels": "未指定模型，将继承现有设置。",
+    "automode.modelRules": "模型尝试规则",
+    "automode.modelRulesHint": "模型不可用、报错、超时或容量不足时，尝试下一个。模型明确拒绝时即停止；全部失败时拦截操作。空行不参与尝试。",
     "automode.primaryModel": "首选模型",
     "automode.pickModel": "换一个模型",
     "automode.emptyFallback": "不用这条备用模型",

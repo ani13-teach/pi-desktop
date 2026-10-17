@@ -1,24 +1,29 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { BackupBridge, BackupDecision, BackupInspection, BackupProgress, BackupUiState } from "../shared/backup";
+import type { BackupBridge, BackupInspection, BackupProgress, BackupResult, BackupUiState } from "../shared/backup";
 import { validateBackupUiState } from "../shared/backup-preferences";
-import { scanBackup, createBackup, readArchive, planRestore, restoreBackup } from "../lib/backup/index";
+import { scanBackup, createBackup, readArchive, restoreBackup, listCheckpoints, checkpointPath } from "../lib/backup/index";
 import type { ScanOptions } from "../lib/backup/types";
+import { inspectRestorePlan } from "../lib/backup/inspect-plan";
 import type { UiParticipant } from "../lib/backup/transaction";
 import { BACKUP_SDK_VERSION } from "../lib/backup/runtime";
 import { within } from "../lib/backup/platform";
 import type { ResultOf } from "../shared/contract";
+import {writeRuntimeIntent, clearRuntimeIntent, readRuntimeIntent} from "./backup-activation";
 
 type Session = { owner: number; expires: number; file: string; inspection?: BackupInspection; key?: Buffer; mappings: Record<string,string>; fingerprint?: string };
 type Scan = { owner: number; expires: number; options: ScanOptions; fingerprint: string };
 type Host = {
   pickProjects(): Promise<string[] | null>; pickMapping(): Promise<string | null>; pickArchive(): Promise<string | null>; saveArchive(): Promise<string | null>;
   info(): Promise<{ agentDir:string; cwd:string }>;
-  stopped<T>(work: (agentDir:string,snapshot:ResultOf<"backup.resources">) => Promise<T>):Promise<T>;
+  stopped<T>(work: (agentDir:string,snapshot:ResultOf<"backup.resources">) => Promise<T>, signal?: AbortSignal):Promise<T>;
   ui: UiParticipant; homeDir: string; appVersion: string; applicationDir: string;
   progress(owner:number,progress:BackupProgress):void; freezeUi(frozen:boolean):Promise<void>;
   recoveryRequired():void;
+  checkpointPassword?(): Promise<string>;
+  activate?(snapshot: ResultOf<"backup.resources">): Promise<{ warnings: string[]; loginRequired?: boolean; restartRequired?: boolean; generation: string }>;
+  stopRuntime?(): Promise<void>;
 };
 export class BackupController {
   private projects = new Map<string,{owner:number;path:string;expires:number}>();
@@ -49,6 +54,115 @@ export class BackupController {
     const abort=new AbortController();this.operations.set(id,{owner,abort});
     try {return await work({signal:abort.signal,operationId:id,progress:p=>this.host.progress(owner,p)});}
     finally {this.operations.delete(id);}
+  }
+  async create(owner: number, input: Parameters<BackupBridge["backupCreate"]>[0]): ReturnType<BackupBridge["backupCreate"]> {
+    const password = this.password(input?.password, true);
+    if (password !== input.confirmPassword) throw new Error("两次输入的备份密码不一致。");
+    return this.run(owner, input.operationId, async operation => {
+      const outputPath = await this.host.saveArchive();
+      operation.signal?.throwIfAborted();
+      if (!outputPath) return { cancelled: true };
+      await this.host.freezeUi(true);
+      try {
+        return await this.host.stopped(async (agentDir, snapshot) => {
+          const projectDirs = [...new Set(snapshot.resources.flatMap(r => r.cwd ? [r.cwd] : []))];
+          return createBackup({
+            ...operation, agentDir, homeDir: this.host.homeDir, projectDirs,
+            resourceSnapshot: snapshot.resources.map(({cwd: _cwd, ...r}) => r),
+            sessionDirs: snapshot.sessionDirs, resourceWarnings: snapshot.warnings,
+            uiState: validateBackupUiState(await this.host.ui.read()),
+            appVersion: this.host.appVersion, sdkVersion: BACKUP_SDK_VERSION,
+            applicationDir: this.host.applicationDir, outputPath, password, confirmPassword: input.confirmPassword,
+          });
+        }, operation.signal);
+      } finally { await this.host.freezeUi(false); }
+    });
+  }
+  async checkpoints(_owner: number): ReturnType<BackupBridge["backupListCheckpoints"]> {
+    const {agentDir} = await this.host.info();
+    return {checkpoints: await listCheckpoints({agentDir})};
+  }
+  private async activateResult(owner: number, operationId: string, agentDir: string, snapshot: ResultOf<"backup.resources">, result: BackupResult, password: string): Promise<BackupResult> {
+    if (!result.committed) return result;
+    this.host.progress(owner, {operationId, phase: "reload", completed: 0, total: 1});
+    try {
+      const health = await this.host.activate!(snapshot);
+      if (!health.generation) throw new Error("Missing runtime generation");
+      await clearRuntimeIntent(agentDir);
+      this.host.progress(owner, {operationId, phase: "reload", completed: 1, total: 1});
+      return {...result, runtimeVerified: true, warnings: [...result.warnings, ...health.warnings],
+        loginRequired: health.loginRequired, restartRequired: health.restartRequired};
+    } catch {
+      if (!result.rollbackId) { this.host.recoveryRequired(); throw new Error("Recovery required: 运行配置未能加载，程序已停止，原始数据和恢复记录已保留。"); }
+      this.host.progress(owner, {operationId, phase: "rollback", completed: 0, total: 1});
+      try {
+        await this.host.stopRuntime!();
+        await restoreBackup({agentDir, homeDir: this.host.homeDir,
+          archivePath: checkpointPath(agentDir, result.rollbackId), password,
+          mode: "full", checkpointPassword: password,
+          resourceSnapshot: snapshot.resources.map(({cwd: _cwd, ...r}) => r),
+          applicationDir: this.host.applicationDir, ui: this.host.ui,
+          operationId, progress: p => this.host.progress(owner, {...p, phase: "rollback"})});
+        const health = await this.host.activate!(snapshot);
+        if (!health.generation) throw new Error("Missing rollback runtime generation");
+        await clearRuntimeIntent(agentDir);
+      } catch {
+        this.host.recoveryRequired();
+        throw new Error("Recovery required: 自动回退未完成，程序已停止，原始留档和恢复记录已保留。");
+      }
+      throw new Error("运行配置加载失败，已自动恢复到操作前状态。");
+    }
+  }
+  async recoverPendingRuntime(agentDir: string): Promise<boolean> {
+    const pending = await readRuntimeIntent(agentDir);
+    if (!pending) return false;
+    this.requireSnapshotHost();
+    const password = await this.host.checkpointPassword!();
+    try {
+      await restoreBackup({agentDir, homeDir: this.host.homeDir,
+        archivePath: checkpointPath(agentDir, pending.rollbackId), password,
+        mode: "full", checkpointPassword: password, applicationDir: this.host.applicationDir, ui: this.host.ui});
+      const health = await this.host.activate!({resources: [], sessionDirs: [], warnings: [], sessions: []});
+      if (!health.generation) throw new Error("Missing recovery generation");
+      await clearRuntimeIntent(agentDir);
+      return true;
+    } catch {
+      this.host.recoveryRequired();
+      throw new Error("Recovery required: 上次恢复的自动回退未完成，原始留档已保留。");
+    }
+  }
+  private requireSnapshotHost() {
+    if (!this.host.activate || !this.host.stopRuntime || !this.host.checkpointPassword)
+      throw new Error("当前版本尚未接入完整恢复服务。");
+  }
+  async rollback(owner: number, input: Parameters<BackupBridge["backupRollback"]>[0]): ReturnType<BackupBridge["backupRollback"]> {
+    this.requireSnapshotHost();
+    if (!input || typeof input.id !== "string") throw new Error("无效的回退记录。");
+    // Validate the ID before acquiring a maintenance lock or touching live data.
+    checkpointPath(".", input.id);
+    return this.run(owner, input.operationId, async operation => {
+      const password = await this.host.checkpointPassword!();
+      await this.host.freezeUi(true);
+      try {
+        return await this.host.stopped(async (agentDir, snapshot) => {
+          const file = checkpointPath(agentDir, input.id);
+          let pending = false;
+          try {
+            const result = await restoreBackup({agentDir, homeDir: this.host.homeDir, archivePath: file, password,
+              mode: "full", checkpointPassword: password, ui: this.host.ui, ...operation,
+              beforeCommit: async ({rollbackId}) => { await writeRuntimeIntent(agentDir, rollbackId); pending = true; },
+              resourceSnapshot: snapshot.resources.map(({cwd: _cwd, ...r}) => r), applicationDir: this.host.applicationDir});
+            return await this.activateResult(owner, input.operationId, agentDir, snapshot, result, password);
+          } catch (error) {
+            if (pending && !(error as Error).message.includes("Recovery required")) await clearRuntimeIntent(agentDir);
+            throw error;
+          }
+        }, operation.signal);
+      } catch (error) {
+        if ((error as Error).message.includes("Recovery required")) this.host.recoveryRequired();
+        throw error;
+      } finally { await this.host.freezeUi(false); }
+    });
   }
   async selectProjects(owner:number):ReturnType<BackupBridge["backupSelectProjects"]> {
     const selected=await this.host.pickProjects();if(!selected)return {cancelled:true,projects:[]};
@@ -92,10 +206,16 @@ export class BackupController {
     if(input?.kind!=="unlock")throw new Error("Invalid backup inspection");
     const s=this.get(this.sessions,input.token,owner),password=this.password(input.password);
     return this.run(owner,input.operationId,async operation=>{
-      s.key?.fill(0);s.key=undefined;s.inspection=undefined;
+      s.key?.fill(0);s.key=undefined;s.inspection=undefined;s.fingerprint=undefined;
       const decoded=await readArchive({archivePath:s.file,password,...operation});
       try {
-        const info=await this.host.info();const preview=await planRestore({manifest:decoded.manifest,currentUiState:await this.host.ui.read(),agentDir:info.agentDir,homeDir:this.host.homeDir,mappings:s.mappings,signal:operation.signal});
+        operation.signal?.throwIfAborted();
+        const info=await this.host.info();
+        operation.signal?.throwIfAborted();
+        const preview=inspectRestorePlan({manifest:decoded.manifest,agentDir:info.agentDir,homeDir:this.host.homeDir,mappings:s.mappings});
+        operation.progress?.({operationId:operation.operationId??"",phase:"plan",completed:preview.resources.length,total:preview.resources.length});
+        operation.signal?.throwIfAborted();
+        this.get(this.sessions,input.token,owner);
         const {key,...inspection}=decoded;s.key=key;s.inspection=inspection;s.expires=Date.now()+10*60_000;s.fingerprint=preview.fingerprint;
         return {token:input.token,preview,legacy:inspection.legacy};
       }catch(error){decoded.key.fill(0);throw error;}
@@ -105,21 +225,34 @@ export class BackupController {
     if(this.operations.size)throw new Error("Backup operation in progress");
     const s=this.get(this.sessions,input?.token,owner),r=s.inspection?.manifest.roots.find(r=>r.id===input.rootId);
     if(!r||!["project","external"].includes(r.kind))throw new Error("Only authorized project/external roots can be remapped");
-    const selected=await this.host.pickMapping();if(!selected)return {cancelled:true};
-    s.mappings[r.id]=path.resolve(selected);const info=await this.host.info();
-    const preview=await planRestore({manifest:s.inspection!.manifest,currentUiState:await this.host.ui.read(),agentDir:info.agentDir,homeDir:this.host.homeDir,mappings:s.mappings});s.fingerprint=preview.fingerprint;return {preview};
+    throw new Error("恢复目标由备份清单自动确定，外部资源导入到应用受管目录。");
   }
   async restore(owner:number,input:Parameters<BackupBridge["backupRestore"]>[0]):ReturnType<BackupBridge["backupRestore"]> {
     const s=this.get(this.sessions,input?.token,owner);
-    if(!s.inspection||!s.key||input.planFingerprint!==s.fingerprint||typeof input.configurationConsent!=="boolean"||!Array.isArray(input.decisions)||input.decisions.length>100000)throw new Error("Invalid restore plan; unlock the archive again");
-    const decisions=input.decisions as BackupDecision[];
-    for(const d of decisions)if(!d||typeof d.resourceId!=="string"||!["keep","replace"].includes(d.conflict)||!["enable","defer"].includes(d.activation))throw new Error("Invalid restore decision");
+    if(!s.inspection||!s.key||input.planFingerprint!==s.fingerprint)throw new Error("Invalid restore plan; unlock the archive again");
+    if (input.mode !== undefined && !["full", "merge"].includes(input.mode)) throw new Error("Invalid restore mode");
+    const mode = input.mode ?? "full";
+    this.requireSnapshotHost();
+    if (mode === "full" && !s.inspection.manifest.snapshot?.complete) throw new Error("旧版备份仅支持合并导入。");
     try {return await this.run(owner,input.operationId,async operation=>{
+      const password = await this.host.checkpointPassword!();
       await this.host.freezeUi(true);
-      try {return await this.host.stopped(async agentDir=>{
-        try {return await restoreBackup({agentDir,homeDir:this.host.homeDir,archivePath:s.file,key:s.key,archiveHash:s.inspection!.archiveHash,mappings:s.mappings,decisions,configurationConsent:input.configurationConsent,expectedFingerprint:s.fingerprint,ui:this.host.ui,...operation});}
-        catch(error){if((error as Error).message.includes("Recovery required"))this.host.recoveryRequired();throw error;}
-      });}finally{await this.host.freezeUi(false);}
+      try {return await this.host.stopped(async (agentDir, snapshot)=>{
+        let pending = false;
+        try {
+          const result = await restoreBackup({agentDir,homeDir:this.host.homeDir,archivePath:s.file,key:s.key,archiveHash:s.inspection!.archiveHash,mappings:s.mappings,
+            mode,checkpointPassword:password,
+            beforeCommit: async ({rollbackId}: {rollbackId: string}) => { await writeRuntimeIntent(agentDir, rollbackId); pending = true; },
+            resourceSnapshot:snapshot.resources.map(({cwd:_cwd,...r})=>r),applicationDir:this.host.applicationDir,
+            ui:this.host.ui,...operation});
+          return await this.activateResult(owner,input.operationId,agentDir,snapshot,result,password);
+        }
+        catch(error){
+          if((error as Error).message.includes("Recovery required"))this.host.recoveryRequired();
+          else if (pending) await clearRuntimeIntent(agentDir);
+          throw error;
+        }
+      }, operation.signal);}finally{await this.host.freezeUi(false);}
     });}finally{s.key?.fill(0);this.sessions.delete(input.token);}
   }
   async cancel(owner:number,input:Parameters<BackupBridge["backupCancel"]>[0]) {

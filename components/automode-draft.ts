@@ -86,6 +86,15 @@ export function draftFrom(values: Record<string, unknown>, effective: EffectiveV
   };
 }
 
+/** The editor keeps blank rows; the wire format uses the first valid model. */
+export function modelListOf(draft: Draft): string[] {
+  return [draft.classifierModel, ...draft.classifierFallbackModels];
+}
+
+export function withModelList(draft: Draft, models: string[]): Draft {
+  return { ...draft, classifierModel: models[0] ?? "", classifierFallbackModels: models.slice(1) };
+}
+
 export function changedKeys(current: Draft, base: Draft): (keyof Draft)[] {
   return (Object.keys(current) as (keyof Draft)[]).filter(
     (key) => JSON.stringify(current[key]) !== JSON.stringify(base[key]),
@@ -101,9 +110,14 @@ export function buildPatch(current: Draft, base: Draft): Record<string, unknown>
   const dirty = new Set(changedKeys(current, base));
   const patch: Record<string, unknown> = {};
   if (dirty.has("enabled")) patch.enabled = current.enabled;
-  if (dirty.has("classifierModel")) patch.classifierModel = current.classifierModel.trim() || null;
-  if (dirty.has("classifierFallbackModels")) {
-    patch.classifierFallbackModels = current.classifierFallbackModels.map((spec) => spec.trim()).filter(Boolean);
+  if (dirty.has("classifierModel") || dirty.has("classifierFallbackModels")) {
+    const models = modelListOf(current).map((spec) => spec.trim()).filter(Boolean);
+    const first = models[0] ?? "";
+    const rest = models.slice(1);
+    if (first !== base.classifierModel.trim()) patch.classifierModel = first || null;
+    if (JSON.stringify(rest) !== JSON.stringify(base.classifierFallbackModels.map((spec) => spec.trim()).filter(Boolean))) {
+      patch.classifierFallbackModels = rest;
+    }
   }
   if (dirty.has("classifierReasoningLevel")) patch.classifierReasoningLevel = current.classifierReasoningLevel || null;
   if (dirty.has("deniedPaths")) patch.deniedPaths = lineList(current.deniedPaths);

@@ -5,6 +5,7 @@ import test from "node:test";
 import { build } from "esbuild";
 
 const source = await readFile(new URL("./SubagentRuntimeSettings.tsx", import.meta.url), "utf8");
+const css = await readFile(new URL("../renderer/agents-settings.css", import.meta.url), "utf8");
 // Execute the actual helpers and component handlers with a small hook harness.
 // This is a state/handler test, not a browser, DOM, or desktop-window test.
 const harnessKey = "__subagentRuntimeSettingsTestHarness";
@@ -86,6 +87,29 @@ function createHarness(props) {
   harness.render();
   return harness;
 }
+
+test("runtime footer is a sibling of the scrolling content and restoring inheritance remains a draft", async (t) => {
+  const calls = [];
+  mockFetch(t, async (...args) => { calls.push(args); return json(response("global", { maxConcurrent: 8 })); });
+  const harness = createHarness({ cwd: "fixture", onSaved: () => {} });
+  t.after(() => harness.unmount());
+  await harness.settle();
+  const content = harness.nodes("div").find(node => node.props.className === "agents-runtime-content");
+  const footer = harness.nodes("div").find(node => node.props.className === "agents-runtime-footer");
+  const root = harness.nodes("ConfigDetailStack")[0];
+  assert.ok(root.props.children.includes(content));
+  assert.ok(root.props.children.includes(footer));
+  assert.equal(harness.nodes("input").length + harness.nodes("select").length, fields.length + 1);
+  const restore = harness.nodes("ConfigButton").find(node => node.props["aria-label"]?.includes('"field":"agents.runtime.field.maxConcurrent"'));
+  assert.ok(restore);
+  restore.props.onClick();
+  harness.render();
+  assert.equal(harness.control("maxConcurrent").props.value, "");
+  assert.equal(harness.save().props.disabled, false);
+  assert.equal(calls.length, 1, "restoring inheritance cannot write before Save");
+  assert.match(css, /\.agents-runtime-content \{[^}]*overflow-y: auto/);
+  assert.match(css, /\.agents-runtime-footer \{ flex-shrink: 0/);
+});
 
 test("schema drives exactly the 18 requested fields and inheritance keeps zero/false", () => {
   assert.equal(fields.length, 18);
@@ -273,10 +297,12 @@ test("failed saves preserve drafts for retry and do not notify", async (t) => {
 
 test("source uses the shared fill layout/footer, mobile columns and cancellation without another ConfigDetail", () => {
   assert.match(source, /export function SubagentRuntimeSettings\(\{ cwd, onSaved \}: \{ cwd: string; onSaved: \(\) => void \}\)/);
-  assert.match(source, /<ConfigDetailStack className="is-fill"/);
+  assert.match(source, /<ConfigDetailStack className="is-fill agents-runtime-layout"/);
   assert.match(source, /<ConfigFooter/);
   assert.match(source, /<ConfigButton variant="primary" disabled=\{disabled \|\| invalid \|\| !dirty\}/);
-  assert.match(source, /gridTemplateColumns: isMobile \? "1fr"/);
+  assert.match(source, /className="agents-runtime-grid"/);
+  assert.match(css, /\.agents-runtime-grid \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(css, /@container \(max-width: 600px\)[^\n]*grid-template-columns: minmax\(0, 1fr\)/);
   assert.match(source, /new AbortController\(\)/);
   assert.match(source, /selectionRef\.current === selectionKey/);
   assert.doesNotMatch(source, /<ConfigDetail[\s>]|fleetView|widgetMode|agentMentions|showCost|viewerMarkdown/);

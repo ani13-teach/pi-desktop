@@ -3,16 +3,18 @@ import path from "node:path";
 import os from "node:os";
 import { BACKUP_UI_RESOURCE_ID, validateBackupUiState } from "../../shared/backup-preferences.ts";
 import { BACKUP_SDK_VERSION } from "./runtime.ts";
+import { automaticRoot, completeSnapshot, IDENTITY_FILE, MANAGED_DIR, SNAPSHOT_FILES, UNAVAILABLE_DIR } from "./snapshot-rules.ts";
 import { validateManifest } from "./archive.ts";
-import type { BackupManifest, BackupRestorePreview, BackupRoot } from "./types.ts";
-import { abort, checkParents, digest, fileState, maybeStat, permissions, relativePath, within, type FileState, type Identity } from "./platform.ts";
+import type { BackupManifest, BackupRestorePreview, BackupRoot, OperationOptions } from "./types.ts";
+import { abort, checkParents, digest, fileState, readFileState, maybeStat, permissions, relativePath, sameIdentity, within, type FileState, type Identity } from "./platform.ts";
+import { checkConcurrency, mapChecks } from "./check-concurrency.ts";
 
-export type PlanOptions = { manifest: BackupManifest; agentDir: string; homeDir?: string; mappings?: Record<string, string>; currentUiState?: Record<string,string>; signal?: AbortSignal };
+export type PlanOptions = OperationOptions & { manifest: BackupManifest; agentDir: string; homeDir?: string; mappings?: Record<string, string>; currentUiState?: Record<string,string>; mode?: "full" | "merge"; applicationDir?: string; checkConcurrency?: number; entriesOnly?: boolean };
 export type PlannedEntry = { index: number; target: string; root: string; state: FileState | null; parents: { path: string; identity: Identity }[] };
 export type InternalPlan = { preview: BackupRestorePreview; entries: PlannedEntry[]; roots: Record<string, string>; resourceExists: Record<string, boolean> };
-const agentNames = new Set(["settings.json", "models.json", "auth.json", "web-push.json", "provider-credentials.json", "skills-lock.json", "subagents.json", "agent-tool-description.md", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md", "skills", "extensions", "prompts", "themes", "agents", "desktop-agents", "workflows", "agent-memory", "sessions", "auto-mode", "automode", "automode.json", "automode.local.json", "automode.settings.json"]);
+const agentNames = new Set([IDENTITY_FILE, MANAGED_DIR, UNAVAILABLE_DIR, ...SNAPSHOT_FILES, "settings.json", "models.json", "auth.json", "web-push.json", "provider-credentials.json", "skills-lock.json", "subagents.json", "agent-tool-description.md", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md", "skills", "extensions", "prompts", "themes", "agents", "desktop-agents", "workflows", "agent-memory", "sessions", "auto-mode", "automode", "automode.json", "automode.local.json", "automode.settings.json"]);
 const projectDirs = [".pi/skills", ".pi/extensions", ".pi/prompts", ".pi/themes", ".pi/agents", ".pi/workflows", ".pi/agent-memory", ".pi/agent-memory-local", ".agents/skills", ".agents/agents", ".agents/workflows"];
-const projectFiles = new Set([".pi/settings.json", ".pi/models.json", ".pi/auth.json", ".pi/web-push.json", ".pi/agent-tool-description.md", ".pi/subagents.json", ".pi/automode.local.json", ".pi/automode.json", ".pi/automode.settings.json", ".pi/AGENTS.md", ".pi/AGENTS.override.md", ".pi/CLAUDE.md", ".pi/SYSTEM.md", ".pi/APPEND_SYSTEM.md", "skills-lock.json", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md"]);
+const projectFiles = new Set([...SNAPSHOT_FILES.map(p => `.pi/${p}`), ".pi/settings.json", ".pi/models.json", ".pi/auth.json", ".pi/web-push.json", ".pi/agent-tool-description.md", ".pi/subagents.json", ".pi/automode.local.json", ".pi/automode.json", ".pi/automode.settings.json", ".pi/AGENTS.md", ".pi/AGENTS.override.md", ".pi/CLAUDE.md", ".pi/SYSTEM.md", ".pi/APPEND_SYSTEM.md", "skills-lock.json", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md"]);
 const homeDirs = [".agents/skills", ".agents/agents", ".agents/workflows", ".pi/agent-memory"];
 function under(rel: string, dir: string) { return rel === dir || rel.startsWith(`${dir}/`); }
 export function allowedRelative(root: BackupRoot, rel: string) {
@@ -24,7 +26,7 @@ export function allowedRelative(root: BackupRoot, rel: string) {
 }
 export function validateRestoreManifest(manifest: BackupManifest) {
   validateManifest(manifest);
-  if (manifest.formatVersion !== 2 || !Array.isArray(manifest.roots) || !Array.isArray(manifest.resources) || !Array.isArray(manifest.entries) || manifest.entries.length > 100000) throw new Error("Invalid restore manifest");
+  if (![2, 3].includes(manifest.formatVersion) || !Array.isArray(manifest.roots) || !Array.isArray(manifest.resources) || !Array.isArray(manifest.entries) || manifest.entries.length > 100000) throw new Error("Invalid restore manifest");
   const roots = new Map<string, BackupRoot>(); const resources = new Map<string, typeof manifest.resources[number]>();
   for (const root of manifest.roots) {
     if (!root.id || roots.has(root.id) || !["agent", "home", "project", "external", "ui"].includes(root.kind)) throw new Error("Invalid/duplicate restore root");
@@ -63,24 +65,49 @@ export async function assertNoCaseCollision(root: string, rel: string) {
     current = path.join(current, part);
   }
 }
+type ObservedFile = Identity & { size: number; mtimeMs: number; ctimeMs: number };
+type SnapshotFile = { path: string; type: "file"; state: FileState | null };
+type DeferredFile = { observed: ObservedFile; snapshot: SnapshotFile };
+type PendingFile = DeferredFile & { target: string };
 /** Includes resource extras, file identity, content and permissions; directory mtime is
- * deliberately excluded because creating an unrelated coordination directory changes it. */
-async function snapshot(p: string, root: string, signal?: AbortSignal, count = { n: 0 }): Promise<unknown[]> {
+ * deliberately excluded because creating an unrelated coordination directory changes it.
+ * Archived files are read during entry planning, once, after checking their observed state. */
+async function snapshot(p: string, root: string, archived: Set<string>, archivedParents: Set<string>, deferred: Map<string, DeferredFile>, pending: PendingFile[], result: unknown[], risky: boolean, visit: () => void, signal?: AbortSignal, count = { n: 0 }, snapshotMode = false): Promise<void> {
   abort(signal);
+  visit();
   if (++count.n > 100000) throw new Error("Restore resource too large");
-  const s = await maybeStat(p); if (!s) return [];
+  const s = await maybeStat(p); if (!s) return;
   if (s.isSymbolicLink()) throw new Error("Link/reparse target refused");
-  if (s.isFile()) return [{ path: path.relative(root, p).split(path.sep).join("/"), type: "file", state: await fileState(p) }];
+  if (s.isFile()) {
+    const rel = path.relative(root, p).split(path.sep).join("/");
+    const item: SnapshotFile = { path: rel, type: "file", state: null };
+    if (archived.has(rel)) deferred.set(rel, { observed: s, snapshot: item });
+    else pending.push({ target: p, observed: s, snapshot: item });
+    result.push(item);
+    return;
+  }
   if (!s.isDirectory()) throw new Error("Unsupported target resource type");
+  const rel = path.relative(root, p).split(path.sep).join("/");
+  // Refuse unarchived executable dependencies before reading their descendants.
+  if (!snapshotMode && risky && /^(?:node_modules|\.git)$/i.test(path.basename(p)) && !archivedParents.has(rel.toLowerCase()))
+    throw new Error(`Target-only dependency directory: ${rel}. Keep this resource or select a new empty directory; mixed executable/policy versions are blocked.`);
   await checkParents(p);
-  const result: unknown[] = [{ path: path.relative(root, p).split(path.sep).join("/"), type: "directory", dev: s.dev, ino: s.ino, permissions: await permissions(p) }];
+  result.push({ path: rel, type: "directory", dev: s.dev, ino: s.ino, permissions: await permissions(p) });
   const names = (await fs.readdir(p)).filter((name) => !/^\.pi-backup-|^\.backup-transactions$/i.test(name)).sort();
   if (new Set(names.map((name) => name.toLowerCase())).size !== names.length) throw new Error("Target case collision");
-  for (const name of names) result.push(...await snapshot(path.join(p, name), root, signal, count));
-  return result;
+  for (const name of names) {
+    if (snapshotMode && name === ".git") continue;
+    await snapshot(path.join(p, name), root, archived, archivedParents, deferred, pending, result, risky, visit, signal, count, snapshotMode);
+  }
 }
 export async function buildRestorePlan(options: PlanOptions): Promise<InternalPlan> {
   const { manifest, signal } = options;
+  const concurrency = checkConcurrency(options.checkConcurrency);
+  const report = (completed: number, detail?: { resource: string; checked: number }) => {
+    abort(signal);
+    options.progress?.({ operationId: options.operationId ?? "", phase: "plan", completed, total: manifest.resources.length, ...detail });
+    abort(signal);
+  };
   abort(signal); validateRestoreManifest(manifest);
   if (manifest.sdkVersion !== "historical" && manifest.sdkVersion !== BACKUP_SDK_VERSION) throw new Error("Backup SDK version is incompatible with this app; use a matching app version before restore");
   const descriptors = new Map(manifest.roots.map(root=>[root.id,root]));
@@ -88,7 +115,7 @@ export async function buildRestorePlan(options: PlanOptions): Promise<InternalPl
   const bindings: unknown[] = []; const rootErrors = new Map<string, string>();
   for (const descriptor of manifest.roots) {
     if (descriptor.kind === "ui") continue;
-    const selected = Object.hasOwn(options.mappings ?? {}, descriptor.id) ? options.mappings![descriptor.id] : descriptor.kind === "agent" ? options.agentDir : descriptor.kind === "home" ? (options.homeDir ?? os.homedir()) : undefined;
+    const selected = !options.mode && Object.hasOwn(options.mappings ?? {}, descriptor.id) ? options.mappings![descriptor.id] : options.mode || manifest.formatVersion === 3 ? automaticRoot(descriptor, options.agentDir, options.homeDir ?? os.homedir()) : descriptor.kind === "agent" ? options.agentDir : descriptor.kind === "home" ? (options.homeDir ?? os.homedir()) : undefined;
     if (!selected) { bindings.push({ id: descriptor.id, unmapped: true }); continue; }
     if (!path.isAbsolute(selected)) throw new Error("Mapping must be an authorized absolute directory");
     const root = path.resolve(selected); roots[descriptor.id] = root;
@@ -106,8 +133,16 @@ export async function buildRestorePlan(options: PlanOptions): Promise<InternalPl
   const byResource = new Map<string,{entry: BackupManifest["entries"][number];index:number}[]>();
   manifest.entries.forEach((entry,index)=>{const list=byResource.get(entry.resourceId)??[];list.push({entry,index});byResource.set(entry.resourceId,list);});
   const previews: BackupRestorePreview["resources"] = [];
+  report(0);
   for (const resource of manifest.resources) {
     abort(signal);
+    let checked = 0, lastReport = 0;
+    const visit = () => {
+      abort(signal);
+      checked++;
+      const now = Date.now();
+      if (now - lastReport >= 150) { lastReport = now; report(previews.length, { resource: resource.label, checked }); }
+    };
     const descriptor = descriptors.get(resource.rootId)!;
     const root = roots[resource.rootId], items = byResource.get(resource.id) ?? [];
     const dependenciesMapped=(resource.requiredRootIds??[]).every(id=>Boolean(roots[id])&&!rootErrors.has(id));
@@ -122,30 +157,57 @@ export async function buildRestorePlan(options: PlanOptions): Promise<InternalPl
         if (resource.relativePath) await assertNoCaseCollision(root, resource.relativePath);
         const target = path.resolve(root, resource.relativePath);
         if (!within(root, target)) throw new Error("Resource escapes authorized root");
-        const states = await snapshot(target, root, signal) as { path: string; type: string }[];
-        resourceExists[resource.id] = states.length > 0;
         const archived = new Set(items.map(({ entry }) => entry.relativePath));
+        const archivedParents = new Set<string>();
+        for (const file of archived) {
+          let parent = file.toLowerCase();
+          while (parent !== ".") { archivedParents.add(parent); parent = path.posix.dirname(parent); }
+        }
+        const deferred = new Map<string, DeferredFile>(), pending: PendingFile[] = [];
+        const states: { path: string; type: string }[] = [];
+        resourceExists[resource.id] = Boolean(await maybeStat(target));
+        if (!options.entriesOnly) await snapshot(target, root, archived, archivedParents, deferred, pending, states, Boolean(resource.executable || resource.securityPolicy), visit, signal, { n: 0 }, Boolean(options.mode));
+        await mapChecks(pending, concurrency, async item => {
+          const state = await fileState(item.target, signal);
+          if (!state || !sameIdentity(item.observed, state) || item.observed.size !== state.size
+            || item.observed.mtimeMs !== state.mtimeMs || item.observed.ctimeMs !== state.ctimeMs)
+            throw new Error("Target changed during restore planning");
+          item.snapshot.state = state;
+        }, signal);
         extraFiles = states.filter((s) => s.type === "file" && !archived.has(s.path)).map((s) => s.path);
-        bindings.push({ resource: resource.id, states });
-        for (const { entry, index } of items) {
+        const planned = await mapChecks(items, concurrency, async ({ entry, index }) => {
+          visit();
           await assertNoCaseCollision(root, entry.relativePath);
           const destination = path.resolve(root, entry.relativePath);
           if (!within(root, destination)) throw new Error("Entry escapes authorized root");
-          const parents = await checkParents(path.dirname(destination), true);
-          const state = await fileState(destination);
-          if (state) existing++;
-          entries.push({ index, target: destination, root, state, parents });
-          bindings.push({ index, destination, state, parents });
+          const observed = deferred.get(entry.relativePath);
+          const before = await maybeStat(destination);
+          if (!options.entriesOnly && (observed ? !before || !sameIdentity(observed.observed, before) || observed.observed.size !== before.size
+            || observed.observed.mtimeMs !== before.mtimeMs || observed.observed.ctimeMs !== before.ctimeMs : Boolean(before)))
+            throw new Error("Target changed during restore planning");
+          const { state, parents } = await readFileState(destination, signal);
+          if (!options.entriesOnly && (observed ? !state || !sameIdentity(observed.observed, state) || observed.observed.size !== state.size
+            || observed.observed.mtimeMs !== state.mtimeMs || observed.observed.ctimeMs !== state.ctimeMs : Boolean(state)))
+            throw new Error("Target changed during restore planning");
+          if (observed) observed.snapshot.state = state;
+          return { index, target: destination, root, state, parents };
+        }, signal);
+        bindings.push({ resource: resource.id, states });
+        for (const entry of planned) {
+          if (entry.state) existing++;
+          entries.push(entry);
+          bindings.push({ index: entry.index, destination: entry.target, state: entry.state, parents: entry.parents });
         }
-        if (extraFiles.length && (resource.executable || resource.securityPolicy)) {
+        if (!options.mode && extraFiles.length && (resource.executable || resource.securityPolicy)) {
           blocked = true; warnings.push("Target-only files may mix executable/policy versions; keep this resource or select a new empty directory.");
         }
-      } catch (e) { blocked = true; warnings.push((e as Error).message); bindings.push({ resource: resource.id, blocked: true }); }
+      } catch (e) { abort(signal); blocked = true; warnings.push((e as Error).message); bindings.push({ resource: resource.id, blocked: true }); }
     }
     previews.push({ ...resource, source:undefined, entries: items.length, existing, extraFiles, mapped, blocked, warnings });
+    report(previews.length);
   }
   const currentUiState=options.currentUiState ? validateBackupUiState(options.currentUiState) : {};
-  if (manifest.uiState && Object.keys(manifest.uiState).length) {
+  if (manifest.uiState && (Object.keys(manifest.uiState).length || options.mode || manifest.formatVersion === 3)) {
     const keys=Object.keys(manifest.uiState);
     const existing=keys.filter(key=>currentUiState[key]!==undefined).length;
     resourceExists[BACKUP_UI_RESOURCE_ID]=existing>0;
@@ -153,6 +215,6 @@ export async function buildRestorePlan(options: PlanOptions): Promise<InternalPl
     bindings.push({ui:currentUiState});
   }
   const fingerprint = digest(JSON.stringify({ manifest, roots, bindings }));
-  return { preview: { resources: previews, roots: [...manifest.roots.map((r) => ({ ...r, ...(roots[r.id] ? { originalPath: roots[r.id] } : {}) })), ...(previews.some(resource=>resource.id===BACKUP_UI_RESOURCE_ID) ? [{id:BACKUP_UI_RESOURCE_ID,kind:"ui" as const,label:"Application preferences",originalPath:""}]:[])],warnings: [...manifest.warnings], fingerprint }, entries, roots, resourceExists };
+  return { preview: { resources: previews, roots: [...manifest.roots.map((r) => ({ ...r, ...(roots[r.id] ? { originalPath: roots[r.id] } : {}) })), ...(previews.some(resource=>resource.id===BACKUP_UI_RESOURCE_ID) ? [{id:BACKUP_UI_RESOURCE_ID,kind:"ui" as const,label:"Application preferences",originalPath:""}]:[])],warnings: [...manifest.warnings], fingerprint, summary: { createdAt: manifest.createdAt, kinds: manifest.snapshot?.counts ?? manifest.resources.filter(r => r.id !== "identity-catalog" && r.kind !== "package").reduce<Record<string, number>>((k, r) => { k[r.kind] = (k[r.kind] ?? 0) + 1; return k; }, {}), total: manifest.snapshot?.counts ? Object.values(manifest.snapshot.counts).reduce((n, count) => n + count, 0) : manifest.resources.filter(r => r.id !== "identity-catalog" && r.kind !== "package").length, complete: completeSnapshot(manifest) } }, entries, roots, resourceExists };
 }
-export async function planRestore(options: PlanOptions): Promise<BackupRestorePreview> { return (await buildRestorePlan(options)).preview; }
+export async function planRestore(options: PlanOptions): Promise<BackupRestorePreview> { return (await buildRestorePlan({...options, ...(options.manifest.formatVersion === 3 && !options.mode ? {mode: "merge" as const} : {})})).preview; }

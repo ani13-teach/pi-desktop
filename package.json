@@ -1,6 +1,6 @@
 {
   "name": "pi-desktop",
-  "version": "0.2.11",
+  "version": "0.2.16",
   "private": true,
   "description": "Windows desktop host for the pi coding agent (no local HTTP port)",
   "type": "module",
@@ -21,7 +21,7 @@
     "test:resources:window": "node tests/resource-lifecycle-window.mjs",
     "test:desktop": "node --experimental-strip-types --test tests/automode-builtin.test.mjs tests/automode-draft.test.mjs tests/automode-model-options.test.mjs tests/automode-panel.test.mjs tests/backend-host-shutdown.test.mjs tests/bridge-lifecycle.test.mjs tests/eventsource.test.mjs tests/navigation.test.mjs tests/npm-cli-resolution.test.mjs tests/npx-lifecycle.test.mjs tests/process-tree.test.mjs tests/quit-lifecycle.test.mjs tests/terminal-shutdown.test.mjs tests/system-proxy.test.mjs tests/vendor-npm.test.mjs",
     "test:isolated": "node --experimental-strip-types scripts/test-isolated.mjs",
-    "test:backup": "node --experimental-strip-types --test lib/backup/archive.test.mjs lib/backup/discovery.test.mjs lib/backup/index.test.mjs lib/backup/transaction.test.mjs desktop/backup-controller.test.mjs components/BackupSettings.test.mjs",
+    "test:backup": "node --experimental-strip-types --test lib/backup/*.test.mjs desktop/backup*.test.mjs components/BackupSettings.test.mjs tests/backup-preferences.test.mjs",
     "test:backup:window": "npm run build && node scripts/test-backup-window.mjs",
     "test:quit": "node scripts/test-quit.mjs",
     "test:chat": "node scripts/smoke-resilience.mjs chat",

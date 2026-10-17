@@ -4,6 +4,8 @@ import { constants } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { promisify } from "node:util";
+import { finished } from "node:stream/promises";
+import { backupPathProblem, invalidBackupPath } from "./paths.ts";
 
 const exec = promisify(execFile);
 export type Identity = { dev: number; ino: number };
@@ -18,6 +20,14 @@ export function abort(signal?: AbortSignal) { signal?.throwIfAborted(); }
 const windowsScript = `
 $ErrorActionPreference='Stop'
 $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PI_BACKUP_PATH))
+if ($env:PI_BACKUP_ACTION -eq 'get') {
+ $attributes=[IO.File]::GetAttributes($p)
+ if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point refused' }
+ $sections=[Security.AccessControl.AccessControlSections]'Access,Owner,Group'
+ if (($attributes -band [IO.FileAttributes]::Directory) -ne 0) { $acl=[IO.Directory]::GetAccessControl($p,$sections) } else { $acl=[IO.File]::GetAccessControl($p,$sections) }
+ $acl.GetSecurityDescriptorSddlForm($sections)
+ return
+}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $item=Get-Item -LiteralPath $p -Force
 if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point refused' }
@@ -146,10 +156,8 @@ export async function restorePermissions(p: string, saved: Permissions) {
 }
 export function relativePath(p: string, allowEmpty = false) {
   if (allowEmpty && p === "") return p;
-  if (typeof p !== "string" || !p || p.length > 4096 || /[\\\x00-\x1f:]/.test(p) || p.startsWith("/") || path.isAbsolute(p)) throw new Error("Invalid relative backup path");
-  for (const part of p.split("/")) {
-    if (!part || part === "." || part === ".." || /[. ]$/.test(part) || /[<>"|?*]/.test(part) || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part) || /^\.backup-transactions$|^\.pi-backup-/i.test(part)) throw new Error("Invalid relative backup path");
-  }
+  const problem = backupPathProblem(p);
+  if (problem) throw invalidBackupPath(p, problem);
   return p;
 }
 export function within(root: string, p: string) {
@@ -185,23 +193,40 @@ export async function verifyParents(identities: { path: string; identity: Identi
   for (const item of identities) await checkIdentity(item.path, item.identity);
   await checkParents(identities.at(-1)!.path);
 }
-export async function fileState(p: string): Promise<FileState | null> {
+export async function fileState(p: string, signal?: AbortSignal): Promise<FileState | null> {
+  return (await readFileState(p, signal)).state;
+}
+/** Return the fresh parent chain checked immediately before opening this file. */
+export async function readFileState(p: string, signal?: AbortSignal): Promise<{ state: FileState | null; parents: { path: string; identity: Identity }[] }> {
+  abort(signal);
   const s = await maybeStat(p);
-  if (!s) return null;
+  if (!s) return { state: null, parents: await checkParents(path.dirname(p), true) };
   if (!s.isFile() || s.isSymbolicLink()) throw new Error("Target is not a regular file");
-  await checkParents(path.dirname(p));
+  const parents = await checkParents(path.dirname(p));
   const h = await fs.open(p, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
   try {
+    abort(signal);
     const before = await h.stat();
     if (!sameIdentity(s, before)) throw new Error("File changed before read");
     const hash = createHash("sha256");
-    for await (const chunk of h.createReadStream({ autoClose: false })) hash.update(chunk);
+    abort(signal);
+    const stream = h.createReadStream({ autoClose: false, signal });
+    const completed = finished(stream, { cleanup: true });
+    void completed.catch(() => {});
+    try {
+      for await (const chunk of stream) { abort(signal); hash.update(chunk); }
+    } finally {
+      if (!stream.readableEnded) stream.destroy();
+      await completed.catch(() => {});
+    }
+    abort(signal);
     const after = await h.stat();
     if (!sameIdentity(before, after) || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw new Error("File changed while reading");
     const perms = await permissions(p);
+    abort(signal);
     const final = await fs.lstat(p);
     if (!sameIdentity(after, final) || after.ctimeMs !== final.ctimeMs) throw new Error("File changed after read");
-    return { dev: after.dev, ino: after.ino, ...perms, hash: hash.digest("hex"), size: after.size, mtimeMs: after.mtimeMs, ctimeMs: after.ctimeMs };
+    return { state: { dev: after.dev, ino: after.ino, ...perms, hash: hash.digest("hex"), size: after.size, mtimeMs: after.mtimeMs, ctimeMs: after.ctimeMs }, parents };
   } finally { await h.close(); }
 }
 export async function syncDirectory(p: string) {

@@ -1,4 +1,6 @@
 import type { BackupUiState } from "./backup";
+
+export const BACKUP_RESTORED_EVENT = "pi-backup-restored";
 /** Virtual preview resource: preferences are not filesystem/archive entries. */
 export const BACKUP_UI_RESOURCE_ID = "ui-preferences";
 /** User preferences only: never profile data, draft text, usage caches or credentials. */
@@ -8,6 +10,17 @@ export const BACKUP_PREFERENCE_KEYS = [
   "pi-thinking-expanded", "pi-tool-preset", "pi-web:file-explorer:open", "pi-web:settings-navigation",
   "pi-web:last-open-by-workspace", "pi-web:last-custom-cwd", "pi-web:unread-session-ids",
 ] as const;
+/** Navigation paths and session identities belong to the current device. */
+export const DEVICE_BACKUP_PREFERENCE_KEYS = ["pi-web:last-open-by-workspace", "pi-web:last-custom-cwd", "pi-web:unread-session-ids"] as const;
+export const PORTABLE_BACKUP_PREFERENCE_KEYS = BACKUP_PREFERENCE_KEYS.filter(key => !(DEVICE_BACKUP_PREFERENCE_KEYS as readonly string[]).includes(key));
+export function portableBackupUiState(value: unknown): BackupUiState {
+  const validated = validateBackupUiState(value);
+  return Object.fromEntries(Object.entries(validated).filter(([key]) => PORTABLE_BACKUP_PREFERENCE_KEYS.includes(key as typeof PORTABLE_BACKUP_PREFERENCE_KEYS[number])));
+}
+export function restoredBackupUiState(current: BackupUiState, incoming: BackupUiState, replace: boolean): BackupUiState {
+  const device = Object.fromEntries(Object.entries(current).filter(([key]) => (DEVICE_BACKUP_PREFERENCE_KEYS as readonly string[]).includes(key)));
+  return validateBackupUiState({...(!replace ? current : device), ...portableBackupUiState(incoming)});
+}
 export function validateBackupUiState(value: unknown): BackupUiState {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid backup preferences");
   const state: BackupUiState = {};
@@ -22,6 +35,6 @@ export function validateBackupUiState(value: unknown): BackupUiState {
 export function readBackupUiState(storage?: Pick<Storage, "getItem">): BackupUiState {
   const target = storage ?? (typeof localStorage === "undefined" ? undefined : localStorage);
   const state: BackupUiState = {};
-  if (target) for (const key of BACKUP_PREFERENCE_KEYS) { const value = target.getItem(key); if (value !== null) state[key] = value; }
+  if (target) for (const key of PORTABLE_BACKUP_PREFERENCE_KEYS) { const value = target.getItem(key); if (value !== null) state[key] = value; }
   return validateBackupUiState(state);
 }

@@ -267,15 +267,16 @@ async function electronMain() {
     const checkLayout = async (width, height, stage) => {
       const layout = await evaluate(() => {
         const detail = document.querySelector(".config-detail");
+        const content = detail.querySelector(".agents-runtime-content");
         const surface = document.querySelector(".config-panel-surface");
         const overflow = [document.documentElement, document.body, surface, detail,
           ...document.querySelectorAll(".config-field, .config-footer, .config-sidebar")]
           .filter(element => element.scrollWidth > element.clientWidth + 1)
           .map(element => ({ tag: element.tagName, class: element.className, client: element.clientWidth, scroll: element.scrollWidth }));
         const rect = surface.getBoundingClientRect();
-        detail.scrollTop = 0;
-        return { width: innerWidth, height: innerHeight, overflow, scrollable: detail.scrollHeight > detail.clientHeight,
-          overflowY: getComputedStyle(detail).overflowY,
+        content.scrollTop = 0;
+        return { width: innerWidth, height: innerHeight, overflow, scrollable: content.scrollHeight > content.clientHeight,
+          overflowY: getComputedStyle(content).overflowY,
           inViewport: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight };
       });
       await settle();
@@ -285,12 +286,13 @@ async function electronMain() {
       await screenshot(stage + "-top");
       const bottom = await evaluate(() => {
         const detail = document.querySelector(".config-detail");
-        detail.scrollTop = detail.scrollHeight;
+        const content = detail.querySelector(".agents-runtime-content");
+        content.scrollTop = content.scrollHeight;
         const button = detail.querySelector(".config-footer button.config-button-primary");
         const rect = button.getBoundingClientRect();
         const parent = detail.getBoundingClientRect();
         const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-        return { scrolled: detail.scrollTop > 0, reachedBottom: Math.abs(detail.scrollHeight - detail.clientHeight - detail.scrollTop) <= 1,
+        return { scrolled: content.scrollTop > 0, reachedBottom: Math.abs(content.scrollHeight - content.clientHeight - content.scrollTop) <= 1,
           visible: rect.top >= parent.top && rect.bottom <= parent.bottom && rect.left >= parent.left && rect.right <= parent.right,
           hit: hit === button || button.contains(hit) };
       });
@@ -333,8 +335,8 @@ async function electronMain() {
       && !document.querySelector('input[aria-label="Sub-agent ID"]')
       && document.querySelectorAll(".config-footer").length === 1
       && document.querySelector(".config-detail .config-footer button")?.textContent === "Save runtime settings"));
-    await check("all 18 runtime controls render with labels and descriptions", await evaluate(() =>
-      window.fixture.fields.length === 18 && document.querySelectorAll('[id^="subagent-runtime-global-"]').length > 18
+    await check("all 17 runtime controls render with labels and descriptions", await evaluate(() =>
+      window.fixture.fields.length === 17 && document.querySelectorAll('[id^="subagent-runtime-global-"]').length > 17
       && window.fixture.fields.every(field => {
         const id = "subagent-runtime-global-" + field.key;
         const control = document.getElementById(id);
@@ -352,9 +354,9 @@ async function electronMain() {
         return control.value === "" && source.startsWith("Source: Native default")
           && (field.type !== "number" && field.type !== "text" || control.placeholder === String(window.fixture.defaults[field.key]));
       }) && document.querySelector(".config-detail .config-footer button").disabled));
-    await check("mock runtime response supplies exactly 18 effective settings", await evaluate(() => {
+    await check("mock runtime response supplies exactly 17 effective settings", await evaluate(() => {
       const response = window.fixture.requests.find(request => request.path === "/api/subagents/runtime-settings").response;
-      return Object.keys(response.effective).length === 18 && response.effective.maxConcurrent === 4
+      return Object.keys(response.effective).length === 17 && response.effective.maxConcurrent === 4
         && JSON.stringify(response.values) === '{"maxConcurrent":4}' && Object.keys(response.project).length === 0;
     }));
     await checkLayout(1100, 800, "large-global");
@@ -434,10 +436,11 @@ async function electronMain() {
     await waitFor(() => document.querySelector('input[aria-label="Sub-agent ID"]')?.value === "plan");
     await check("returning to Plan restores its unchanged profile, without saving unrelated draft", await evaluate(() =>
       document.querySelector('input[aria-label="Description"]').value === window.fixture.initialProfile.description
-      && !document.querySelector(".config-detail-title") && window.fixture.version.profiles === 0));
+      && document.querySelector(".config-detail-title")?.textContent === window.fixture.initialProfile.displayName
+      && !document.querySelector(".agents-runtime-layout") && window.fixture.version.profiles === 0));
     await click({ css: "summary", text: "Advanced settings" });
     await check("Plan advanced promptMode/isolation/persistSession/extensionTools are editable", await evaluate(() =>
-      document.querySelector("details").open
+      document.querySelector('select[aria-label="System prompt mode"]').closest("details").open
       && ['System prompt mode', 'File isolation', 'Persist subagent session', 'Extension tool allowlist'].every(label =>
         !document.querySelector('[aria-label="' + label + '"]').disabled)
       && document.querySelector('select[aria-label="System prompt mode"]').value === "replace"
@@ -530,7 +533,9 @@ async function electronMain() {
 }
 
 try {
-  const settingsCss = await readFile(path.join(root, "app/settings.css"), "utf8");
+  const settingsCss = (await Promise.all([
+    "app/settings.css", "renderer/settings-refresh.css", "renderer/agents-settings.css",
+  ].map(file => readFile(path.join(root, file), "utf8")))).join("\n");
   await build({
     stdin: { contents: fixture, loader: "tsx", resolveDir: root, sourcefile: "subagent-settings-fixture.tsx" },
     bundle: true, platform: "browser", format: "iife", jsx: "automatic",
@@ -569,6 +574,7 @@ try {
   console.error(error.stack ?? error);
   process.exitCode = 1;
 } finally {
-  if (succeeded) await rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (succeeded && !process.argv.includes("--keep-artifacts")) await rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  else if (succeeded) console.log(`Browser artifacts retained in: ${temporary}`);
   else console.error(`Failure artifacts retained in: ${temporary} (result.json, screenshots and isolated fixture)`);
 }

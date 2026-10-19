@@ -12,7 +12,7 @@ Windows 桌面版的 pi coding agent。界面和服务端基于 pi-web 移植，
 - **备份与恢复**：[备份范围、操作步骤与旧档兼容](docs/backup-plan.md)。
 - **历次改动和验证证据**：[REVIEW-FIXES.md](REVIEW-FIXES.md)。其中旧测试数量与旧交付包仅是历史记录，不代表当前验收。
 
-当前工作树版本为 `0.2.13`，Pi 内核为 `1.1.0`；版本以 `package.json` 和锁文件为准。
+当前工作树版本为 `0.2.16`，Pi 内核为 `1.1.0`；版本以 `package.json` 和锁文件为准。
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -132,21 +132,21 @@ host/origin 校验只接受环回或显式配置的主机名。浏览器自己�
 
 ## 内置子代理
 
-内置实现采用 `pi-subagents` 的完整 `0.19.0` 源码，
+内置实现基于 `pi-subagents` 的 `0.19.0` 源码，
 位于 `builtin/pi-subagents/`，包含原有备用模型修改。旧的 Desktop 自研运行时、队列、提示词与输入文件实现已移除。
-`Agent`、`get_subagent_result`、`steer_subagent`、`SubagentWorkflow` 及调度、嵌套、记忆、worktree 等执行逻辑由这份源码提供。
+`Agent`、`get_subagent_result`、`steer_subagent`、`subagent_tasks` 及调度、嵌套、记忆、worktree 等执行逻辑由这份源码提供。内置脚本式 Workflow 已移除，共享的结构化结果校验保留在普通 Agent 中。
 旧 `input_files` 参数不再提供；需要文件上下文时在任务中给出路径，让原生代理读取。
 
 - 每个根会话加载独立的单文件 bundle，配置与任务不会串到其他会话；子会话仍可在 Desktop 中查看、转向和停止。
 - 启动前排除磁盘上重复安装的 `pi-subagents`，不修改它们或用户的全局插件设置。未受信任项目的扩展不会加载。
 - 子会话通过原有 IPC 接入，扩展只绑定一次；保留 Desktop 自动模式保护、历史关系与工具范围快照。
 - 配置页使用原生代理解析与默认值；新配置默认启用内置实现，已有显式关闭状态仍保留。扩展开关继续存于 `agents/settings.json`；运行设置统一读取全局 `subagents.json` 与项目 `.pi/subagents.json`，保存后重载会话应用。
-- 内置预设仅五套：`plan`、`review`、`work`、`scout`、`test`，分别沿用原 `planner`、`reviewer`、`worker`、`scout`、`tester` 的完整提示词、工具、指定/备用模型、思考级别和轮次限制；不再内置 `Agent/general-purpose`、`Explore`、`Plan` 或长名称的重复预设。技能、扩展、继承上下文和后台默认均关闭。原全局 `.md` 文件保留为用户配置，不删除不改写；模型渠道和凭据不随预设复制，指定模型不可用时可在设置页更换。
+- 内置预设仅五套：`plan`、`review`、`work`、`scout`、`test`，分别基于原 `planner`、`reviewer`、`worker`、`scout`、`tester` 的配置，并补充角色与协作规则；不再内置 `Agent/general-purpose`、`Explore`、`Plan` 或长名称的重复预设。技能、扩展、继承上下文和后台默认均关闭。原全局 `.md` 文件保留为用户配置，不删除不改写；模型渠道和凭据不随预设复制，指定模型不可用时可在设置页更换。
 - 列表内置分组置顶；同名生效优先级为 **内置 → 项目 → 工作区 → 全局**。选中内置项只编辑它自身，不自动转向同名全局/项目文件。内置编辑和新建使用同一 `/api/subagents/profiles` 接口，独立保存到 `~/.pi/agent/desktop-agents/<id>.md`，不修改程序包。新建默认选择内置，也可选择全局 `agents/<id>.md` 或项目 `.pi/agents/<id>.md`。
 - 预设和新建内置 Agent 均可删除；内置删除记录保存在 `desktop-agents/.deleted/`，重启后不会恢复预设。删除内置后若存在低层同名用户配置，则该用户配置重新生效；其他范围的文件不受影响。内置/全局/项目 ID 都可编辑，保存时保留原配置和未知 frontmatter、移除旧源，并拒绝覆盖同范围已有 ID 或目标文件；预设改名不会复活旧 ID。工作区来源仍只读。
 - 启用/停用也通过相同接口保存；切换只改已保存配置的启用状态，不提交未保存的 ID 等草稿。保存、切换或删除后提供会话重载提示。默认调用回退到已启用的 `work`；它已删除或停用时明确拒绝，不偷偷使用隐藏的通用预设。
 - “指定模型”旁提供单个“备用模型”的下拉模型列表，复用模型搜索/收藏与渠道显示；可选择、清空并保存到对应内置、全局或项目 Agent Markdown 的 `fallback_model`，已有文件设置会回显。模型不可用时保留其值并标注；清空后保存才关闭备用模型。保持原有认证/服务错误切换规则，不增加多模型顺序重试。
-- CLI 的键盘 FleetView/自动补全属于终端功能；Desktop 仍使用自己的会话界面，不伪装成 TUI。源码包含完整功能不等于已逐项实测所有模型、工作流和调度场景。
+- CLI 的键盘 FleetView/自动补全属于终端功能；Desktop 仍使用自己的会话界面，不伪装成 TUI。Desktop 提供普通 Agent 的任务与结果界面，不再提供脚本式工作流入口。
 - 构建复制许可证与来源清单；`node builtin/pi-subagents/scripts/source-manifest.mjs` 检查源码文件库存及 SHA-256。
 
 定向检查：`node --test lib/subagent-extension.test.mjs lib/rpc-manager.test.mjs lib/subagents.test.mjs lib/subagent-settings.test.mjs components/AgentsConfig.test.mjs`。
@@ -157,13 +157,13 @@ host/origin 校验只接受环回或显式配置的主机名。浏览器自己�
 
 ### 子代理协作调度与结果协议
 
-Desktop 普通顶层后台 Agent 现在登记任务归属，默认在下一次主模型请求前等待必需结果；明确声明 `independent_work` 才授权一批独立工作，之后重新汇合。协调结果直接进入当前请求，不无条件追加完成 follow-up；旧任务与结束后普通顾问结果保持静默。新增 `subagent_tasks` 控制等待/独立批次/明确收尾，结果默认摘要，可用 `get_subagent_result view:"evidence"` 定点核对或 `view:"full"` 获取原文。前台、嵌套、workflow 和旧宿主保持兼容路径，权限检查不变。行为、限制、取消语义及离线验收见 [子代理协作调度](docs/subagent-coordination.md)。
+Desktop 普通顶层后台 Agent 现在登记任务归属，默认在下一次主模型请求前等待必需结果；明确声明 `independent_work` 才授权一批独立工作，之后重新汇合。协调结果直接进入当前请求，不无条件追加完成 follow-up；旧任务与结束后普通顾问结果保持静默。新增 `subagent_tasks` 控制等待/独立批次/明确收尾，结果默认摘要，可用 `get_subagent_result view:"evidence"` 定点核对或 `view:"full"` 获取原文。前台、嵌套和旧宿主保持兼容路径，权限检查不变。行为、限制、取消语义及离线验收见 [子代理协作调度](docs/subagent-coordination.md)。
 
 ### 子代理运行设置与高级选项
 
 入口：**设置 → 子代理 → 左侧「运行设置」**，可选「所有项目」或「当前项目」。
-提供 18 个桌面运行字段：后台／前台并发、默认轮数、收尾宽限轮数、结果汇合模式、默认后台运行、
-定时调度、模型范围限制、严格解析、自带预设、工具描述模式、保存会话、输出记录、worktree、工作流、
+提供 17 个桌面运行字段：后台／前台并发、默认轮数、收尾宽限轮数、结果汇合模式、默认后台运行、
+定时调度、模型范围限制、严格解析、自带预设、工具描述模式、保存会话、输出记录、worktree、
 嵌套深度、找不到代理时的回退及用量汇总。终端专用 FleetView、widget 等选项不放进桌面界面。
 
 - 每项显示本层设置／继承来源，当前项目覆盖全局时另行提示；布尔选项支持继承、启用、关闭。
@@ -173,7 +173,7 @@ Desktop 普通顶层后台 Agent 现在登记任务归属，默认在下一次�
   原来桌面默认 10 覆盖原生文件 4 的问题已修正；旧文件不迁移、不重写。旧 settings API 的并发字段
   仅为兼容入口，不再用于新 UI；native 已有显式值时不会被旧值盖过。
 - 保存后需新建或重载会话，不承诺运行中任务热更新。默认轮数 0 为不限；单个代理和调用参数仍可覆盖。
-  工作流继承为原生自动模式；嵌套深度 0 或 1 都关闭嵌套。严格解析遵循原生现有覆盖范围，
+  嵌套深度 0 或 1 都关闭嵌套。严格解析遵循原生现有覆盖范围，
   目前启动严格校验不覆盖 `desktop-agents` 的容错加载。
 - 单个代理的「高级设置」增加系统提示词追加／替换、文件隔离、保存会话、扩展工具白名单和颜色。
   worktree 不是安全沙箱，默认不带主目录未提交修改；全局关闭 worktree 时会共享当前目录。

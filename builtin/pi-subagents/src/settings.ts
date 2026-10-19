@@ -199,27 +199,6 @@ export interface SubagentsSettings {
    */
   worktreeIsolation?: boolean;
   /**
-   * Master switch for scripted workflows. Defaults to `true`.
-   *
-   * Off is not a soft hide: the `SubagentWorkflow` tool is never registered, so
-   * the model is not told it exists and cannot call it, the `/agents`
-   * Workflows entry is hidden, and `--subagents-workflow-file` is refused.
-   *
-   * Absent is not the same as `true`. Unset means *auto*: on, but yielding to
-   * another extension that already offers a workflow tool, because two
-   * orchestrators in one tool spec is a worse default than none — the model
-   * has to guess which to call, and pays for both descriptions to find out.
-   * Setting it explicitly pins the answer in both directions: `true` keeps
-   * ours whatever else is loaded, `false` is off regardless. See
-   * `resolveWorkflowCollisions` in index.ts.
-   *
-   * Read once at extension init, before registration, so flipping it in
-   * `/agents → Settings` takes effect on the next pi session — the same
-   * contract `schedulingEnabled` has, and for the same reason: a tool spec is
-   * fixed once pi has it.
-   */
-  workflowsEnabled?: boolean;
-  /**
    * Hard ceiling on nested subagent delegation, counted from the main session:
    * main = 0, its subagents = 1, their children = 2. Defaults to `2`; `0` or `1`
    * disables nesting project-wide. Read when a subagent session is built, so a
@@ -326,7 +305,6 @@ export interface SettingsAppliers {
   setWidgetMode: (mode: WidgetMode) => void;
   setOutputTranscript: (b: boolean) => void;
   setWorktreeIsolation: (b: boolean) => void;
-  setWorkflowsEnabled: (b: boolean) => void;
   setMaxSubagentDepth: (n: number) => void;
   setFallbackSubagent: (v: string | undefined) => void;
   setReportUsage: (b: boolean) => void;
@@ -351,6 +329,12 @@ const MAX_CONCURRENT_CEILING = 1024;
 const MAX_TURNS_CEILING = 10_000;
 const GRACE_TURNS_CEILING = 1_000;
 const SUBAGENT_DEPTH_CEILING = 16;
+const SETTING_KEYS = new Set<keyof SubagentsSettings>([
+  "maxConcurrent", "maxConcurrentForeground", "defaultMaxTurns", "graceTurns", "defaultJoinMode",
+  "backgroundByDefault", "schedulingEnabled", "scopeModels", "strictAgentFiles", "disableDefaultAgents",
+  "toolDescriptionMode", "fleetView", "agentMentions", "rememberAgents", "widgetMode", "outputTranscript",
+  "worktreeIsolation", "maxSubagentDepth", "fallbackSubagent", "reportUsage", "showCost", "showModel", "viewerMarkdown",
+]);
 
 /** Drop fields that don't match the expected shape. Silent — garbage becomes absent. */
 function sanitize(raw: unknown): SubagentsSettings {
@@ -449,9 +433,6 @@ function sanitize(raw: unknown): SubagentsSettings {
   if (typeof r.viewerMarkdown === "string" && VALID_VIEWER_MARKDOWN_MODES.has(r.viewerMarkdown)) {
     out.viewerMarkdown = r.viewerMarkdown as ViewerMarkdownMode;
   }
-  if (typeof r.workflowsEnabled === "boolean") {
-    out.workflowsEnabled = r.workflowsEnabled;
-  }
   if (r.fallbackSubagent === false) {
     // The only non-string spelling worth accepting: a boolean would otherwise be
     // dropped, silently leaving the PERMISSIVE default in place. Every string is
@@ -502,8 +483,23 @@ export function loadSettings(cwd: string = desktopCwd()): SubagentsSettings {
 export function saveSettings(s: SubagentsSettings, cwd: string = desktopCwd()): boolean {
   const path = projectPath(cwd);
   try {
+    const original = existsSync(path) ? readFileSync(path, "utf-8") : undefined;
+    const document: Record<string, unknown> = original === undefined ? {} : JSON.parse(original);
+    if (!document || typeof document !== "object" || Array.isArray(document)) return false;
+    const supported = sanitize(s);
+    for (const key of Object.keys(s) as (keyof SubagentsSettings)[]) {
+      if (!SETTING_KEYS.has(key)) continue;
+      if (s[key] === undefined) {
+        delete document[key];
+      } else if (Object.hasOwn(supported, key)) {
+        document[key] = supported[key];
+      }
+    }
+    const serialized = JSON.stringify(document, null, 2);
+    if (original !== undefined && JSON.stringify(JSON.parse(original)) === JSON.stringify(document)) return true;
+    if (original === undefined && Object.keys(document).length === 0) return true;
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify(s, null, 2), "utf-8");
+    writeFileSync(path, serialized, "utf-8");
     return true;
   } catch {
     return false;
@@ -537,7 +533,6 @@ export function applySettings(s: SubagentsSettings, appliers: SettingsAppliers):
   if (typeof s.showCost === "boolean") appliers.setShowCost(s.showCost);
   if (typeof s.showModel === "boolean") appliers.setShowModel(s.showModel);
   if (s.viewerMarkdown) appliers.setViewerMarkdown(s.viewerMarkdown);
-  if (typeof s.workflowsEnabled === "boolean") appliers.setWorkflowsEnabled(s.workflowsEnabled);
 }
 
 /**
@@ -570,19 +565,21 @@ export function applyAndEmitLoaded(
   return settings;
 }
 
-/**
- * Persist a settings snapshot, emit the `subagents:settings_changed` event
- * (regardless of persist outcome so listeners see the in-memory change), and
- * return the toast the UI should display. Event payload carries the `persisted`
- * flag so listeners can react to write failures.
- */
+/** Compare complete runtime snapshots, retaining explicit undefined deletions. */
+export function settingsChanges(previous: SubagentsSettings, current: SubagentsSettings): SubagentsSettings {
+  return Object.fromEntries([...SETTING_KEYS].filter(key => previous[key] !== current[key])
+    .map(key => [key, current[key]])) as SubagentsSettings;
+}
+
+/** Persist changed fields while emitting the complete runtime settings snapshot. */
 export function saveAndEmitChanged(
   snapshot: SubagentsSettings,
   successMsg: string,
   emit: SettingsEmit,
   cwd: string = desktopCwd(),
+  previous?: SubagentsSettings,
 ): { message: string; level: "info" | "warning" } {
-  const persisted = saveSettings(snapshot, cwd);
+  const persisted = saveSettings(previous === undefined ? snapshot : settingsChanges(previous, snapshot), cwd);
   emit("subagents:settings_changed", { settings: snapshot, persisted });
   return persistToastFor(successMsg, persisted);
 }

@@ -2280,7 +2280,7 @@ export async function startRpcSession(
     const policy = subagentResources?.policy;
     const toolScopeGuard = policy ? createToolScopeGuard() : undefined;
     let toolsOption: string[] | undefined = policy
-      ? policy.extensions === false ? [...policy.tools, ...(policy.allowedSubagents !== false && policy.depth < policy.maxSubagentDepth ? [...SUBAGENT_CONTROL_TOOL_NAMES, "SubagentWorkflow"] : [])].filter(name => !policy.disallowedTools?.includes(name)) : undefined
+      ? policy.extensions === false ? [...policy.tools, ...(policy.allowedSubagents !== false && policy.depth < policy.maxSubagentDepth ? [...SUBAGENT_CONTROL_TOOL_NAMES] : [])].filter(name => !policy.disallowedTools?.includes(name)) : undefined
       : subagentResources?.tools;
     if (!subagentResources && selectedToolNames !== undefined) {
       // toolNames === [] -> "all off" (an empty allow-list disables every tool).
@@ -2406,8 +2406,8 @@ export async function startRpcSession(
       ...(toolsOption !== undefined ? { tools: toolsOption } : {}),
       ...(subagentResources ? { excludeTools: policy
         ? [...BUILTIN_TOOL_NAMES.filter(name => !policy.tools.includes(name)), ...(policy.disallowedTools ?? []),
-          ...(policy.allowedSubagents === false || policy.depth >= policy.maxSubagentDepth ? [...SUBAGENT_CONTROL_TOOL_NAMES, "SubagentWorkflow"] : [])]
-        : [...SUBAGENT_CONTROL_TOOL_NAMES, "SubagentWorkflow"] } : {}),
+          ...(policy.allowedSubagents === false || policy.depth >= policy.maxSubagentDepth ? [...SUBAGENT_CONTROL_TOOL_NAMES] : [])]
+        : [...SUBAGENT_CONTROL_TOOL_NAMES] } : {}),
     });
 
     const persistedPreferences = await persistExplicitStartupPreferences(
@@ -2454,7 +2454,7 @@ export async function startRpcSession(
         if (renarrowRestoredTools) { renarrowRestoredTools(); return; }
         const selectors = parseExtSelectors(policy.extSelectors ?? []);
         const readmitToolNames = new Set(inner.getAllTools().map(tool => tool.name).filter(name =>
-          [...SUBAGENT_CONTROL_TOOL_NAMES, "SubagentWorkflow"].includes(name as typeof SUBAGENT_CONTROL_TOOL_NAMES[number]) && !policy.disallowedTools?.includes(name)));
+          SUBAGENT_CONTROL_TOOL_NAMES.includes(name as typeof SUBAGENT_CONTROL_TOOL_NAMES[number]) && !policy.disallowedTools?.includes(name)));
         renarrowRestoredTools = installExtensionToolScope(inner, { loader: inner.resourceLoader as import("@earendil-works/pi-coding-agent").DefaultResourceLoader,
           toolNames: policy.tools, disallowedSet: new Set(policy.disallowedTools), ...selectors, readmitToolNames,
           guard: toolScopeGuard, defaultToolNames: () => settingsManager.getDefaultTools() });

@@ -27,7 +27,7 @@ test.after(async () => {
   await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   await rm(bundleDir, { recursive: true, force: true, maxRetries: 5 });
 });
-const names = ["Agent", "get_subagent_result", "steer_subagent", "subagent_tasks", "SubagentWorkflow"];
+const names = ["Agent", "get_subagent_result", "steer_subagent", "subagent_tasks"];
 const settingsPath = join(dir, ".pi", "subagents.json");
 const policy = extra => ({ tools: [], extensions: true, skills: true, allowedSubagents: "all", depth: 2, maxSubagentDepth: 4, configCwd: dir, ...extra });
 const request = () => ({ context: { messages: [], tools: [] } });
@@ -139,12 +139,11 @@ test("depth cap and allowed false return empty tools with working original insta
   }
 });
 
-test("allowlist blocks Agent and real workflow without spawning, and disallowed filters only capability", async () => {
+test("allowlist blocks Agent without spawning; workflow stays absent and disallowed filters only capability", async () => {
   const denied = await setup({ allowedSubagents: ["scout"] }); const calls = captureSpawns(denied.manager);
   try {
     assert.equal((await invoke(denied.tools, "Agent", spawn())).isError, true);
-    const result = await invoke(denied.tools, "SubagentWorkflow", { script: "export const meta={name:'restored-fixture',description:'Local'}; return await agent('local',{agentType:'fixture'});" });
-    assert.match(result.content[0].text, /not allowed/); assert.equal(calls.length, 0);
+    assert.equal(denied.tools.some(t => t.name === "SubagentWorkflow"), false); assert.equal(calls.length, 0);
   } finally { await denied.emit("session_shutdown"); }
   for (const disallowedTools of [["Agent", "SubagentWorkflow"], names]) {
     const f = await setup({ disallowedTools }); const s = session(), original = s.agent.prepareRequest;
@@ -154,10 +153,10 @@ test("allowlist blocks Agent and real workflow without spawning, and disallowed 
   }
 });
 
-test("workflow switch removes only workflow; shutdown aborts children and awaits manager cleanup", async () => {
+test("legacy workflow setting cannot restore tools; shutdown aborts children and awaits manager cleanup", async () => {
   const started = Promise.withResolvers(), cleanup = Promise.withResolvers();
-  const f = await setup({}, { workflowsEnabled: false }, { async shutdownChild(child) { assert.equal(child.fixtureChild, true); started.resolve(); await cleanup.promise; } });
-  assert.deepEqual(f.tools.map(t => t.name), names.slice(0, 4));
+  const f = await setup({}, { workflowsEnabled: true }, { async shutdownChild(child) { assert.equal(child.fixtureChild, true); started.resolve(); await cleanup.promise; } });
+  assert.deepEqual(f.tools.map(t => t.name), names);
   const calls = captureSpawns(f.manager), s = session(), original = s.agent.prepareRequest; f.tools.install(s);
   await invoke(f.tools, "Agent", spawn()); assert.equal(calls.length, 1);
   const child = f.manager.getRecord("fixture-child-1"); child.session = { fixtureChild: true };

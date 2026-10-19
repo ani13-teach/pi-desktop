@@ -116,6 +116,9 @@ test("New restores the draft after session navigation and workspace auto-restore
         const sessionHookMountedRef = { current: true };
         const runtimeActiveRef = { current: !isNew };
         const runtimeActivityRevisionRef = { current: 0 };
+        const contextGenerationRef = { current: 0 };
+        const historyRequestRef = { current: null };
+        const appliedHistoryCursorsRef = { current: new Set() };
         const newSessionPromotedRef = { current: false };
         ${hookSource.slice(cleanupStart, cleanupEnd)}
       })`), context);

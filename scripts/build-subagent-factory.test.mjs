@@ -14,7 +14,7 @@ const src = fileURLToPath(new URL("../builtin/pi-subagents/src/", import.meta.ur
 const entryPoint = join(dir, "fixture.ts");
 await writeFile(entryPoint, [
   `export { default } from ${JSON.stringify(join(src, "index.ts"))};`,
-  ...["index", "desktop-host", "agent-types", "agent-runner", "agent-manager", "settings"].map(name =>
+  ...["index", "desktop-host", "agent-types", "agent-runner", "agent-manager", "settings", "agent-guidance"].map(name =>
     `export * from ${JSON.stringify(join(src, `${name}.ts`))};`),
   'export const fixtureUrl = import.meta.url;',
 ].join("\n"));
@@ -140,6 +140,35 @@ function assertParentSubscriptions(manager, signal, count, message) {
   assert.equal(getEventListeners(signal, "abort").length, count, message);
   assert.equal(manager.parentSignalReleases.size, count, message);
 }
+
+test("nested children bypass both saturated top-level pools without taking handles", async () => {
+  const native = namespace.createSubagentModule(), runtime = api();
+  const manager = new native.AgentManager(undefined, 1);
+  manager.setMaxConcurrentForeground(1);
+  manager.runningBackground = 1; manager.runningForeground = 1;
+  const started = [];
+  manager.startAgent = async (_id, record) => {
+    record.status = "running";
+    record.promise = Promise.resolve("fixture");
+    started.push(record);
+  };
+  try {
+    for (const options of [{ isBackground: true }, { isBackground: false, blocking: true }]) {
+      const id = manager.spawn(runtime.pi, runtime.ctx, "work", "nested", { description: "nested", parentAgentId: "owner", ...options });
+      await manager.awaitStartup(id);
+      const record = manager.getRecord(id);
+      assert.equal(record.status, "running"); assert.equal(record.handle, undefined);
+      assert.equal(native.isTopLevelAgent(record), false); assert.equal(manager.poolFor(record), undefined);
+    }
+    assert.equal(started.length, 2); assert.equal(manager.queue.length, 0);
+    assert.equal(manager.runningBackground, 1); assert.equal(manager.runningForeground, 1);
+    for (const options of [{ isBackground: true }, { isBackground: false, blocking: true }]) {
+      const id = manager.spawn(runtime.pi, runtime.ctx, "work", "top-level", { description: "top-level", ...options });
+      assert.equal(manager.getRecord(id).status, "queued");
+    }
+    assert.equal(manager.queue.length, 2); assert.equal(started.length, 2);
+  } finally { await manager.dispose(); }
+});
 
 test("compiled manager releases queued subscriptions after repeated startup and normal completion", async () => {
   const fixture = controlledQueueManager();
@@ -280,33 +309,81 @@ test("scheduler activity ignores disabled/invalid/history jobs and includes arme
   await rm(join(process.env.PI_CODING_AGENT_DIR, "subagents.json"));
 });
 
-test("workflow workers and held notifications are activity, completed workflow history is idle", async () => {
-  const native = namespace.createSubagentModule(); const runtime = api();
-  const manager = activate(native, runtime);
-  await runtime.emit("session_start");
-  const tool = runtime.tools.find(tool => tool.name === "SubagentWorkflow");
-  assert.ok(tool);
-  const quick = 'export const meta = { name: "quick", description: "quick" }; return "done";';
-  await tool.execute("quick", { script: quick }, undefined, undefined, runtime.ctx);
-  assert.equal(manager.hasRunning(), false);
-  assert.equal(native.hasActiveWork(), true, "worker-only workflow must protect the host session");
-  // Poll the worker settling, not RSS or Node's private ESM cache.
-  const deadline = Date.now() + 5000;
-  while (!runtime.messages.length && Date.now() < deadline) {
-    assert.equal(native.hasActiveWork(), true, "notification remains active until delivered");
-    await new Promise(resolve => setTimeout(resolve, 10));
+test("root never registers workflow tools or startup flags, even with legacy config", async () => {
+  const settings = join(process.env.PI_CODING_AGENT_DIR, "subagents.json");
+  for (const workflowsEnabled of [undefined, false, true]) {
+    await writeFile(settings, JSON.stringify({ workflowsEnabled }));
+    const native = namespace.createSubagentModule(), runtime = api();
+    const flags = [], renderers = new Map();
+    runtime.pi.registerFlag = (name) => flags.push(name);
+    runtime.pi.getFlag = () => { assert.fail("Removed startup flag must never be read"); };
+    runtime.pi.registerEntryRenderer = (name, renderer) => renderers.set(name, renderer);
+    const manager = activate(native, runtime);
+    try {
+      await runtime.emit("session_start");
+      assert.deepEqual(runtime.tools.map(tool => tool.name), ["Agent", "get_subagent_result", "subagent_tasks", "steer_subagent"]);
+      assert.deepEqual(flags, []);
+      assert.equal(native.hasActiveWork(), false);
+      assert.equal(manager.hasRunning(), false);
+      assert.deepEqual(runtime.messages, []);
+      const data = { name: "historic", status: "completed", progress: [{ type: "workflow_log", message: "old result" }] };
+      const component = renderers.get("subagents:workflow")({ data });
+      assert.ok(component);
+      const rendered = component.render(120).join("\n");
+      assert.match(rendered, /historic/); assert.match(rendered, /old result/);
+    } finally {
+      await runtime.emit("session_shutdown"); native.configureDesktopHost(undefined);
+    }
+    assert.equal(native.hasActiveWork(), false); assert.equal(runtime.listeners.size, 0);
   }
-  assert.equal(runtime.messages.length, 1);
-  assert.equal(native.hasActiveWork(), false, "historical workflow is not activity");
-  const held = 'export const meta = { name: "held", description: "held" }; await new Promise(() => {});';
-  await tool.execute("held", { script: held }, undefined, undefined, runtime.ctx);
-  assert.equal(native.hasActiveWork(), true);
-  await runtime.emit("session_shutdown");
-  assert.equal(native.hasActiveWork(), false);
-  await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(runtime.messages.length, 1, "late completion cannot enqueue a post-shutdown nudge");
-  assert.equal(runtime.listeners.size, 0);
-  native.configureDesktopHost(undefined);
+  await rm(settings);
+});
+
+test("full/compact guides precede API prose and custom placeholders never rewrite user text", async () => {
+  const settings = join(process.env.PI_CODING_AGENT_DIR, "subagents.json");
+  const customPath = join(process.env.PI_CODING_AGENT_DIR, "agent-tool-description.md");
+  const template = "USER GUIDE\n{{roleGuide}}\nSTRATEGY\n{{orchestrationGuidelines}}";
+  try {
+    for (const toolDescriptionMode of ["full", "compact", "custom"]) {
+      await writeFile(settings, JSON.stringify({ toolDescriptionMode }));
+      if (toolDescriptionMode === "custom") await writeFile(customPath, template);
+      const native = namespace.createSubagentModule(), runtime = api();
+      activate(native, runtime);
+      try {
+        const tool = runtime.tools.find(tool => tool.name === "Agent");
+        const guide = native.renderRoleGuide(native.getAvailableTypes(), toolDescriptionMode === "compact");
+        assert.ok(tool.description.startsWith(toolDescriptionMode === "custom" ? "USER GUIDE\n" + guide : guide + "\n\nLaunch"));
+        for (const line of native.ORCHESTRATION_GUIDELINES) assert.ok(tool.promptGuidelines.includes(line));
+        assert.doesNotMatch(tool.parameters.properties.max_turns.description, /Omit for unlimited/);
+        if (toolDescriptionMode === "custom") {
+          assert.ok(tool.description.includes(native.ORCHESTRATION_GUIDELINES.join("\n")));
+          assert.equal(await readFile(customPath, "utf8"), template);
+        } else {
+          assert.doesNotMatch(tool.description, /same name as a default agent overrides it/);
+        }
+      } finally { await runtime.emit("session_shutdown"); native.configureDesktopHost(undefined); }
+    }
+  } finally { await rm(settings, { force: true }); await rm(customPath, { force: true }); }
+});
+
+test("custom text without placeholders still receives role selection guidelines without rewriting the file", async () => {
+  const settings = join(process.env.PI_CODING_AGENT_DIR, "subagents.json");
+  const path = join(process.env.PI_CODING_AGENT_DIR, "agent-tool-description.md");
+  const text = "UNCHANGED USER TOOL DESCRIPTION";
+  await writeFile(settings, JSON.stringify({ toolDescriptionMode: "custom" }));
+  await writeFile(path, text);
+  const native = namespace.createSubagentModule(), runtime = api();
+  activate(native, runtime);
+  try {
+    const tool = runtime.tools.find(tool => tool.name === "Agent");
+    assert.equal(tool.description, text);
+    const guide = native.renderRoleGuide(native.getAvailableTypes(), true);
+    assert.ok(tool.promptGuidelines.includes(guide));
+    assert.equal(await readFile(path, "utf8"), text);
+  } finally {
+    await runtime.emit("session_shutdown"); native.configureDesktopHost(undefined);
+    await rm(settings, { force: true }); await rm(path, { force: true });
+  }
 });
 
 test("31 create/discard operations reuse a stable namespace: GC heap diagnostic, not RSS assertion", async (t) => {

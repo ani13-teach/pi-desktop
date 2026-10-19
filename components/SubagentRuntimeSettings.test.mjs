@@ -111,17 +111,16 @@ test("runtime footer is a sibling of the scrolling content and restoring inherit
   assert.match(css, /\.agents-runtime-footer \{ flex-shrink: 0/);
 });
 
-test("schema drives exactly the 18 requested fields and inheritance keeps zero/false", () => {
-  assert.equal(fields.length, 18);
-  assert.equal(new Set(fields.map((field) => field.key)).size, 18);
+test("schema drives exactly the 17 active fields and inheritance keeps zero/false", () => {
+  assert.equal(fields.length, 17);
+  assert.equal(new Set(fields.map((field) => field.key)).size, 17);
   assert.deepEqual(buildRuntimePatch(response(), {}), { patch: {}, errors: {} });
   const data = response("project", { maxConcurrentForeground: 0, reportUsage: false }, { maxConcurrentForeground: 8 });
   assert.deepEqual(runtimeInheritedValue(data, "maxConcurrentForeground"), { value: 0, source: "global" });
-  assert.deepEqual(runtimeFieldState(data, { maxConcurrentForeground: null }, "maxConcurrentForeground"), { local: null, source: "global", value: 0, automatic: false });
+  assert.deepEqual(runtimeFieldState(data, { maxConcurrentForeground: null }, "maxConcurrentForeground"), { local: null, source: "global", value: 0 });
   assert.equal(runtimeFieldState(data, {}, "reportUsage").value, false);
   assert.deepEqual(runtimeInheritedValue(response("global", {}, {}, { legacyMaxConcurrent: 7 }), "maxConcurrent"), { value: 7, source: "legacy" });
-  assert.equal(runtimeFieldState(response(), {}, "workflowsEnabled").automatic, true);
-  assert.equal(runtimeFieldState(response("project", { workflowsEnabled: true }), {}, "workflowsEnabled").automatic, false);
+  assert.equal(fields.some((field) => field.key === "workflowsEnabled"), false);
 });
 
 test("drafts save only changed layer keys, retain explicit zero and false, and undo edits", () => {
@@ -310,7 +309,7 @@ test("source uses the shared fill layout/footer, mobile columns and cancellation
 
 test("all three locales contain every runtime field, hint and shared UI key", async () => {
   const expected = new Set([...source.matchAll(/t\("(agents\.runtime\.[^"]+)"/g)].map((match) => match[1]));
-  for (const key of ["save", "saving", "saved", "reloadHint", "automatic", "value", "source", "scope.global", "scope.project", "source.global", "source.project", "source.legacy", "source.default", "validation.number", "validation.text", "validation.select", "validation.boolean"]) expected.add(`agents.runtime.${key}`);
+  for (const key of ["save", "saving", "saved", "reloadHint", "value", "source", "scope.global", "scope.project", "source.global", "source.project", "source.legacy", "source.default", "validation.number", "validation.text", "validation.select", "validation.boolean"]) expected.add(`agents.runtime.${key}`);
   for (const field of fields) {
     expected.add(`agents.runtime.field.${field.key}`);
     expected.add(`agents.runtime.hint.${field.key}`);

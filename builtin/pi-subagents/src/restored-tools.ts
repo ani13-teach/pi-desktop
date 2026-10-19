@@ -53,7 +53,6 @@ export function createRestoredSubagentTools(
     maxSubagentDepth: policy.maxSubagentDepth,
     allowedSubagents: policy.allowedSubagents,
     configCwd: policy.configCwd,
-    workflowsEnabled: settings.workflowsEnabled !== false,
   });
   const disallowed = new Set(policy.disallowedTools);
   // Array.filter drops install/dispose. Preserve their original identities and

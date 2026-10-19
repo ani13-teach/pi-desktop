@@ -85,8 +85,7 @@ export function runtimeFieldState(data: SubagentRuntimeSettingsResponse, draft: 
   const inherited = runtimeInheritedValue(data, key);
   const source: RuntimeSource = local === null ? inherited.source : data.scope;
   const value = local === null ? inherited.value : local;
-  const automatic = key === "workflowsEnabled" && local === null && inherited.source === "default";
-  return { local, source, value, automatic };
+  return { local, source, value };
 }
 
 /** These request helpers are shared by the component and its executable tests. */
@@ -254,7 +253,7 @@ export function SubagentRuntimeSettings({ cwd, onSaved }: { cwd: string; onSaved
               <input id={id} aria-label={label} aria-describedby={`${id}-hint ${id}-source${error ? ` ${id}-error` : ""}`} aria-invalid={Boolean(error)} type="text" inputMode={field.type === "number" ? "numeric" : undefined} value={state.local ?? ""} placeholder={displayValue(runtimeInheritedValue(data, field.key).value)} disabled={disabled} style={controlStyle} onChange={(event) => update(field.key, event.target.value)} />
             )}
             <div className="agents-runtime-field-source">
-              <span id={`${id}-source`} style={hintStyle}>{t("agents.runtime.source", { source: t(`agents.runtime.source.${state.source}`) })} · {state.automatic ? t("agents.runtime.automatic") : t("agents.runtime.value", { value: displayValue(state.value) })}</span>
+              <span id={`${id}-source`} style={hintStyle}>{t("agents.runtime.source", { source: t(`agents.runtime.source.${state.source}`) })} · {t("agents.runtime.value", { value: displayValue(state.value) })}</span>
               <ConfigButton size="small" variant="ghost" disabled={disabled || state.local === null} aria-label={t("agents.runtime.inheritField", { field: label })} onClick={() => update(field.key, null)}>{t("agents.runtime.restoreInheritance")}</ConfigButton>
             </div>
             <p id={`${id}-hint`} style={{ ...hintStyle, marginTop: 5 }}>{t(`agents.runtime.hint.${field.key}`)}</p>

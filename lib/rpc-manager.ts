@@ -6,8 +6,8 @@ import { randomUUID } from "crypto";
 import { existsSync, realpathSync, writeFileSync } from "fs";
 import { resolve } from "path";
 import { createDesktopSessionExtensions, applyDesktopSessionExtensionPolicy, createAgentExtensionPolicy } from "./desktop-session-extensions";
-import { createToolScopeGuard, installExtensionToolScope, isToolInSessionScope, parseExtSelectors, parseExtensionsSpec } from "../builtin/pi-subagents/src/resource-policy";
-import { BUILTIN_TOOL_NAMES } from "../builtin/pi-subagents/src/agent-types";
+import { createToolScopeGuard, installExtensionToolScope, isToolInSessionScope, parseExtSelectors, parseExtensionsSpec } from "./subagent-core/resource-policy";
+import { BUILTIN_TOOL_NAMES } from "./subagent-core/agent-types";
 import { validateAgentImages } from "./image-attachments";
 import { invalidateModelsCache } from "./models-cache";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
@@ -34,6 +34,7 @@ import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCust
 import { nativeSubagentToolNames, SUBAGENT_DISPLAY_META_TYPE } from "./subagent-display";
 import {
   createSubagentExtension,
+  registerSubagentPluginHost,
   filteredSubagentLoaderOptions,
   getNativeSubagentRun,
   steerNativeSubagent,
@@ -2305,11 +2306,15 @@ export async function startRpcSession(
         ? undefined
         : projectTrustReloadOptions(configCwd, agentDir);
     const settingsManager = SettingsManager.create(configCwd, agentDir);
+    const eventBus = createEventBus();
+    if (!chatOnly || (policy && policy.allowedSubagents !== false && policy.depth < policy.maxSubagentDepth)) {
+      registerSubagentPluginHost(eventBus, sessionCwd, SUBAGENT_HOST_DEPENDENCIES, policy);
+    }
     const resourceLoaderOptions: ConstructorParameters<typeof FilteredResourceLoader>[0] = {
         cwd: configCwd,
         agentDir,
         settingsManager,
-        eventBus: createEventBus(),
+        eventBus,
         ...(subagentResources
         ? {
             noExtensions: !subagentResources.loadExtensions,

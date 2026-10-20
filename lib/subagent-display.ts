@@ -10,10 +10,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const pluginToolSources = new Map<string, number>();
+
+/** Only a successfully attached Desktop provider may contribute tool provenance. */
+export function registerSubagentToolSource(path: string): () => void {
+  pluginToolSources.set(path, (pluginToolSources.get(path) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const remaining = (pluginToolSources.get(path) ?? 1) - 1;
+    if (remaining > 0) pluginToolSources.set(path, remaining);
+    else pluginToolSources.delete(path);
+  };
+}
+
 /** Live provenance comes from the SDK registry, never just a tool's name. */
 export function nativeSubagentToolNames(tools: readonly { name: string; sourceInfo?: unknown }[]): string[] {
   return tools.filter((tool) => ACTIVE_SUBAGENT_TOOLS.has(tool.name)
-    && isRecord(tool.sourceInfo) && tool.sourceInfo.path === "<inline:pi-subagents>")
+    && isRecord(tool.sourceInfo) && typeof tool.sourceInfo.path === "string"
+    && (tool.sourceInfo.path === "<inline:pi-subagents>" || pluginToolSources.has(tool.sourceInfo.path)))
     .map((tool) => tool.name);
 }
 

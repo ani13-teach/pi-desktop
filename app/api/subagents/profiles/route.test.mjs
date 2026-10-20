@@ -17,11 +17,11 @@ const jiti = createJiti(import.meta.url, {
 });
 const { GET, PUT, PATCH, DELETE } = await jiti.import("./route.ts");
 const { allowFileRoot } = await jiti.import("../../../../lib/file-access.ts");
-const { loadCustomAgents } = await jiti.import("../../../../builtin/pi-subagents/src/custom-agents.ts");
-const { builtinDeletionPath } = await jiti.import("../../../../builtin/pi-subagents/src/builtin-agents.ts");
+const { loadCustomAgents } = await jiti.import("../../../../lib/subagent-core/custom-agents.ts");
+const { builtinDeletionPath } = await jiti.import("../../../../lib/subagent-core/builtin-agents.ts");
 const { resolveSubagentProfile } = await jiti.import("../../../../lib/subagents.ts");
-const { buildAgentRegistry } = await jiti.import("../../../../builtin/pi-subagents/src/agent-types.ts");
-const { loadBuiltinAgents } = await jiti.import("../../../../builtin/pi-subagents/src/builtin-agents.ts");
+const { buildAgentRegistry } = await jiti.import("../../../../lib/subagent-core/agent-types.ts");
+const { loadBuiltinAgents } = await jiti.import("../../../../lib/subagent-core/builtin-agents.ts");
 
 after(async () => {
   if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;

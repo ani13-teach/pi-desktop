@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { loadSettings as loadNativeSettings } from "../builtin/pi-subagents/src/settings";
+import { loadSettings as loadNativeSettings } from "./subagent-core/settings";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { isPathWithinRoots } from "./path-security";
 import {

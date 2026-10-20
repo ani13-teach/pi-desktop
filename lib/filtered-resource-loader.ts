@@ -1,5 +1,5 @@
 import { createEventBus, DefaultResourceLoader, type ResourceLoader } from "@earendil-works/pi-coding-agent";
-import type { DefaultResourceLoaderOptions, ResourceLoaderReloadOptions } from "../builtin/pi-subagents/src/desktop-host";
+import type { DefaultResourceLoaderOptions, ResourceLoaderReloadOptions } from "./subagent-core/desktop-host";
 import { projectTrustReloadOptions } from "./project-trust";
 import { filteredSubagentLoaderOptions } from "./extension-loader-options";
 

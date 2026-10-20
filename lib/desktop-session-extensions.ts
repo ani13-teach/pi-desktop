@@ -4,7 +4,8 @@ import { createBuiltinAutomodeExtension, preferBuiltinAutomode, BUILTIN_AUTOMODE
 import { createBuiltinRpivTodoExtension, preferBuiltinRpivTodo } from "./rpiv-todo-builtin";
 import { createDesktopCodemodeExtension } from "./codemode";
 import { createProjectCommandBashExtension, preferUserBashExtension } from "./project-command-env";
-import { extensionCanonicalNames, parseExtensionsSpec } from "../builtin/pi-subagents/src/resource-policy";
+import { extensionCanonicalNames, parseExtensionsSpec } from "./subagent-core/resource-policy";
+import { readSubagentPluginManifest } from "./subagent-plugin-manifest";
 
 /** Root, child and resumed sessions receive the same ordinary capability providers.
  * Orchestration is registered separately because each session owns its own tasks.
@@ -33,7 +34,9 @@ export function applyDesktopSessionExtensionPolicy(
 ): LoadExtensionsResult {
   const preferred = preferBuiltinRpivTodo(preferBuiltinAutomode(preferUserBashExtension(loaded)));
   if (!policy) return preferred;
-  const guards = preferred.extensions.filter(entry => entry.path === BUILTIN_AUTOMODE_PATH || entry.path === TOOL_SCOPE_GUARD_PATH || ownerExtensionPaths.includes(entry.path));
+  const ownsSubagents = ownerExtensionPaths.includes("<inline:pi-subagents>");
+  const guards = preferred.extensions.filter(entry => entry.path === BUILTIN_AUTOMODE_PATH || entry.path === TOOL_SCOPE_GUARD_PATH || ownerExtensionPaths.includes(entry.path)
+    || (ownsSubagents && readSubagentPluginManifest(entry.path)?.protocolVersion === 1));
   const scoped = policy({ ...preferred, extensions: preferred.extensions.filter(entry => !guards.includes(entry)) });
   return { ...scoped, extensions: [...new Set([...scoped.extensions, ...guards])] };
 }

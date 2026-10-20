@@ -10,8 +10,8 @@
  *   redirected to the desktop shim.
  */
 import { build } from "esbuild";
-import { buildSubagentFactory } from "./build-subagent-factory.mjs";
-import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { cp, copyFile, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -94,16 +94,17 @@ await build({
   },
 });
 
-// The ESM URL is stable; each activation executes the bundled CJS graph in
-// its own collectible factory closure. Only read-only SDK namespaces are shared.
-await buildSubagentFactory({
-  outfile: join(root, "dist", "main", "pi-subagents.mjs"),
-});
-
-const subagentsOutput = join(root, "dist", "main", "pi-subagents");
+// Build the independently editable package; the backend never imports its graph.
+execFileSync(process.execPath, [join(root, "scripts", "sync-subagent-core.mjs"), "--check"], { cwd: root, stdio: "inherit" });
+const subagentsRoot = join(root, "local-plugins", "pi-subagents");
+execFileSync(process.execPath, [join(subagentsRoot, "scripts", "build.mjs")], { cwd: subagentsRoot, stdio: "inherit" });
+const subagentsOutput = join(root, "dist", "main", "local-plugins", "pi-subagents");
 await mkdir(subagentsOutput, { recursive: true });
-for (const name of ["LICENSE", "LOCAL-CHANGES.md", "package.json", "SOURCE.md", "DESKTOP-PATCHES.md", "SOURCE-MANIFEST.json"]) {
-  await copyFile(join(root, "builtin", "pi-subagents", name), join(subagentsOutput, name));
+for (const name of ["package.json", "extension.ts", "LICENSE", "src", "scripts", "dist"]) {
+  await cp(join(subagentsRoot, name), join(subagentsOutput, name), {
+    recursive: true,
+    filter: source => !source.slice(subagentsRoot.length + 1).split(/[/\\\\]/).some(part => part === "test" || part.startsWith(".tmp")),
+  });
 }
 
 // Retain the MIT notice for the embedded todo implementation in packaged apps.

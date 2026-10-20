@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -73,7 +73,7 @@ export default function(pi) {
     launchBackend = join(staged, "dist", "main", "backend.mjs");
     await copyFile(backend, launchBackend);
     await copyFile(join(dirname(backend), "desktop-extension-loader-fix.mjs"), join(dirname(launchBackend), "desktop-extension-loader-fix.mjs"));
-    await copyFile(join(installed, "resources", "app.asar.unpacked", "dist", "main", "pi-subagents.mjs"), join(dirname(launchBackend), "pi-subagents.mjs"));
+    await cp(join(dirname(backend), "local-plugins", "pi-subagents"), join(dirname(launchBackend), "local-plugins", "pi-subagents"), { recursive: true });
   }
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_WEB_IDLE_TIMEOUT_MS: "0" };
   delete env.PI_CODING_AGENT_SESSION_DIR;

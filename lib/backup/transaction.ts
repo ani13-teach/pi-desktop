@@ -4,6 +4,7 @@ import os from "node:os";
 import { randomUUID } from "node:crypto";
 import type { BackupDecision, BackupManifest, BackupResult, OperationOptions } from "./types.ts";
 import { MANAGED_DIR, IDENTITY_FILE } from "./snapshot-rules.ts";
+import { timeBackupPhase } from "./timing.ts";
 import { BACKUP_UI_RESOURCE_ID, validateBackupUiState, restoredBackupUiState } from "../../shared/backup-preferences.ts";
 import { allowedRelative, buildRestorePlan, validateRestoreManifest, type InternalPlan, type PlanOptions, type PlannedEntry } from "./restore-plan.ts";
 import { abort, checkParents, checkIdentity, copyPrivate, digest, durableWrite, fileState, maybeStat, permissions, protect, renameNoReplace, replaceJournal, restorePermissions, sameIdentity, syncDirectory, verifyParents, verifyPrivate, within, type FileState, type Identity, type Permissions } from "./platform.ts";
@@ -24,6 +25,9 @@ export async function ensurePrivateDirectory(dir: string) {
   await protect(dir, true);
 }
 async function save(dir: string, journal: Journal) {
+  return timeBackupPhase("journal.save", () => saveJournal(dir, journal));
+}
+async function saveJournal(dir: string, journal: Journal) {
   journal.sequence++;
   const body = JSON.stringify(journal), envelope = JSON.stringify({ hash: digest(body), body });
   const temp = path.join(dir, "journal-" + randomUUID() + ".tmp");

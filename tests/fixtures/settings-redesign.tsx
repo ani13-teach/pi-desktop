@@ -95,6 +95,7 @@ const bridge: BackupBridge = {
     fixture.code = false; fixture.shell = false; fixture.current.classifierModel = "Synthetic/alpha"; fixture.current.classifierFallbackModels = ["Synthetic/beta"];
     return {restored: 5, skipped: 0, deferred: 0, warnings: [], committed: true, runtimeVerified: true, rollbackId: "synthetic-before-restore"};
   },
+  async backupRetryExtensions() { return forbidden("backupRetryExtensions"); },
   async backupCancel() { fixture.bridgeCalls.push("cancel"); },
   onBackupProgress() { return () => {}; },
 };

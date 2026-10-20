@@ -15,10 +15,10 @@ const electron = path.join(root, "node_modules/electron/dist/electron.exe");
 // Only synthetic strings and promises cross this bridge. No backup implementation is imported.
 function installSyntheticBridge() {
   const state = {
-    calls: [], createRequests: [], restoreRequests: [], rollbackRequests: [],
+    calls: [], createRequests: [], restoreRequests: [], rollbackRequests: [], extensionRetryRequests: [],
     checkpoints: [{ id: "synthetic-earlier-checkpoint", createdAt: "2026-01-02T03:04:05.000Z" }],
     complete: true, createError: "", createWarnings: [], holdCreate: false, cancelCreate: false,
-    finishCreate: null, finishUnlock: null, finishRestore: null, finishRollback: null,
+    finishCreate: null, finishUnlock: null, finishRestore: null, finishRollback: null, finishExtensionRetry: null, extensionRetryError: "",
     restoreResult: { restored: 8, skipped: 1, deferred: 2, warnings: [], committed: true, rollbackId: "synthetic-restore-checkpoint" },
     rollbackResult: { restored: 8, skipped: 0, deferred: 0, warnings: [], committed: true, runtimeVerified: true },
     archiveName: "synthetic-only-" + "very-long-backup-filename-".repeat(12) + ".pibackup",
@@ -59,6 +59,13 @@ function installSyntheticBridge() {
       record("backupRollback", { id: options.id }); state.rollbackRequests.push(structuredClone(options)); state.lastOperation = options.operationId;
       await hold("finishRollback");
       return structuredClone(state.rollbackResult);
+    },
+    async backupRetryExtensions(options) {
+      record("backupRetryExtensions"); state.extensionRetryRequests.push(structuredClone(options)); state.lastOperation = options.operationId;
+      await hold("finishExtensionRetry");
+      if (state.extensionRetryError) throw new Error(state.extensionRetryError);
+      return { restored: 0, skipped: 0, deferred: 0, warnings: [], committed: true, extensionTaskId: "synthetic-extension-task",
+        extensions: [{ id: "failed-extension", name: "synthetic-missing-extension", status: "installed", retryable: false }] };
     },
     async backupCancel(options) { record("backupCancel", options); },
     onBackupProgress(listener) { record("onBackupProgress"); progressListener = listener; return () => { record("unsubscribeProgress"); progressListener = undefined; }; },
@@ -201,6 +208,22 @@ async function runElectron(config) {
     await check("取消请求后若实际已完成，显示真实结果和后续操作", "document.querySelector('.backup-result > p').textContent==='已恢复 3 项，保留 2 项，暂缓 1 项。' && !document.querySelector('.backup-result').textContent.includes('操作已取消') && ['尚未验证当前运行配置','1 项当前不可用','需要重新登录','需要重启应用'].every(s=>document.querySelector('.backup-result').textContent.includes(s))");
     await check("异常信息按需显示，不产生资源清单", "!!document.querySelector('.backup-result-details') && !document.querySelector('.backup-resource,.backup-mappings,input[type=checkbox]')");
     await act("document.querySelector('.backup-result-details summary').click()"); await scrollTo(".backup-result"); await geometry("恢复结果"); await shot("restore-result");
+    await act("window.__backupFixture.restoreResult={restored:3,skipped:2,deferred:1,warnings:[],committed:true,extensionTaskId:'synthetic-extension-task',extensions:[{id:'kept-extension',name:'synthetic-kept-extension',status:'skipped'},{id:'installed-extension',name:'synthetic-installed-extension',status:'installed'},{id:'failed-extension',name:'synthetic-missing-extension',status:'failed',retryable:true,message:'连接未完成'}]}");
+    await selectAndUnlock(); await click("合并导入"); await wait("typeof window.__backupFixture.finishRestore==='function'");
+    await act("window.__backupFixture.finishRestore()"); await wait("document.querySelector('.backup-extension-results[open]') && !document.querySelector('.backup-progress')");
+    await check("扩展逐项显示真实状态，仅失败项有重试", "document.querySelectorAll('.backup-extension-results li').length===3 && document.querySelectorAll('.backup-extension-results button').length===1 && document.querySelector('.backup-extension-results').textContent.includes('保留现有') && document.querySelector('.backup-extension-results').textContent.includes('已安装') && document.querySelector('.backup-extension-results button').getAttribute('aria-label')==='重试安装 synthetic-missing-extension'");
+    await scrollTo(".backup-extension-results"); await geometry("扩展结果宽屏"); await shot("extension-results-wide");
+    await resize(760,780); await geometry("扩展结果窄屏"); await shot("extension-results-narrow"); await resize(1080,780);
+    await act("window.__backupFixture.extensionRetryError='synthetic retry failure'"); await click("重试安装"); await wait("typeof window.__backupFixture.finishExtensionRetry==='function'");
+    await act("window.__backupFixture.emit('install',0,1)");
+    await check("重试过程保留原恢复结果并显示安装阶段", "document.querySelector('.backup-result > p').textContent==='已恢复 3 项，保留 2 项，暂缓 1 项。' && document.querySelectorAll('.backup-extension-results li').length===3 && document.querySelector('.backup-extension-results button').disabled && document.querySelector('.backup-progress p').textContent==='补齐缺少的扩展'");
+    await act("window.__backupFixture.finishExtensionRetry()"); await wait("document.querySelector('[role=alert]') && !document.querySelector('.backup-progress')");
+    await check("单项重试异常不清空已恢复结果或伪造成功", "document.querySelector('.backup-extension-results .is-failed').textContent==='安装失败' && !document.querySelector('.backup-extension-results button').disabled && document.querySelector('[role=alert]').textContent.includes('其他内容保持不变')");
+    await act("window.__backupFixture.extensionRetryError=''"); await click("重试安装"); await wait("typeof window.__backupFixture.finishExtensionRetry==='function'");
+    await act("window.__backupFixture.finishExtensionRetry()"); await wait("!document.querySelector('.backup-progress') && document.querySelectorAll('.backup-extension-results .is-installed').length===2");
+    await check("单项重试只提交任务和目标ID，不再发送密码路径来源", "window.__backupFixture.extensionRetryRequests.length===2 && window.__backupFixture.extensionRetryRequests.every(r=>Object.keys(r).sort().join(',')==='extensionIds,operationId,taskId' && r.taskId==='synthetic-extension-task' && r.extensionIds.length===1 && r.extensionIds[0]==='failed-extension')");
+    await check("重试成功保留原计数和其他扩展状态，只移除成功项重试按钮", "document.querySelector('.backup-result > p').textContent==='已恢复 3 项，保留 2 项，暂缓 1 项。' && document.querySelectorAll('.backup-extension-results .is-skipped').length===1 && !document.querySelector('.backup-extension-results button') && !document.querySelector('[role=alert]')");
+    await scrollTo(".backup-extension-results"); await shot("extension-retry-success");
     await act("window.__backupFixture.restoreResult={committed:true,warnings:[]}");
     await selectAndUnlock(); await click("合并导入"); await wait("typeof window.__backupFixture.finishRestore==='function'");
     await act("window.__backupFixture.finishRestore()"); await wait("document.querySelector('[role=alert]') && !document.querySelector('.backup-progress')");
@@ -213,7 +236,7 @@ async function runElectron(config) {
     await password(2,"fixture-restore-password"); await click("解锁并验证"); await wait("typeof window.__backupFixture.finishUnlock==='function'");
     await act("window.__unmountBackup();window.__backupFixture.finishUnlock()");
     await check("卸载只取消自有operation和token，并退订进度", "!document.querySelector('.backup-settings') && window.__backupFixture.calls.some(c=>c.method==='unsubscribeProgress') && window.__backupFixture.calls.filter(c=>c.method==='backupCancel' && c.operationId).length>=3 && window.__backupFixture.calls.filter(c=>c.method==='backupCancel' && c.token).length>=4");
-    await check("全程仅调用新备份UI的合成API", "window.__backupFixture.calls.every(c=>['backupCreate','backupListCheckpoints','backupInspect','backupRestore','backupRollback','backupCancel','onBackupProgress','unsubscribeProgress'].includes(c.method))");
+    await check("全程仅调用新备份UI的合成API", "window.__backupFixture.calls.every(c=>['backupCreate','backupListCheckpoints','backupInspect','backupRestore','backupRollback','backupRetryExtensions','backupCancel','onBackupProgress','unsubscribeProgress'].includes(c.method))");
     report.bridgeCalls=await evaluate("window.__backupFixture.calls");
     if(runtimeErrors.length) throw new Error(`Renderer errors: ${runtimeErrors.join('; ')}`);
     report.passed=true; console.log(`Backup UI: ${assertions.length}/${assertions.length} passed; ${screenshots.length} screenshots`);

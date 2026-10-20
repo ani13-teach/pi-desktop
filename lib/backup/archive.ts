@@ -1,3 +1,4 @@
+import { normalizeResourceExtension } from "../../shared/backup-extension-rules.ts";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt as scryptCb, type DecipherGCM } from "node:crypto";
 import { constants, promises as fs, type Stats } from "node:fs";
 import path from "node:path";
@@ -10,10 +11,13 @@ import { BACKUP_PREFERENCE_KEYS, BACKUP_UI_RESOURCE_ID, validateBackupUiState } 
 import { BACKUP_PATH_LIMITS, backupPathProblem } from "./paths.ts";
 import { IDENTITY_FILE, MANAGED_DIR, SNAPSHOT_FILES, UNAVAILABLE_DIR } from "./snapshot-rules.ts";
 import { UUID } from "./identities.ts";
+import { timeBackupPhase } from "./timing.ts";
 
 // Fixed, bounded v2 header: magic[8], N/r/p uint32 BE, salt[16], nonce[12].
 // One GCM stream: count frame, (entry frame + body)*, manifest frame, tag[16].
 export const ARCHIVE_LIMITS = Object.freeze({ file: 8 * 1024 ** 3, total: 16 * 1024 ** 3, entries: 100000, meta: 16384, manifest: 32 * 1024 ** 2, ...BACKUP_PATH_LIMITS });
+export const CHECKPOINT_MANIFEST_LIMIT = 128 * 1024 ** 2;
+const manifestLimit = (value: Record<string, unknown>) => Object.hasOwn(value, "checkpoint") ? CHECKPOINT_MANIFEST_LIMIT : ARCHIVE_LIMITS.manifest;
 const MAGIC = Buffer.from("PIDESK02"), LEGACY_MAGIC = Buffer.from("PIDESK01"), INVALID = "Invalid backup or password";
 const fold = (s: string) => s.normalize("NFC").toLowerCase();
 function fail(): never { throw new Error(INVALID); }
@@ -73,7 +77,7 @@ export function validateManifest(value: unknown, legacy = false): asserts value 
     !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value.createdAt) || !Number.isFinite(Date.parse(value.createdAt)) ||
     !Array.isArray(value.roots) || value.roots.length > ARCHIVE_LIMITS.entries || !Array.isArray(value.resources) || value.resources.length > ARCHIVE_LIMITS.entries ||
     !Array.isArray(value.entries) || value.entries.length > ARCHIVE_LIMITS.entries || !Array.isArray(value.warnings) || value.warnings.length > 10000 || value.warnings.some((s) => !text(s))) fail();
-  if (new Date(value.createdAt).toISOString() !== value.createdAt || Buffer.byteLength(JSON.stringify(value)) > ARCHIVE_LIMITS.manifest) fail();
+  if (new Date(value.createdAt).toISOString() !== value.createdAt || Buffer.byteLength(JSON.stringify(value)) > manifestLimit(value)) fail();
   if (value.formatVersion === 3) {
     fields(value.snapshot, ["ruleVersion", "complete", "categories"], ["platform", "counts"]);
     if (value.snapshot.counts !== undefined && (!object(value.snapshot.counts) || Object.entries(value.snapshot.counts).length > 100 || Object.entries(value.snapshot.counts).some(([key, count]) => !text(key, 64) || ["__proto__", "constructor", "prototype"].includes(key) || !Number.isSafeInteger(count) || (count as number) < 0 || (count as number) > 1000000))) fail();
@@ -81,7 +85,7 @@ export function validateManifest(value: unknown, legacy = false): asserts value 
       fields(value.snapshot.platform, ["os", "arch"]);
       if (!text(value.snapshot.platform.os, 32) || !text(value.snapshot.platform.arch, 32)) fail();
     }
-    if (value.snapshot.ruleVersion !== 1 || value.snapshot.complete !== true || !Array.isArray(value.snapshot.categories) || value.snapshot.categories.length > 100 || value.snapshot.categories.some(c => !text(c, 64)) || new Set(value.snapshot.categories).size !== value.snapshot.categories.length) fail();
+    if (![1,2].includes(value.snapshot.ruleVersion as number) || value.snapshot.complete !== true || !Array.isArray(value.snapshot.categories) || value.snapshot.categories.length > 100 || value.snapshot.categories.some(c => !text(c, 64)) || new Set(value.snapshot.categories).size !== value.snapshot.categories.length) fail();
   } else if (Object.hasOwn(value, "snapshot")) fail();
   const roots = new Map<string, BackupRoot>(), resources = new Map<string, BackupResource>();
   for (const r of value.roots) {
@@ -92,7 +96,12 @@ export function validateManifest(value: unknown, legacy = false): asserts value 
   if (["agent", "home", "ui"].some((kind) => [...roots.values()].filter((r) => r.kind === kind).length > 1)) fail();
   const resourcePaths = new Set<string>(), externalCounts = new Map<string, number>(), stableIds = new Set<string>();
   for (const r of value.resources) {
-    fields(r, ["id", "rootId", "relativePath", "label", "kind", "executable", "sensitive", "availability"], ["securityPolicy", "source", "version", "requiredRootIds", "stableId"]);
+    fields(r, ["id", "rootId", "relativePath", "label", "kind", "executable", "sensitive", "availability"], ["securityPolicy", "source", "version", "requiredRootIds", "stableId", "extension"]);
+    if (Object.hasOwn(r, "extension")) {
+      fields(r.extension, ["kind", "name", "source", "scope"], ["version"]);
+      if (!["npm", "git", "local"].includes(r.extension.kind as string) || !text(r.extension.name, 256) || !text(r.extension.source, 2048) || !text(r.extension.scope, 128) || r.extension.version !== undefined && !text(r.extension.version, 256)) fail();
+    }
+    if (Object.hasOwn(r, "extension") && !normalizeResourceExtension(r as BackupResource,value as unknown as BackupManifest) || (value as unknown as BackupManifest).snapshot?.ruleVersion===2 && r.kind==="package" && !Object.hasOwn(r,"extension")) fail();
     if (Object.hasOwn(r, "stableId")) {
       if (typeof r.stableId !== "string" || !UUID.test(r.stableId) || stableIds.has(r.stableId.toLowerCase())) fail();
       stableIds.add(r.stableId.toLowerCase());
@@ -277,14 +286,16 @@ async function safeStage(dir: string) {
  * Successful numeric stage files belong to the caller; failures remove only files created by this invocation.
  * The returned key is an operation-lifetime copy. The controller must zero it and bind reuse to archiveHash.
  */
-export async function readArchive(o: { archivePath: string; password?: string; key?: Buffer; stageDir?: string } & OperationOptions): Promise<BackupInspection & { key: Buffer }> {
+export async function readArchive(o: { archivePath: string; password?: string; key?: Buffer; stageDir?: string; allowCheckpointManifest?: boolean } & OperationOptions): Promise<BackupInspection & { key: Buffer }> {
   abort(o);
   if (o.key !== undefined ? !Buffer.isBuffer(o.key) || o.key.length !== 32 : typeof o.password !== "string" || !o.password) throw new Error("A password or 32-byte derived key is required");
   const file = await checkedOpen(o.archivePath), made: { path: string; dev: number; ino: number }[] = [];
   let reader: Reader | undefined, decipher: DecipherGCM | undefined, key: Buffer | undefined, success = false;
   try {
     const initial = await file.stat();
-    if (initial.size < 54 || initial.size > ARCHIVE_LIMITS.total + ARCHIVE_LIMITS.entries * (ARCHIVE_LIMITS.meta + 4) + ARCHIVE_LIMITS.manifest + 1024) fail();
+    // Only trusted internal callers may allocate a larger checkpoint tail; schema limits still apply after authentication.
+    const tailLimit = o.allowCheckpointManifest === true ? CHECKPOINT_MANIFEST_LIMIT : ARCHIVE_LIMITS.manifest;
+    if (initial.size < 54 || initial.size > ARCHIVE_LIMITS.total + ARCHIVE_LIMITS.entries * (ARCHIVE_LIMITS.meta + 4) + tailLimit + 1024) fail();
     const magic = await readAt(file, 0, 8), legacy = magic.equals(LEGACY_MAGIC); if (!legacy && !magic.equals(MAGIC)) fail();
     const headerSize = legacy ? 36 : 48, header = await readAt(file, 0, headerSize), tag = await readAt(file, initial.size - 16, 16);
     if (!legacy && (header.readUInt32BE(8) !== 16384 || header.readUInt32BE(12) !== 8 || header.readUInt32BE(16) !== 1)) fail();
@@ -347,7 +358,7 @@ export async function readArchive(o: { archivePath: string; password?: string; k
           (metadataBytes += Buffer.byteLength(JSON.stringify(e))) > ARCHIVE_LIMITS.manifest) fail(); seen.add(fold(e.path));
         if (await consume(e, i) !== e.sha256) fail(); actual.push(e); progress(o, stage ? "stage" : "verify", i + 1, start.count as number);
       }
-      const tail = await reader.json(ARCHIVE_LIMITS.manifest); await reader.end(); // Forces full GCM authentication before trusted validation/return.
+      const tail = await reader.json(tailLimit); await reader.end(); // Forces full GCM authentication before trusted validation/return.
       validateManifest(tail); manifest = tail;
       if (manifest.entries.length !== actual.length || actual.some((e, i) => !equalEntry(e, manifest.entries[i]))) fail();
     }
@@ -418,7 +429,7 @@ export async function writeArchive(o: { outputPath: string; password: string; co
   const entries: SourceEntry[] = o.collection.entries.map((e) => ({ ...e, data: e.data ? Buffer.from(e.data) : undefined }));
   if (entries.length !== manifest.entries.length || entries.some((e, i) => !equalEntry(e, manifest.entries[i]))) throw new Error("Scan collection does not match manifest");
   if (o.collection.preview.blockers.length) throw new Error("Backup scan has unresolved blockers");
-  const tail = frame(manifest, ARCHIVE_LIMITS.manifest);
+  const tail = frame(manifest, manifestLimit(manifest));
   const output = path.resolve(o.outputPath), parent = await fs.realpath(path.dirname(output));
   const destination = path.join(parent, path.basename(output));
   const parentIdentity = await checkParents(parent);
@@ -469,7 +480,7 @@ export async function writeArchive(o: { outputPath: string; password: string; co
       await put(tail); await out.writeFile(cipher.final()); await out.writeFile(cipher.getAuthTag()); await out.sync();
     } finally { cipher.destroy(); await out.close(); }
     try {
-      const verified = await readArchive({ archivePath: temp, key, signal: o.signal });
+      const verified = await timeBackupPhase("archive.self-check", () => readArchive({ archivePath: temp, key, signal: o.signal, allowCheckpointManifest: !!manifest.checkpoint }));
       verified.key.fill(0);
     } catch {
       abort(o);

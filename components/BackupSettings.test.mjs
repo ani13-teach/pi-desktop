@@ -9,10 +9,10 @@ import { build } from "esbuild";
 
 const source = readFileSync(new URL("./BackupSettings.tsx", import.meta.url), "utf8");
 const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-const compiled = await build({ stdin: { contents: source + '\nexport { validPassword, validResult }; export { I18nProvider } from "@/hooks/useI18n";', loader: "tsx", resolveDir: root + "/components" }, absWorkingDir: root, alias: { "@": root }, bundle: true, platform: "node", format: "cjs", external: ["react", "react-dom"], write: false, jsx: "automatic", logLevel: "silent" });
+const compiled = await build({ stdin: { contents: source + '\nexport { validPassword, validResult, mergeExtensionResults }; export { I18nProvider } from "@/hooks/useI18n";', loader: "tsx", resolveDir: root + "/components" }, absWorkingDir: root, alias: { "@": root }, bundle: true, platform: "node", format: "cjs", external: ["react", "react-dom"], write: false, jsx: "automatic", logLevel: "silent" });
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
-const { validPassword, validResult, BackupSettings, I18nProvider } = module.exports;
+const { validPassword, validResult, mergeExtensionResults, BackupSettings, I18nProvider } = module.exports;
 
 test("creation collects internally and sends only the two passwords and operation ID", () => {
   const create = source.slice(source.indexOf("const createBackup ="), source.indexOf("const selectArchive ="));
@@ -38,7 +38,7 @@ test("initial view has only creation fields and file selection, not risk or reso
 
 test("restore requires an authenticated preview and sends explicit full or merge mode, not password or decisions", () => {
   assert.ok(source.indexOf('kind: "select"') < source.indexOf('kind: "unlock"'));
-  const restore = source.slice(source.indexOf("const restoreBackup ="), source.indexOf("const rollbackBackup ="));
+  const restore = source.slice(source.indexOf("const restoreBackup ="), source.indexOf("const retryExtension ="));
   assert.match(restore, /inspection\.preview\.summary\?\.complete !== true/);
   assert.match(restore, /backupRestore\(\{ token: inspection.token, mode, operationId: operation.id, planFingerprint: inspection.preview.fingerprint \}\)/);
   assert.doesNotMatch(restore, /password:|decisions|configurationConsent/);
@@ -102,6 +102,36 @@ test("all active backup translations exist in each locale, including checkpoint/
   }
   assert.equal(backupMessages("zh-CN")["backup.restore"], "恢复备份");
   assert.equal(backupMessages("zh-CN")["backup.merge"], "合并导入");
+});
+
+test("extension responses validate identities and status before showing installation results", () => {
+  const complete = { restored: 4, skipped: 2, deferred: 1, warnings: [], committed: true };
+  const item = { id: "ext-1", name: "@scope/plugin", status: "failed", retryable: true };
+  assert.equal(validResult({ ...complete, extensionTaskId: "task-1", extensions: [item] }), true);
+  for (const extensions of [null, [null], [{ ...item, id: "" }], [{ ...item, name: 7 }], [{ ...item, status: "success" }], [{ ...item, retryable: "yes" }], [item, item]]) {
+    assert.equal(validResult({ ...complete, extensions }), false);
+  }
+  for (const extensionTaskId of [null, "", 7, "x".repeat(129)]) assert.equal(validResult({ ...complete, extensionTaskId }), false);
+});
+
+test("single extension retry preserves base restore counts and other extension outcomes", () => {
+  const previous = { restored: 8, skipped: 1, deferred: 2, warnings: ["base warning"], committed: true, rollbackId: "base-checkpoint", extensionTaskId: "task",
+    extensions: [{ id: "a", name: "existing", status: "skipped" }, { id: "b", name: "missing", status: "failed", retryable: true }] };
+  const updated = mergeExtensionResults(previous, { restored: 0, skipped: 0, deferred: 0, warnings: ["base warning"], runtimeVerified: true,
+    extensions: [{ id: "b", name: "missing", status: "installed", retryable: false }] });
+  assert.equal(updated.restored, 8);
+  assert.equal(updated.skipped, 1);
+  assert.equal(updated.deferred, 2);
+  assert.equal(updated.rollbackId, "base-checkpoint");
+  assert.equal(updated.extensionTaskId, "task");
+  assert.deepEqual(updated.extensions.map(item => item.status), ["skipped", "installed"]);
+  assert.deepEqual(updated.warnings, ["base warning"]);
+  assert.equal(previous.extensions[1].status, "failed");
+  const retry = source.slice(source.indexOf("const retryExtension ="), source.indexOf("const rollbackBackup ="));
+  assert.match(retry, /backupRetryExtensions\(\{ taskId: previous.details.extensionTaskId, extensionIds: \[id\], operationId: operation.id \}\)/);
+  assert.doesNotMatch(retry, /password:|source:|path:/);
+  assert.match(source, /if \(kind !== "retryExtensions"\) setResult\(null\)/);
+  assert.match(source, /aria-label=\{t\("backup.extensionRetryName"/);
 });
 
 test("component bundles for browser without Node filesystem", async () => {

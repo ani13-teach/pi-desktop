@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { BackupProgress } from "../../shared/backup.ts";
 import type { BackupEntry, BackupManifest, BackupResource, BackupRoot, Collection, SourceEntry } from "./types.ts";
 import { digest, maybeStat, relativePath, within } from "./platform.ts";
+import { generatedRedirectOutput } from "./generated-output.ts";
 import { readIdentityCatalog, resourceIdentity, type IdentityCatalog } from "./identities.ts";
 import { indexConfigEntities } from "./entities.ts";
 import { executableConfig, requiresExecutable, securityConfig } from "./resource-safety.ts";
@@ -16,7 +17,7 @@ import { IDENTITY_FILE, MANAGED_DIR, SNAPSHOT_CATEGORIES, SNAPSHOT_DIRS, SNAPSHO
 type RestoreStateOptions = {
   agentDir: string; homeDir?: string; mode: "full" | "merge"; manifest: BackupManifest;
   roots: Record<string, string>; uiState?: Record<string, string>; signal?: AbortSignal;
-  operationId?: string; progress?: (p: BackupProgress) => void; indexOnly?: boolean;
+  operationId?: string; progress?: (p: BackupProgress) => void; indexOnly?: boolean; protectedExtensions?: string[];
 };
 export type RestoreStateFile = {
   path: string; rootId: string; resourceId: string; relativePath: string; kind: string; source: string;
@@ -33,6 +34,9 @@ type Witness = { path: string; state: Stats | null; empty?: boolean };
 const witnesses = new WeakMap<Collection, Witness[]>();
 type DirectorySnapshot = { path: string; identity: { dev: number; ino: number } };
 const directorySnapshots = new WeakMap<Collection, DirectorySnapshot[]>();
+type PreservedOutput = { path: string; relative: string; state: Stats; parents: Witness[] };
+const preservedOutputs = new WeakMap<Collection, PreservedOutput[]>();
+const protectedBoundaries = new WeakMap<Collection, string[]>();
 const MAX_FILE = 8 * 1024 ** 3, MAX_TOTAL = 16 * 1024 ** 3, MAX_ENTRIES = 100000, MAX_JSON = 16 * 1024 ** 2;
 const fold = (value: string) => value.normalize("NFC").toLowerCase();
 const identity = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino && a.isFile() === b.isFile() && a.isDirectory() === b.isDirectory() && a.isSymbolicLink() === b.isSymbolicLink();
@@ -107,7 +111,7 @@ export async function collectRestoreState(o: RestoreStateOptions): Promise<Colle
   const [agentRoot, homeRoot] = roots;
   const resources: BackupResource[] = [], entries: SourceEntry[] = [], observed: Witness[] = [], used = new Set<string>(), seen = new Set<string>();
   const warnings: string[] = [], blockers: string[] = [];
-  const files: RestoreStateFile[] = [], parents = new Map<string, Witness>(), members: DirectoryMembers[] = [];
+  const files: RestoreStateFile[] = [], parents = new Map<string, Witness>(), members: DirectoryMembers[] = [], preserved: PreservedOutput[] = [];
   const rememberParents = (items: Witness[]) => {
     for (const item of items) {
       const old = parents.get(item.path);
@@ -265,11 +269,23 @@ export async function collectRestoreState(o: RestoreStateOptions): Promise<Colle
   async function walk(resource: BackupResource, file: string, relative: string, deferred: { file: string; relative: string; depth: number }[], depth = 0, runtime = false): Promise<void> {
     o.signal?.throwIfAborted();
     if (++visited > MAX_ENTRIES || depth > 64) throw new Error("Restore state traversal limit exceeded");
+    if (o.protectedExtensions?.some(base => within(base, file))) return;
     const checked = await inspect(file, o.signal), state = checked.state;
     if (checked.linked) return;
     if (!state) { observe(file, null); return; }
-    if (state.isFile()) { await addFile(resource, file, relative); return; }
+    if (state.isFile()) {
+      const output = await generatedRedirectOutput(file, relative);
+      if (output) {
+        if (!unchanged(state, output)) throw new Error("Restore state source changed during collection");
+        rememberParents(checked.parents);
+        preserved.push({ path: file, relative, state: output, parents: checked.parents });
+        warnings.push("Preserved generated command output: " + relative + " (known WHERE diagnostic)");
+        return;
+      }
+      await addFile(resource, file, relative); return;
+    }
     if (!state.isDirectory()) throw new Error("Unsupported restore state resource");
+    relativePath(relative);
     rememberDirectory(file, state);
     rememberParents(checked.parents);
     const names = await readDirectory(file, runtime);
@@ -296,7 +312,9 @@ export async function collectRestoreState(o: RestoreStateOptions): Promise<Colle
   }
   async function capture(root: BackupRoot, relative: string, kind?: string, identityKind?: string) {
     if (!permitted(root, relative)) throw new Error("Restore state boundary refused");
-    const file = path.join(root.originalPath, relative), checked = await inspect(file, o.signal);
+    const file = path.join(root.originalPath, relative);
+    if (o.protectedExtensions?.some(base => within(base, file))) return;
+    const checked = await inspect(file, o.signal);
     if (checked.linked) return;
     if (!checked.state) { observe(file, null); return; }
     const singleton = root.kind === "agent" ? SNAPSHOT_FILES.includes(relative) : root.kind === "home" ? ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", ".agents/.skill-lock.json"].includes(relative) : root.kind === "project" && (relative.startsWith(".pi/") && SNAPSHOT_FILES.includes(relative.slice(4)) || !relative.includes("/"));
@@ -305,6 +323,7 @@ export async function collectRestoreState(o: RestoreStateOptions): Promise<Colle
     await walkBoundary(resource, file, relative);
   }
   async function units(root: BackupRoot, relative: string, kind?: string) {
+    if (kind === "extensions" && o.protectedExtensions) return;
     const file = path.join(root.originalPath, relative), checked = await inspect(file, o.signal);
     if (checked.linked) return;
     if (!checked.state) { observe(file, null); return; }
@@ -447,11 +466,13 @@ export async function collectRestoreState(o: RestoreStateOptions): Promise<Colle
   const kinds: Record<string, number> = {};
   for (const entry of entries) kinds[entry.kind] = (kinds[entry.kind] ?? 0) + 1;
   const collection: Collection = { manifest, entries, preview: { entries: entries.length, bytes: total, kinds, roots, resources, warnings, blockers, fingerprint: digest(JSON.stringify({ roots, resources, entries: plain, uiState })) } };
+  protectedBoundaries.set(collection, o.protectedExtensions ?? []);
   witnesses.set(collection, observed);
   directorySnapshots.set(collection, [...directories.values()]);
   fileSnapshots.set(collection, files);
   sourceParents.set(collection, [...parents.values()]);
   memberSnapshots.set(collection, members);
+  preservedOutputs.set(collection, preserved);
   const lastFile = files.at(-1);
   if (lastFile) report(resources.find(resource => resource.id === lastFile.resourceId)!.label, true);
   return collection;
@@ -467,10 +488,22 @@ export function restoreStateDirectories(collection: Collection): DirectorySnapsh
   return (directorySnapshots.get(collection) ?? []).map(item => ({ path: item.path, identity: { ...item.identity } }));
 }
 
+/** Ancestors of excluded diagnostics must never enter directory pruning or undo capture. */
+export function restoreStatePreservedPaths(collection: Collection): string[] {
+  return [...new Set([...(preservedOutputs.get(collection) ?? []).flatMap(item => item.parents.map(parent => parent.path)), ...(protectedBoundaries.get(collection) ?? []).flatMap(base => {const paths: string[] = []; for (let p=base;p!==path.dirname(p);p=path.dirname(p)) paths.push(p); return paths;})])];
+}
+
 /** Hash captured contents, check indexed metadata and recheck only previously visited directories. */
 export async function verifyRestoreState(collection: Collection, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
   await verifyParents(sourceParents.get(collection) ?? [], signal);
+  for (const output of preservedOutputs.get(collection) ?? []) {
+    const actual = await inspect(output.path, signal);
+    if (actual.linked || !actual.state || !unchanged(output.state, actual.state)) throw new Error("Preserved command output changed");
+    const fresh = await generatedRedirectOutput(output.path, output.relative);
+    if (!fresh || !unchanged(output.state, fresh)) throw new Error("Preserved command output changed");
+    await verifyParents(output.parents, signal);
+  }
   for (const file of fileSnapshots.get(collection) ?? []) {
     const actual = await inspect(file.source, signal), state = actual.state;
     if (actual.linked || !state?.isFile() || state.dev !== file.dev || state.ino !== file.ino || state.size !== file.size || state.mtimeMs !== file.mtimeMs || state.ctimeMs !== file.ctimeMs) throw new Error("Restore state source changed");

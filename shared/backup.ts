@@ -1,15 +1,17 @@
+import type { BackupExtension } from "./backup-extension-rules.ts";
 /** JSON-only backup contract shared by Electron, renderer and archive modules. */
 export type BackupRoot = { id: string; kind: "agent" | "home" | "project" | "external" | "ui"; label: string; originalPath: string };
 export type BackupResource = {
   id: string; rootId: string; relativePath: string; label: string; kind: string;
   executable: boolean; sensitive: boolean; securityPolicy?: boolean;
   availability: "offlineReady" | "requiresReinstall" | "unresolved";
+  extension?: BackupExtension;
   source?: string; version?: string; requiredRootIds?: string[]; stableId?: string;
 };
 export type BackupEntry = { path: string; rootId: string; resourceId: string; relativePath: string; size: number; sha256: string; kind: string };
 export type BackupManifest = {
   formatVersion: 2 | 3; archiveId: string; appVersion: string; sdkVersion: string; createdAt: string;
-  snapshot?: { ruleVersion: 1; complete: true; categories: string[]; counts?: Record<string, number>; platform?: { os: string; arch: string } };
+  snapshot?: { ruleVersion: 1 | 2; complete: true; categories: string[]; counts?: Record<string, number>; platform?: { os: string; arch: string } };
   roots: BackupRoot[]; resources: BackupResource[]; entries: BackupEntry[]; warnings: string[];
   uiState?: Record<string, string>;
   checkpoint?: {
@@ -36,10 +38,12 @@ export type BackupRestorePreview = {
   summary?: BackupSummary;
 };
 export type BackupDecision = { resourceId: string; conflict: "keep" | "replace"; activation: "defer" | "enable" };
-export type BackupProgress = { operationId: string; phase: "scan" | "export" | "verify" | "plan" | "checkpoint" | "stage" | "commit" | "reload" | "rollback" | "done"; completed: number; total: number; resource?: string; checked?: number };
+export type BackupProgress = { operationId: string; phase: "scan" | "export" | "verify" | "plan" | "checkpoint" | "stage" | "commit" | "reload" | "rollback" | "install" | "done"; completed: number; total: number; resource?: string; checked?: number };
 export type BackupUiState = Record<string, string>;
-export type BackupResult = { restored: number; skipped: number; deferred: number; warnings: string[]; uiState?: BackupUiState; committed?: boolean; deleted?: number; rollbackId?: string; runtimeVerified?: boolean; unavailable?: number; loginRequired?: boolean; restartRequired?: boolean };
+export type BackupExtensionResult = { id: string; name: string; status: "skipped" | "installed" | "failed" | "unresolved"; message?: string; retryable?: boolean };
+export type BackupResult = { extensions?: BackupExtensionResult[]; extensionTaskId?: string; restored: number; skipped: number; deferred: number; warnings: string[]; uiState?: BackupUiState; committed?: boolean; deleted?: number; rollbackId?: string; runtimeVerified?: boolean; unavailable?: number; loginRequired?: boolean; restartRequired?: boolean };
 export interface BackupBridge {
+  backupRetryExtensions(options: {taskId: string; extensionIds: string[]; operationId: string}): Promise<BackupResult>;
   backupCreate(options: { password: string; confirmPassword: string; operationId: string }): Promise<{ cancelled?: boolean; entries?: number; bytes?: number; warnings?: string[] }>;
   backupListCheckpoints(): Promise<{ checkpoints: BackupCheckpoint[] }>;
   backupRollback(options: { id: string; operationId: string }): Promise<BackupResult>;

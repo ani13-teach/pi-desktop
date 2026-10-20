@@ -1,12 +1,15 @@
 import fs from "node:fs/promises";
+import { preserveExtensionConfig } from "../../shared/backup-extension-rules.ts";
+import { installedExtensions, portableExtensionPlan, readExtensionJson } from "./extensions.ts";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { BackupManifest, Collection, OperationOptions, ResourceSnapshot } from "./types.ts";
 import os from "node:os";
-import { collectRestoreState, restoreStateDirectories, restoreStateFiles, verifyRestoreState } from "./restore-state.ts";
+import { collectRestoreState, restoreStateDirectories, restoreStateFiles, restoreStatePreservedPaths, verifyRestoreState } from "./restore-state.ts";
 import { captureUndo, materializeUndo } from "./undo-checkpoint.ts";
 import { allowedRelative, buildRestorePlan, type InternalPlan } from "./restore-plan.ts";
 import { writeArchive } from "./archive.ts";
+import { timeBackupPhase } from "./timing.ts";
 import { prepareSnapshot } from "./prepare-snapshot.ts";
 import { ensurePrivateDirectory, executeRestore, type DeleteEntry, type UiParticipant } from "./transaction.ts";
 import { checkParents, digest, fileState, protect, renameNoReplace, syncDirectory, within } from "./platform.ts";
@@ -45,11 +48,16 @@ export async function restoreSnapshot(o: SnapshotRestoreOptions, original: Backu
     const initial = await buildRestorePlan({...o, manifest: original, currentUiState: uiState, entriesOnly: true});
     if (initial.preview.fingerprint !== o.expectedFingerprint) throw new Error("Restore targets changed; inspect again");
   }
-  const current = await collectRestoreState({...o, manifest: original, roots, uiState, indexOnly: true});
+  const installed = await installedExtensions(o.agentDir);
+  const identity = await readExtensionJson(path.join(o.agentDir, IDENTITY_FILE));
+  const protectedExtensions = [path.join(o.agentDir,"extensions"), path.join(o.agentDir,"npm"), path.join(o.agentDir,"git"), path.join(o.agentDir,MANAGED_DIR,"extensions"), ...installed.map(item=>item.path), ...(o.resourceSnapshot ?? []).filter(r=>r.kind==="extensions").map(r=>r.path), ...(Array.isArray(identity?.items) ? identity.items.filter(item=>item.kind==="extensions" && typeof item.path==="string" && within(o.agentDir,item.path)).map(item=>item.path) : [])];
+  original = await portableExtensionPlan(original, stage, roots, installed);
+  const current = await timeBackupPhase("restore.scan", () => collectRestoreState({...o, manifest: original, roots, uiState, indexOnly: true, protectedExtensions}));
   if (current.preview.blockers.length) throw new Error("Cannot safely checkpoint current state: " + current.preview.blockers.join("; "));
   const currentRoots = new Map(current.manifest.roots.map(r => [r.id, r]));
   const currentFiles = restoreStateFiles(current);
-  const {manifest, unavailable} = await prepareSnapshot(o, original, stage, current, roots);
+  const preserveExtensionSettings = installed.length > 0 || Boolean(await fs.lstat(path.join(o.agentDir,"extensions")).catch(()=>undefined));
+  const {manifest, unavailable} = await timeBackupPhase("restore.prepare", () => prepareSnapshot({...o,preserveExtensionSettings}, original, stage, current, roots));
   if (!o.ui && !Object.keys(manifest.uiState ?? {}).length) delete manifest.uiState;
   const desired = new Set(manifest.entries.map(e => path.resolve(roots[e.rootId], e.relativePath).toLowerCase()));
   const deletions: DeleteEntry[] = [];
@@ -67,7 +75,7 @@ export async function restoreSnapshot(o: SnapshotRestoreOptions, original: Backu
   reportChecks(0);
   for (const [checked, entry] of currentFiles.entries()) {
     reportChecks(checked, currentResources.get(entry.resourceId)?.label);
-    if (entry.preserveOnly) continue;
+    if (entry.preserveOnly || protectedExtensions.some(base=>within(base,entry.source))) continue;
     const localRoot = currentRoots.get(entry.rootId)!;
     const target = path.resolve(localRoot.originalPath, entry.relativePath);
     // Merge retires extras only inside a same-identity tool being replaced.
@@ -80,7 +88,8 @@ export async function restoreSnapshot(o: SnapshotRestoreOptions, original: Backu
     const root = roots[descriptor.id], relativePath = path.relative(root, target).split(path.sep).join("/");
     if (isMixedConfig(relativePath) && ["settings", "models", "auth", "configuration"].includes(currentResources.get(entry.resourceId)!.kind)) {
       let local: unknown; try { local = JSON.parse(await fs.readFile(target, "utf8")); } catch { local = {}; }
-      const preserved = combineConfig(local, {}, false) as Record<string, unknown>;
+      let preserved = combineConfig(local, {}, false) as Record<string, unknown>;
+      if (path.basename(relativePath)==="settings.json" && local && typeof local==="object" && !Array.isArray(local)) preserved=preserveExtensionConfig(local as Record<string,unknown>,{},preserved);
       if (Object.keys(preserved).length) {
         const res = { ...current.manifest.resources.find(r => r.id === entry.resourceId)!, rootId: descriptor.id, relativePath };
         manifest.resources.push(res); const index = manifest.entries.length;
@@ -94,11 +103,13 @@ export async function restoreSnapshot(o: SnapshotRestoreOptions, original: Backu
     deletions.push({index: -1, target, root, rootId: descriptor.id, relativePath, state, parents: await checkParents(path.dirname(target), true)});
   }
   reportChecks(currentFiles.length);
+  const preservedPaths = new Set(restoreStatePreservedPaths(current).map(directory => directory.toLowerCase()));
   const prune = new Map<string, {path: string; identity: {dev: number; ino: number}}>();
   for (const deletion of deletions) {
     const descriptor = manifest.roots.find(r => r.id === deletion.rootId)!;
     for (let directory = path.dirname(deletion.target); directory !== deletion.root && within(deletion.root, directory); directory = path.dirname(directory)) {
       if (!allowedRelative(descriptor, path.relative(deletion.root, directory).split(path.sep).join("/"))) break;
+      if (preservedPaths.has(directory.toLowerCase())) continue;
       const s = await fs.lstat(directory); if (s.isSymbolicLink() || !s.isDirectory()) throw new Error("Unsafe directory cleanup");
       prune.set(directory, {path: directory, identity: {dev: s.dev, ino: s.ino}});
     }
@@ -107,7 +118,7 @@ export async function restoreSnapshot(o: SnapshotRestoreOptions, original: Backu
   for (const file of desired) for (let directory = path.dirname(file); directory !== path.dirname(directory); directory = path.dirname(directory)) desiredDirectories.add(directory);
   if (o.mode === "full") for (const directory of restoreStateDirectories(current)) {
     o.signal?.throwIfAborted();
-    if (desiredDirectories.has(directory.path.toLowerCase())) continue;
+    if (protectedExtensions.some(base=>within(base,directory.path)) || desiredDirectories.has(directory.path.toLowerCase()) || preservedPaths.has(directory.path.toLowerCase())) continue;
     const descriptor = manifest.roots.find(root => roots[root.id] && directory.path !== roots[root.id] && within(roots[root.id], directory.path) && allowedRelative(root, path.relative(roots[root.id], directory.path).split(path.sep).join("/")));
     if (descriptor) prune.set(directory.path, directory);
   }
@@ -123,11 +134,12 @@ export async function restoreSnapshot(o: SnapshotRestoreOptions, original: Backu
     if (Number(space.bavail) * Number(space.bsize) < required) throw new Error("Insufficient space for checkpoint and restore transaction");
   }
   const rollbackId = await saveUndo(o, manifest, plan, deletions, uiState, pruneDirs);
-  await verifyRestoreState(current, o.signal);
   if (o.ui && JSON.stringify(await o.ui.read()) !== JSON.stringify(uiState)) throw new Error("Preferences changed during checkpoint");
   await o.beforeCommit?.({rollbackId});
-  const result = await executeRestore({...o, bindResourceIdentities: true, manifest, stageDir: stage, deletions, pruneDirs, preparedPlan: plan, expectedUiState: uiState, entriesOnly: true, replaceUi: o.mode === "full", expectedFingerprint: plan.preview.fingerprint, decisions: manifest.resources.map(r => ({resourceId: r.id, conflict: "replace" as const, activation: "enable" as const})).concat(manifest.uiState ? [{resourceId: "ui-preferences", conflict: "replace" as const, activation: "enable" as const}] : []), configurationConsent: true});
-  return {...result, rollbackId, unavailable};
+  await timeBackupPhase("restore.verify", () => verifyRestoreState(current, o.signal));
+  const result = await timeBackupPhase("restore.transaction", () => executeRestore({...o, bindResourceIdentities: true, manifest, stageDir: stage, deletions, pruneDirs, preparedPlan: plan, expectedUiState: uiState, entriesOnly: true, replaceUi: o.mode === "full", expectedFingerprint: plan.preview.fingerprint, decisions: manifest.resources.map(r => ({resourceId: r.id, conflict: "replace" as const, activation: "enable" as const})).concat(manifest.uiState ? [{resourceId: "ui-preferences", conflict: "replace" as const, activation: "enable" as const}] : []), configurationConsent: true}));
+  const preservedWarnings = current.preview.warnings.filter(warning => warning.startsWith("Preserved generated command output: "));
+  return {...result, warnings: [...result.warnings, ...preservedWarnings], rollbackId, unavailable};
 }
 
 function coverDeletions(manifest: BackupManifest, roots: Record<string, string>, deletions: DeleteEntry[], current: Collection) {
@@ -160,13 +172,13 @@ function coverDeletions(manifest: BackupManifest, roots: Record<string, string>,
 }
 
 async function saveUndo(o: SnapshotRestoreOptions, manifest: BackupManifest, plan: InternalPlan, deletions: DeleteEntry[], uiState: Record<string, string>, pruneDirs: {path: string; identity: {dev: number; ino: number}}[] = [], restoreDirectories: NonNullable<BackupManifest["checkpoint"]>["removedDirectories"] = []) {
-  const collection = await captureUndo({...o, manifest, roots: plan.roots, plan, deletions, pruneDirs, restoreDirectories, uiState: o.ui ? uiState : undefined});
+  const collection = await timeBackupPhase("checkpoint.capture", () => captureUndo({...o, manifest, roots: plan.roots, plan, deletions, pruneDirs, restoreDirectories, uiState: o.ui ? uiState : undefined}));
   const rollbackId = randomUUID(), outputPath = checkpointPath(o.agentDir, rollbackId);
   await ensurePrivateDirectory(path.dirname(outputPath));
   const pendingPath = path.join(path.dirname(outputPath), ".pending-" + rollbackId + ".pibak");
   try {
     // writeArchive authenticates its temporary output before atomic publication.
-    await writeArchive({...o, outputPath: pendingPath, password: o.checkpointPassword!, collection});
+    await timeBackupPhase("checkpoint.archive", () => writeArchive({...o, outputPath: pendingPath, password: o.checkpointPassword!, collection}));
     await protect(pendingPath);
     await renameNoReplace(pendingPath, outputPath); await syncDirectory(path.dirname(outputPath));
   } finally { await fs.rm(pendingPath, {force: true}); }

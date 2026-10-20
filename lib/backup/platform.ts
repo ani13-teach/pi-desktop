@@ -6,6 +6,7 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child
 import { promisify } from "node:util";
 import { finished } from "node:stream/promises";
 import { backupPathProblem, invalidBackupPath } from "./paths.ts";
+import { timeBackupPhase } from "./timing.ts";
 
 const exec = promisify(execFile);
 export type Identity = { dev: number; ino: number };
@@ -20,37 +21,35 @@ export function abort(signal?: AbortSignal) { signal?.throwIfAborted(); }
 const windowsScript = `
 $ErrorActionPreference='Stop'
 $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PI_BACKUP_PATH))
+$attributes=[IO.File]::GetAttributes($p)
+if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point refused' }
+$directory=($attributes -band [IO.FileAttributes]::Directory) -ne 0
+$sections=[Security.AccessControl.AccessControlSections]'Access,Owner,Group'
+if ($directory) { $acl=[IO.Directory]::GetAccessControl($p,$sections) } else { $acl=[IO.File]::GetAccessControl($p,$sections) }
 if ($env:PI_BACKUP_ACTION -eq 'get') {
- $attributes=[IO.File]::GetAttributes($p)
- if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point refused' }
- $sections=[Security.AccessControl.AccessControlSections]'Access,Owner,Group'
- if (($attributes -band [IO.FileAttributes]::Directory) -ne 0) { $acl=[IO.Directory]::GetAccessControl($p,$sections) } else { $acl=[IO.File]::GetAccessControl($p,$sections) }
  $acl.GetSecurityDescriptorSddlForm($sections)
  return
 }
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-$item=Get-Item -LiteralPath $p -Force
-if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point refused' }
 if ($env:PI_BACKUP_ACTION -eq 'protect') {
- $acl=Get-Acl -LiteralPath $p
  $acl.SetAccessRuleProtection($true,$false)
  foreach ($existing in @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))) { $acl.PurgeAccessRules($existing.IdentityReference) }
  $acl.SetOwner($sid)
  $inherit=[Security.AccessControl.InheritanceFlags]::None
- if ($item.PSIsContainer) { $inherit=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit' }
+ if ($directory) { $inherit=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit' }
  foreach ($id in @($sid.Value,'S-1-5-18','S-1-5-32-544')) {
-  $rule=New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($id)),[Security.AccessControl.FileSystemRights]::FullControl,$inherit,[Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow)
+  $rule=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($id),[Security.AccessControl.FileSystemRights]::FullControl,$inherit,[Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow)
   $acl.AddAccessRule($rule)
  }
- if ($item.PSIsContainer) { [IO.Directory]::SetAccessControl($p,$acl) } else { [IO.File]::SetAccessControl($p,$acl) }
+ if ($directory) { [IO.Directory]::SetAccessControl($p,$acl) } else { [IO.File]::SetAccessControl($p,$acl) }
 }
 if ($env:PI_BACKUP_ACTION -eq 'restore') {
- $acl=Get-Acl -LiteralPath $p
  $sddl=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PI_BACKUP_ACL))
- $acl.SetSecurityDescriptorSddlForm($sddl,[Security.AccessControl.AccessControlSections]'Access,Owner,Group')
- if ($item.PSIsContainer) { [IO.Directory]::SetAccessControl($p,$acl) } else { [IO.File]::SetAccessControl($p,$acl) }
+ $acl.SetSecurityDescriptorSddlForm($sddl,$sections)
+ if ($directory) { [IO.Directory]::SetAccessControl($p,$acl) } else { [IO.File]::SetAccessControl($p,$acl) }
 }
-$acl=Get-Acl -LiteralPath $p
+if (([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point refused' }
+if ($directory) { $acl=[IO.Directory]::GetAccessControl($p,$sections) } else { $acl=[IO.File]::GetAccessControl($p,$sections) }
 if ($env:PI_BACKUP_ACTION -in @('protect','verify')) {
  if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { throw 'Unsafe owner/inheritance' }
  $userFull=$false
@@ -60,7 +59,7 @@ if ($env:PI_BACKUP_ACTION -in @('protect','verify')) {
  }
  if (!$userFull) { throw 'Missing user ACL' }
 }
-$acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]'Access,Owner,Group')
+$acl.GetSecurityDescriptorSddlForm($sections)
 `;
 const windowsMoveScript = `
 $ErrorActionPreference='Stop'
@@ -119,11 +118,12 @@ async function powershell(script: string, values: Record<string, string>):Promis
   const worker=systemWorker(),id=++windowsSequence;
   const encoded=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,k==="PI_BACKUP_ACTION"?v:Buffer.from(v).toString("base64")]));
   workerRef(true);
-  return new Promise((resolve,reject)=>{
+  const phase = action === "acl" ? ("windows.acl." + values.PI_BACKUP_ACTION) as "windows.acl.get" | "windows.acl.protect" | "windows.acl.verify" | "windows.acl.restore" : values.PI_BACKUP_REPLACE === "true" ? "windows.journal" : "windows.move";
+  return timeBackupPhase(phase, () => new Promise<string>((resolve,reject)=>{
     const timer=setTimeout(()=>{windowsPending.delete(id);reject(new Error("Windows backup system operation timed out"));worker.kill();},30_000);
     windowsPending.set(id,{resolve,reject,timer});
     worker.stdin.write(JSON.stringify({id,action,values:encoded})+"\n",error=>{if(error){clearTimeout(timer);windowsPending.delete(id);reject(new Error("Windows backup system worker unavailable"));}});
-  });
+  }));
 }
 async function acl(p: string, action: "get" | "protect" | "verify" | "restore", saved = "") {
   return powershell(windowsScript, { PI_BACKUP_PATH: p, PI_BACKUP_ACTION: action, PI_BACKUP_ACL: saved });
@@ -259,6 +259,9 @@ export async function replaceJournal(from: string, to: string) {
   else { await fs.rename(from, to); await syncDirectory(path.dirname(to)); }
 }
 export async function copyPrivate(from: string, to: string, expected: { hash: string; size: number }) {
+  return timeBackupPhase("file.copy", () => copyPrivateFile(from, to, expected));
+}
+async function copyPrivateFile(from: string, to: string, expected: { hash: string; size: number }) {
   const before = await fileState(from);
   if (!before || before.hash !== expected.hash || before.size !== expected.size) throw new Error("Source changed or invalid staged content");
   const input = await fs.open(from, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));

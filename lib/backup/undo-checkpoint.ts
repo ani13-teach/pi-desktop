@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { BackupEntry, BackupManifest, BackupResource, Collection, OperationOptions, SourceEntry } from "./types.ts";
 import type { InternalPlan, PlannedEntry } from "./restore-plan.ts";
 import type { DeleteEntry } from "./transaction.ts";
-import { allowedCheckpointDirectory, ARCHIVE_LIMITS, validArchivePath, validateManifest } from "./archive.ts";
+import { allowedCheckpointDirectory, ARCHIVE_LIMITS, CHECKPOINT_MANIFEST_LIMIT, validArchivePath, validateManifest } from "./archive.ts";
 import { abort, checkParents, digest, maybeStat, permissions, readFileState, sameIdentity, verifyParents, within, type FileState, type Identity, type Permissions } from "./platform.ts";
 import { automaticRoot } from "./snapshot-rules.ts";
 import { validateBackupUiState } from "../../shared/backup-preferences.ts";
@@ -252,7 +252,10 @@ export async function captureUndo(o: CaptureOptions): Promise<Collection> {
     entries: entries.map(({ data: _data, ...entry }) => entry), warnings: [], checkpoint,
     ...(o.uiState !== undefined ? { uiState: { ...validateBackupUiState(o.uiState) } } : {}),
   };
-  validateManifest(manifest);
+  const manifestBytes = Buffer.byteLength(JSON.stringify(manifest));
+  if (manifestBytes > CHECKPOINT_MANIFEST_LIMIT) throw new Error("Undo checkpoint manifest exceeds capacity (CHECKPOINT_MANIFEST_LIMIT)");
+  try { validateManifest(manifest); }
+  catch { throw new Error("Undo checkpoint manifest validation failed (CHECKPOINT_MANIFEST_INVALID)"); }
   const kinds: Record<string, number> = Object.create(null);
   for (const resource of resources) kinds[resource.kind] = (kinds[resource.kind] ?? 0) + 1;
   return { manifest, entries, preview: { entries: entries.length, bytes: total, kinds, warnings: [], blockers: [],

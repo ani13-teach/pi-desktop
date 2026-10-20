@@ -178,6 +178,7 @@ export const DESKTOP_CHANNEL = {
   backupCreate: "pi-desktop:backup-create",
   backupListCheckpoints: "pi-desktop:backup-list-checkpoints",
   backupRollback: "pi-desktop:backup-rollback",
+  backupRetryExtensions: "pi-desktop:backup-retry-extensions",
   backupSelectProjects: "pi-desktop:backup-select-projects",
   backupSelectMappingTarget: "pi-desktop:backup-select-mapping",
   backupCancel: "pi-desktop:backup-cancel",

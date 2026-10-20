@@ -8,7 +8,7 @@ import { BACKUP_RESTORED_EVENT } from "@/shared/backup-preferences";
 import { ConfigButton } from "./SettingsUi";
 
 type Inspection = { token: string; name: string; preview?: BackupRestorePreview };
-type Busy = "create" | "select" | "unlock" | "restore" | "rollback";
+type Busy = "create" | "select" | "unlock" | "restore" | "rollback" | "retryExtensions";
 type Operation = { id: string; kind: Busy; invalidated: boolean; cancelRequested: boolean };
 type Result = { message: string; values: Record<string, string | number>; warnings: string[]; details?: BackupResult };
 
@@ -18,7 +18,24 @@ function validPassword(password: string) {
 
 function validResult(result: BackupResult) {
   return [result.restored, result.skipped, result.deferred].every((count) => Number.isInteger(count) && count >= 0)
-    && Array.isArray(result.warnings);
+    && Array.isArray(result.warnings)
+    && (result.extensionTaskId === undefined || typeof result.extensionTaskId === "string" && result.extensionTaskId.length > 0 && result.extensionTaskId.length <= 128)
+    && (result.extensions === undefined || Array.isArray(result.extensions)
+      && new Set(result.extensions.map(item => item?.id)).size === result.extensions.length
+      && result.extensions.every(item => item && typeof item.id === "string" && item.id.length > 0
+        && typeof item.name === "string" && item.name.length > 0
+        && ["skipped", "installed", "failed", "unresolved"].includes(item.status)
+        && (item.message === undefined || typeof item.message === "string")
+        && (item.retryable === undefined || typeof item.retryable === "boolean")));
+}
+
+function mergeExtensionResults(previous: BackupResult, update: BackupResult): BackupResult {
+  const items = new Map((previous.extensions ?? []).map(item => [item.id, item]));
+  for (const item of update.extensions ?? []) items.set(item.id, item);
+  return { ...previous, extensions: [...items.values()],
+    extensionTaskId: update.extensionTaskId ?? previous.extensionTaskId,
+    warnings: [...new Set([...previous.warnings, ...update.warnings])],
+    runtimeVerified: update.runtimeVerified ?? previous.runtimeVerified };
 }
 
 function BackupIcon({ restore = false }: { restore?: boolean }) {
@@ -112,7 +129,9 @@ export function BackupSettings() {
     const operation = { id: globalThis.crypto.randomUUID(), kind, invalidated: false, cancelRequested: false };
     ownedOperation.current = operation;
     progressRef.current = null;
-    setBusy(kind); setCancelling(false); setError(""); setNotice(""); setResult(null); setProgress(null);
+    setBusy(kind); setCancelling(false); setError(""); setNotice("");
+    if (kind !== "retryExtensions") setResult(null);
+    setProgress(null);
     return operation;
   };
   const finish = (operation: Operation) => {
@@ -185,6 +204,20 @@ export function BackupSettings() {
       void releaseToken(inspection.token).catch(() => { if (mounted.current) setError(t("backup.cleanupFailed")); });
       void loadCheckpoints();
     } catch (cause) { fail(operation, "backup.restoreFailed", cause); }
+    finally { finish(operation); }
+  };
+  const retryExtension = async (id: string) => {
+    const previous = result;
+    if (!previous?.details?.extensionTaskId || !previous.details.extensions?.some(item => item.id === id && item.retryable && ["failed", "unresolved"].includes(item.status))) return;
+    const operation = begin("retryExtensions"); if (!operation) return;
+    try {
+      const response = await bridge!.backupRetryExtensions({ taskId: previous.details.extensionTaskId, extensionIds: [id], operationId: operation.id });
+      if (!isCurrent(operation)) return;
+      if (!validResult(response)) throw new Error(t("backup.invalidResponse"));
+      const details = mergeExtensionResults(previous.details, response);
+      setResult({ ...previous, warnings: details.warnings, details });
+      void loadCheckpoints();
+    } catch (cause) { fail(operation, "backup.extensionRetryFailed", cause); }
     finally { finish(operation); }
   };
   const rollbackBackup = async (id: string) => {
@@ -289,6 +322,16 @@ export function BackupSettings() {
           {details?.unavailable ? <p>{t("backup.unavailable", { count: details.unavailable })}</p> : null}
           {details?.loginRequired && <p>{t("backup.loginRequired")}</p>}
           {details?.restartRequired && <p>{t("backup.restartRequired")}</p>}
+          {details?.extensions && details.extensions.length > 0 && <details className="backup-extension-results" open={details.extensions.some(item => item.status === "failed" || item.status === "unresolved")}>
+            <summary>{t("backup.extensionResults", { count: details.extensions.length })}</summary>
+            <ul>{details.extensions.map(item => <li key={item.id}>
+              <div className="backup-extension-info"><span className="backup-extension-name">{item.name}</span>
+                {item.message && <small className="backup-extension-message">{item.message}</small>}</div>
+              <span className={`backup-extension-status is-${item.status}`}>{t(`backup.extension.status.${item.status}`)}</span>
+              {item.retryable && details.extensionTaskId && ["failed", "unresolved"].includes(item.status)
+                && <ConfigButton disabled={busy !== null} aria-label={t("backup.extensionRetryName", { name: item.name })} onClick={() => void retryExtension(item.id)}>{t("backup.extensionRetry")}</ConfigButton>}
+            </li>)}</ul>
+          </details>}
           {result.warnings.length > 0 && <details className="backup-result-details"><summary>{t("backup.resultDetails", { count: result.warnings.length })}</summary><pre>{result.warnings.join("\n")}</pre></details>}
           {details?.rollbackId && <ConfigButton disabled={busy !== null} onClick={() => void rollbackBackup(details.rollbackId!)}>{t("backup.undoRestore")}</ConfigButton>}
         </div>}

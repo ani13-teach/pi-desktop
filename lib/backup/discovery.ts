@@ -1,3 +1,5 @@
+import { extensionNodeModules, installableExtension, remoteExtension, extensionDeclaration, replaceExtensionSource, type BackupExtension } from "../../shared/backup-extension-rules.ts";
+import { installedExtensions, localExtensionNeedsReinstall } from "./extensions.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
@@ -8,6 +10,7 @@ import { portableBackupUiState } from "../../shared/backup-preferences.ts";
 import { relativePath, within } from "./platform.ts";
 import { executableConfig, securityConfig, requiresExecutable } from "./resource-safety.ts";
 import { normalizeSourcePath } from "./paths.ts";
+import { generatedRedirectOutput } from "./generated-output.ts";
 import { IDENTITY_FILE, MANAGED_DIR, SNAPSHOT_CATEGORIES, SNAPSHOT_FILES, UNAVAILABLE_DIR, isMixedConfig, portableConfig } from "./snapshot-rules.ts";
 import {commandAvailable, invalidMcpServer, invalidProvider} from "./config-shapes.ts";
 import { indexConfigEntities } from "./entities.ts";
@@ -47,28 +50,6 @@ async function config(p: string): Promise<Record<string, unknown>> {
   return value as Record<string, unknown>;
 }
 async function exists(p: string) { try { return await fs.lstat(p); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; } }
-/** Recognize only bounded, known WHERE diagnostic output accidentally redirected to a real NUL file. */
-async function generatedRedirectOutput(p: string) {
-  const h = await fs.open(p, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const before = await h.stat(), named = await fs.lstat(p);
-    if (!before.isFile() || named.isSymbolicLink() || before.dev !== named.dev || before.ino !== named.ino || before.size > 8192) return false;
-    const buffer = Buffer.alloc(before.size + 1);
-    const { bytesRead } = await h.read(buffer, 0, buffer.length, 0);
-    const after = await h.stat(), finalName = await fs.lstat(p);
-    if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs ||
-      after.dev !== finalName.dev || after.ino !== finalName.ino || after.size !== finalName.size ||
-      after.mtimeMs !== finalName.mtimeMs || after.ctimeMs !== finalName.ctimeMs || !finalName.isFile() || finalName.isSymbolicLink() || bytesRead !== before.size)
-      throw new Error("Resource changed during scan: " + p);
-    for (const encoding of ["utf-8", "gb18030"]) {
-      try {
-        const output = new TextDecoder(encoding, { fatal: true }).decode(buffer.subarray(0, bytesRead)).trim();
-        if (/^(?:INFO: Could not find files for the given pattern\(s\)\.|信息[:：]\s*用提供的模式无法找到文件[。.]?)$/i.test(output)) return true;
-      } catch { /* A different supported encoding may match. */ }
-    }
-    return false;
-  } finally { await h.close(); }
-}
 /** Reads declarations and cached metadata only. Never imports an extension or resolves a package. */
 export async function collectBackup(o: ScanOptions): Promise<Collection> {
   const home = path.resolve(o.homeDir ?? os.homedir()), agent = path.resolve(o.agentDir);
@@ -161,6 +142,8 @@ export async function collectBackup(o: ScanOptions): Promise<Collection> {
     if (!authorized.some(r => within(r, actual))) throw new Error("External link target requires explicit authorization: " + p);
     return actual;
   };
+  const remoteOwned = (await Promise.all([ {base: agent, scope: "agent"}, ...(o.projectDirs ?? []).map(base => ({base: path.join(base, ".pi"), scope: "project-" + digest("project:" + path.resolve(base)).slice(0,16)})) ].map(async ({base,scope}) => installedExtensions(base,scope)))).flat();
+  const remoteTree = (actual: string) => !o.captureUnavailable && remoteOwned.some(item => within(item.path, actual));
   const dependencyIndexes = new Map<string, RuntimeDependencyIndex>();
   const walkedDependencies = new Map<string, Map<string, string>>();
   async function addFile(r: BackupRoot, res: BackupResource, p: string, rel: string) {
@@ -194,6 +177,7 @@ export async function collectBackup(o: ScanOptions): Promise<Collection> {
   }
   async function walk(r: BackupRoot, res: BackupResource, p: string, rel: string, visiting = new Set<string>(), depth = 0, runtime = false, dependencyAlias = false, fullTree = Boolean(o.captureUnavailable)) {
     o.signal?.throwIfAborted(); if (depth > 64) throw new Error("Resource nesting limit exceeded");
+    if (!o.captureUnavailable && res.kind === "extensions" && extensionNodeModules(rel)) return;
     const s = await exists(p); if (!s) return;
     const actual = s.isSymbolicLink() ? await safeTarget(p) : await fs.realpath(p);
     if (isHistory(actual) || isHistoryName(actual) && !(runtime && actual.split(path.sep).includes("node_modules"))) return;
@@ -208,7 +192,7 @@ export async function collectBackup(o: ScanOptions): Promise<Collection> {
     const st = await fs.lstat(actual);
     if (st.isFile()) {
       if (res.kind === "session" && !rel.endsWith(".jsonl")) return;
-      if (!s.isSymbolicLink() && /^nul$/i.test(path.basename(p)) && /^nul$/i.test(path.posix.basename(rel)) && !assetPath(rel) && await generatedRedirectOutput(actual)) {
+      if (!s.isSymbolicLink() && /^nul$/i.test(path.basename(p)) && await generatedRedirectOutput(actual, rel)) {
         warnings.push("Excluded generated command output: " + rel); return;
       }
       if (!runtime && !assetPath(rel) && /\.(?:tmp|log|cache)$/i.test(path.basename(rel))) { warnings.push("Excluded transient file: " + rel); return; }
@@ -227,7 +211,14 @@ export async function collectBackup(o: ScanOptions): Promise<Collection> {
     const dependencies: {actual: string; relative: string}[] = [];
     let pkg: Record<string, unknown> | undefined;
     const packageFile = path.join(actual, "package.json");
-    if (await exists(packageFile)) {
+    if (await exists(packageFile) && res.kind === "extensions" && !o.captureUnavailable) {
+      const localPackage = await config(packageFile);
+      if (localExtensionNeedsReinstall(localPackage)) {
+        res.availability = "requiresReinstall";
+        warnings.push("Local extension source retained; runtime dependencies require installation: " + res.label);
+      }
+    }
+    if (await exists(packageFile) && (res.kind !== "extensions" || o.captureUnavailable)) {
       try { pkg = await config(packageFile); runtimeDependencies(pkg); }
       catch {
         if (!o.captureUnavailable && !within(path.join(agent, UNAVAILABLE_DIR), actual)) throw new Error("Invalid package configuration");
@@ -270,6 +261,7 @@ export async function collectBackup(o: ScanOptions): Promise<Collection> {
     try { rel = normalizeSourcePath(rel, process.platform === "win32"); }
     catch (e) { blockers.push("Cannot archive " + JSON.stringify(p) + ": " + (e as Error).message); return; }
     const canonical = await fs.realpath(p);
+    if ((explicitKind === "extensions" || kindFor(rel) === "extensions") && remoteTree(canonical)) return;
     if (isHistory(canonical) || isHistoryName(canonical) || historyDirectory.test(path.basename(rel))) return;
     if (isWholeRoot(canonical)) { blockers.push("Tool boundary cannot be an entire environment/project: " + rel); return; }
     if (originalState.isSymbolicLink() && !authorized.some(root => within(root, canonical))) {
@@ -305,6 +297,7 @@ export async function collectBackup(o: ScanOptions): Promise<Collection> {
     dependencyIndexes.set(res.id, dependencyIndex); walkedDependencies.set(res.id, new Map());
     try {
       await walk(r, res, p, rel);
+      if (res.kind === "extensions" && !o.captureUnavailable) return;
       for (const bin of await dependencyIndex.pendingBins()) {
         if (seen.has(r.id + "/" + bin.relative.normalize("NFC").toLowerCase())) continue;
         const actual = await fs.realpath(bin.actual);
@@ -341,7 +334,7 @@ export async function collectBackup(o: ScanOptions): Promise<Collection> {
     if (!["skills", "extensions", "prompts", "themes", "agents", "instructions", "settings"].includes(kind)) return;
     const s = await exists(p); if (!s) { if (kind === "session" || o.captureUnavailable) warnings.push("Declared resource unavailable: " + p); else blockers.push("Declared resource unavailable: " + p); return; }
     const actual = await fs.realpath(p);
-    if (isHistory(actual) || isHistoryName(actual) || isHistoryName(p)) return;
+    if (isHistory(actual) || isHistoryName(actual) || isHistoryName(p) || kind === "extensions" && remoteTree(actual)) return;
     if (o.applicationDir && [path.resolve(o.applicationDir),path.resolve(o.applicationDir.replace("app.asar","app.asar.unpacked"))].some(root=>within(root,actual))) { warnings.push("Program-provided resource is not archived: " + path.basename(actual)); return; }
     if (kind === "extensions" && s.isFile()) {
       const normalized=actual.split(path.sep).join("/"), marker="/node_modules/", index=normalized.lastIndexOf(marker);
@@ -360,14 +353,7 @@ export async function collectBackup(o: ScanOptions): Promise<Collection> {
     if (realSeen.has(actual)) return;
     const r = addRoot("external", path.dirname(actual), "External " + kind + ": " + path.basename(actual), undefined, path.basename(actual));
     await addResource(r, path.basename(actual), actual, kind);
-    if (kind === "extensions" && s.isDirectory() && await exists(path.join(actual,"package.json"))) {
-      let pkg: Record<string, unknown> = {}; try { pkg = await config(path.join(actual,"package.json")); } catch { if (!o.captureUnavailable) throw new Error("Invalid package configuration"); }
-      const resource=resources.find(resource=>resource.rootId===r.id);
-      if (resource) {
-        if (typeof pkg.version === "string") resource.version=pkg.version;
-        if (typeof pkg.name === "string" && /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+$/i.test(pkg.name) && resource.version) resource.source="npm:"+pkg.name+"@"+resource.version;
-      }
-    }
+
   }
   async function declarations(r: BackupRoot, settingsPath: string, base: string) {
     if (!(await exists(settingsPath))) return;
@@ -387,6 +373,14 @@ export async function collectBackup(o: ScanOptions): Promise<Collection> {
       const source = typeof entry === "string" ? entry : entry && typeof entry === "object" ? (entry as { source?: unknown }).source : undefined;
       if (typeof source !== "string") { (o.captureUnavailable ? warnings : blockers).push("Unsupported package declaration"); continue; }
       if (!/^(?:npm:|git:|https?:|github:|git@)/.test(source)) { await external(path.resolve(base, source), "extensions"); continue; }
+      if (!o.captureUnavailable) {
+        const scope = r.kind === "agent" ? "agent" : r.id;
+        const owned = remoteOwned.find(item => item.base === base && (item.declaration === entry || JSON.stringify(item.declaration) === JSON.stringify(entry)));
+        const extension = owned?.extension ?? remoteExtension(source, undefined, scope);
+        const root = addRoot("external", "", "Package dependency: " + digest(source).slice(0,12) + " (" + r.id + ")");
+        resources.push({id: "package-" + digest(r.id + ":" + source).slice(0,20), rootId:root.id, relativePath:"package-" + digest(source).slice(0,16), label:extension?.name ?? "Unresolved extension", kind:"package", executable:true, sensitive:false, availability:"requiresReinstall", source:extension?.source ?? source, ...(extension?.version ? {version:extension.version} : {}), ...(extension ? {extension} : {})});
+        continue;
+      }
       const parsedNpm = /^npm:((?:@[^/]+\/)?[^@]+)(?:@(.+))?$/.exec(source);
       const npmMatch=parsedNpm && /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+$/i.test(parsedNpm[1]) ? parsedNpm : null;
       const sourceLabel = npmMatch ? "Npm package: " + npmMatch[1] : "Remote package " + digest(source).slice(0,12);
@@ -511,6 +505,12 @@ export async function collectBackup(o: ScanOptions): Promise<Collection> {
     item.unavailable??={reason:"Unindexed isolated content retained",originalTarget:p,originalRelativePath:rel,originalRootKind:"agent",originalKind:"configuration"};
   };
   if(await exists(quarantineRoot))for(const name of (await fs.readdir(quarantineRoot)).sort())await captureQuarantine(path.join(quarantineRoot,name),UNAVAILABLE_DIR+"/"+name);
+  if (!o.captureUnavailable) for (const item of remoteOwned) {
+    if (resources.some(r=>r.extension && r.extension.source===item.extension.source && r.extension.scope===item.extension.scope)) continue;
+    const root=addRoot("external","","Package dependency: "+item.extension.name+" ("+item.extension.scope+")");
+    const key=digest(item.extension.scope+":"+item.extension.source).slice(0,20);
+    resources.push({id:"package-"+key,rootId:root.id,relativePath:"package-"+key,label:item.extension.name,kind:"package",executable:true,sensitive:false,availability:"requiresReinstall",source:item.extension.source,version:item.extension.version,extension:item.extension});
+  }
   const logicalCounts: Record<string, number> = {};
   const addCount = (kind: string, count = 1) => { if (count > 0) logicalCounts[kind] = (logicalCounts[kind] ?? 0) + count; };
   for (const resource of resources) {
@@ -538,17 +538,22 @@ export async function collectBackup(o: ScanOptions): Promise<Collection> {
     if (["auth.json", "provider-credentials.json", "mcp-auth.json"].includes(filename)) addCount("auth", Object.keys(parsed).length);
     indexConfigEntities(catalog, agent, {roots}, resource, parsed);
     if (o.captureUnavailable) continue;
+    if (filename==="settings.json" && Array.isArray(parsed.packages)) parsed.packages=parsed.packages.map(raw=>{
+      const declaration=extensionDeclaration(raw),owned=remoteOwned.find(item=>item.base===path.dirname(entry.source!) && JSON.stringify(item.declaration)===JSON.stringify(raw));
+      if(!declaration || !owned || !installableExtension(owned.extension))return raw;
+      return replaceExtensionSource(declaration,owned.extension.source+(owned.extension.kind==="npm"?"@":"#")+owned.extension.version);
+    });
     const data = Buffer.from(JSON.stringify(portableConfig(parsed), null, 2) + "\n");
     total += data.length - entry.size; entry.sourceFingerprint = {size: entry.size, sha256: entry.sha256}; entry.data = data; entry.size = data.length; entry.sha256 = digest(data.toString());
   }
-  if (!o.captureUnavailable) for (const resource of resources) if (resource.availability !== "offlineReady" && resource.kind === "package" && !resources.some(r => r.kind !== "package" && r.source === resource.source)) blockers.push("Required dependency is not captured: " + resource.label);
+  if (!o.captureUnavailable) for (const resource of resources) if (resource.kind === "package" && (!resource.extension || !installableExtension(resource.extension))) blockers.push("Extension has no fixed recoverable source/version: " + resource.label);
   const uiState = portableBackupUiState(o.uiState ?? {});
   addCount("ui", Object.keys(uiState).length);
   const identityResource: BackupResource = { id: "identity-catalog", rootId: agentRoot.id, relativePath: IDENTITY_FILE, label: "Resource identities", kind: "configuration", executable: false, sensitive: false, availability: "offlineReady" };
   const catalogData = Buffer.from(JSON.stringify(catalog));
   const identityEntry: SourceEntry = { path: agentRoot.id + "/" + IDENTITY_FILE, rootId: agentRoot.id, resourceId: identityResource.id, relativePath: IDENTITY_FILE, kind: identityResource.kind, size: catalogData.length, sha256: digest(catalogData.toString()), data: catalogData };
   resources.push(identityResource); entries.push(identityEntry); total += catalogData.length;
-  const manifest = { formatVersion: 3 as const, snapshot: { ruleVersion: 1 as const, complete: true as const, categories: [...SNAPSHOT_CATEGORIES], counts: logicalCounts, platform: {os: process.platform, arch: process.arch} },  archiveId: randomUUID(), appVersion: o.appVersion ?? "unknown", sdkVersion: o.sdkVersion ?? BACKUP_SDK_VERSION, createdAt: new Date().toISOString(), roots, resources, entries: entries.map(({ source: _s, preserveOnly: _po, sourceFingerprint: _sf, data: _d, dev: _dev, ino: _ino, mtimeMs: _m, ctimeMs: _c, ...e }) => e), warnings, ...(uiState ? { uiState } : {}) };
+  const manifest = { formatVersion: 3 as const, snapshot: { ruleVersion: (o.captureUnavailable ? 1 : 2) as 1 | 2, complete: true as const, categories: [...SNAPSHOT_CATEGORIES], counts: logicalCounts, platform: {os: process.platform, arch: process.arch} },  archiveId: randomUUID(), appVersion: o.appVersion ?? "unknown", sdkVersion: o.sdkVersion ?? BACKUP_SDK_VERSION, createdAt: new Date().toISOString(), roots, resources, entries: entries.map(({ source: _s, preserveOnly: _po, sourceFingerprint: _sf, data: _d, dev: _dev, ino: _ino, mtimeMs: _m, ctimeMs: _c, ...e }) => e), warnings, ...(uiState ? { uiState } : {}) };
   const kinds: Record<string, number> = {}; for (const entry of entries) kinds[entry.kind] = (kinds[entry.kind] ?? 0) + 1;
   const fingerprint = digest(JSON.stringify({ roots, resources, entries: manifest.entries, uiState, warnings, blockers }));
   return { manifest, entries, preview: { entries: entries.length, bytes: total, kinds, roots, resources:resources.map(({source:_source,...resource})=>resource), warnings, blockers, fingerprint } };

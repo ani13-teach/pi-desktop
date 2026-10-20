@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { preserveExtensionConfig } from "../../shared/backup-extension-rules.ts";
 import path from "node:path";
 import {randomUUID} from "node:crypto";
 import type {BackupManifest, BackupResource, Collection} from "./types.ts";
@@ -21,7 +22,7 @@ function sourceCatalog(value: unknown): IdentityCatalog {
   if(catalog.items.some(i=>!object(i)||typeof i.id!=="string"||!UUID.test(i.id)||typeof i.path!=="string"||i.unavailable&&(!object(i.unavailable)||typeof i.unavailable.reason!=="string"||typeof i.unavailable.originalTarget!=="string"||typeof i.unavailable.originalRelativePath!=="string"||typeof i.unavailable.originalRootKind!=="string"||typeof i.unavailable.originalKind!=="string"))||catalog.entities!.some(e=>!object(e)||typeof e.id!=="string"||!UUID.test(e.id)||!["provider","model","mcp"].includes(e.type)||typeof e.key!=="string"||typeof e.scope!=="string"||(e.parentId!==undefined&&!UUID.test(e.parentId))||["businessId","sourceId","signature","branch","unavailable"].some(key=>Object.hasOwn(e,key)&&typeof (e as unknown as Record<string,unknown>)[key]!=="string")))throw new Error("Invalid snapshot identity payload");
   return catalog;
 }
-export async function prepareSnapshot(o:{agentDir:string;mode:"full"|"merge"},original:BackupManifest,stage:string,current:Collection,roots:Record<string,string>,passthrough=new Set<string>(),originalTargets=new Map<string,string>()){
+export async function prepareSnapshot(o:{agentDir:string;mode:"full"|"merge";preserveExtensionSettings?:boolean},original:BackupManifest,stage:string,current:Collection,roots:Record<string,string>,passthrough=new Set<string>(),originalTargets=new Map<string,string>()){
   const currentCatalog=sourceCatalog(JSON.parse(current.entries.find(e=>e.relativePath===IDENTITY_FILE)!.data!.toString()));
   const sourceIndex=original.entries.findIndex(e=>e.relativePath===IDENTITY_FILE&&original.roots.find(r=>r.id===e.rootId)?.kind==="agent");
   if(sourceIndex>=0&&original.entries[sourceIndex].size>16*1024*1024)throw new Error("Oversized snapshot identity payload");
@@ -151,7 +152,14 @@ export async function prepareSnapshot(o:{agentDir:string;mode:"full"|"merge"},or
           const id=randomUUID(),relativePath=UNAVAILABLE_DIR+"/"+id+"/"+filename;
           const copy={...resource,id:"resource-"+id,stableId:id,rootId:agentRoot.id,relativePath:UNAVAILABLE_DIR+"/"+id,availability:"offlineReady" as const,sensitive:true};manifest.resources.push(copy);const previous=current.entries.find(e=>e.source===target);if(!previous)throw new Error("Previous configuration state unavailable");manifest.entries.push({...entry,size:previous.size,sha256:previous.sha256,rootId:agentRoot.id,resourceId:copy.id,relativePath,path:agentRoot.id+"/"+relativePath});await copyPrivate(target,path.join(stage,String(manifest.entries.length-1)),{hash:previous.sha256,size:previous.size});quarantineRecords.set(id,{reason:"Previous malformed local configuration retained",sourceId:currentTargets.get(target.toLowerCase())?.stableId,originalTarget:target,originalRelativePath:entry.relativePath,originalRootKind:manifest.roots.find(r=>r.id===entry.rootId)!.kind,originalKind:resource.kind});
         }
-        await writeStaged(manifest,stage,index,Buffer.from(JSON.stringify(combineConfig(local??{},value,o.mode==="merge"))));resource.availability="offlineReady";
+        if (filename === "settings.json" && object(value)) {
+          // Remote declarations are committed only after the isolated installation succeeds.
+          const combined = combineConfig(local??{},value,o.mode==="merge") as Record<string,unknown>;
+          const keepCustom = object(local) && (o.preserveExtensionSettings || Array.isArray(local.packages) || Array.isArray(local.extensions) || current.manifest.resources.some(r=>r.kind==="extensions"));
+          const preserved = preserveExtensionConfig(object(local) ? local : {}, value, combined);
+          const output = keepCustom ? preserved : {...combined, ...(object(local) && Object.hasOwn(local,"packages") ? {packages:local.packages}:{}), ...(preserved.extensions ? {extensions:preserved.extensions}:{})};
+          await writeStaged(manifest,stage,index,Buffer.from(JSON.stringify(output)));
+        } else await writeStaged(manifest,stage,index,Buffer.from(JSON.stringify(combineConfig(local??{},value,o.mode==="merge"))));resource.availability="offlineReady";
       }else if(mapping&&resource.kind==="agents"&&entry.relativePath.endsWith(".md")&&entry.size<16*1024*1024){const text=await fs.readFile(path.join(stage,String(index)),"utf8");const rewritten=rewriteAgentFrontmatter(text,mapping);if(rewritten!==text)await writeStaged(manifest,stage,index,Buffer.from(rewritten));}
       else if(mapping&&["agents","settings","configuration"].includes(resource.kind)&&entry.relativePath.endsWith(".json")&&entry.size<16*1024*1024){const value=await parse(path.join(stage,String(index)));if(object(value))await writeStaged(manifest,stage,index,Buffer.from(JSON.stringify(rewriteEntityConfig(value,filename,mapping))));}
     }

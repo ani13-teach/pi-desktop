@@ -22,6 +22,7 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { recoverTransactions } from "../lib/backup/index";
 import { BackupController } from "./backup-controller";
+import { timeBackupPhase } from "../lib/backup/timing";
 import { getCheckpointPassword } from "./backup-key";
 import { PORTABLE_BACKUP_PREFERENCE_KEYS, validateBackupUiState } from "../shared/backup-preferences";
 import { openLocalFile } from "./local-file-open";
@@ -1546,16 +1547,18 @@ async function withStoppedBackend<T>(work: (agentDir: string, snapshot: ResultOf
   backupBusy = true;
   let sealed = false, stopped = false;
   try {
-    while (!sealed) {
-      signal?.throwIfAborted();
-      if (quitting) throw new Error("应用正在退出，备份操作已停止。");
-      const state = await backend.request("backup.status", {}, 10_000);
-      if (!state.busy) sealed = !(await backend.request("backup.quiesce", {}, 10_000)).busy;
-      if (!sealed) await delay(500);
-    }
+    await timeBackupPhase("backend.wait", async () => {
+      while (!sealed) {
+        signal?.throwIfAborted();
+        if (quitting) throw new Error("应用正在退出，备份操作已停止。");
+        const state = await backend.request("backup.status", {}, 10_000);
+        if (!state.busy) sealed = !(await backend.request("backup.quiesce", {}, 10_000)).busy;
+        if (!sealed) await delay(500);
+      }
+    });
     const { agentDir } = await backend.request("app.info", {}, 10_000);
-    const snapshot = await backend.request("backup.resources", {}, 10_000);
-    await backend.shutdown(30_000, true);
+    const snapshot = await timeBackupPhase("backend.resources", () => backend.request("backup.resources", {}, 10_000));
+    await timeBackupPhase("backend.stop", () => backend.shutdown(30_000, true));
     stopped = true;
     signal?.throwIfAborted();
     return await work(agentDir, snapshot);
@@ -1563,9 +1566,11 @@ async function withStoppedBackend<T>(work: (agentDir: string, snapshot: ResultOf
     try {
       if (!quitting && !backupRecoveryBlocked) {
         // A sealed backend cannot be returned to normal use after a failed snapshot.
-        if (sealed && !stopped && backend.running) await backend.shutdown(30_000, true);
-        if (!backend.running) backend.start();
-        await backend.request("app.info", {}, 60_000);
+        if (sealed && !stopped && backend.running) await timeBackupPhase("backend.stop", () => backend.shutdown(30_000, true));
+        await timeBackupPhase("backend.start", async () => {
+          if (!backend.running) backend.start();
+          await backend.request("app.info", {}, 60_000);
+        });
       }
     } finally { backupBusy = false; }
   }
@@ -1635,6 +1640,7 @@ function backupOwner(event: IpcMainInvokeEvent): number {
 ipcMain.handle(DESKTOP_CHANNEL.backupCreate, (event, input) => backupController.create(backupOwner(event), input));
 ipcMain.handle(DESKTOP_CHANNEL.backupListCheckpoints, event => backupController.checkpoints(backupOwner(event)));
 ipcMain.handle(DESKTOP_CHANNEL.backupRollback, (event, input) => backupController.rollback(backupOwner(event), input));
+ipcMain.handle(DESKTOP_CHANNEL.backupRetryExtensions, (event, input) => backupController.retryExtensions(backupOwner(event), input));
 ipcMain.handle(DESKTOP_CHANNEL.backupSelectProjects, event => backupController.selectProjects(backupOwner(event)));
 ipcMain.handle(DESKTOP_CHANNEL.backupScan, (event, input) => backupController.scan(backupOwner(event), input));
 ipcMain.handle(DESKTOP_CHANNEL.backupExport, (event, input) => backupController.export(backupOwner(event), input));

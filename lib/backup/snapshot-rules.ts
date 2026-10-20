@@ -8,7 +8,7 @@ export const UNAVAILABLE_DIR = ".backup-unavailable";
 export const SNAPSHOT_FILES = ["settings.json", "models.json", "auth.json", "provider-credentials.json", "skills-lock.json", "web-push.json", "mcp.json", "mcp-auth.json", "keybindings.json", "keybindings", "subagents.json", "agent-tool-description.md", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md", "automode.json", "automode.local.json", "automode.settings.json"];
 export const SNAPSHOT_DIRS = ["skills", "extensions", "prompts", "themes", "agents", "desktop-agents", "workflows"];
 export function completeSnapshot(m: BackupManifest): boolean {
-  return m.formatVersion === 3 && m.snapshot?.ruleVersion === 1 && m.snapshot.complete === true && SNAPSHOT_CATEGORIES.every(c => m.snapshot!.categories.includes(c)) && ["agent", "home"].every(kind => m.roots.some(root => root.kind === kind)) && m.uiState !== undefined && m.entries.some(entry => entry.relativePath === IDENTITY_FILE && m.roots.find(root => root.id === entry.rootId)?.kind === "agent");
+  return m.formatVersion === 3 && [1,2].includes(m.snapshot?.ruleVersion ?? 0) && m.snapshot?.complete === true && SNAPSHOT_CATEGORIES.every(c => m.snapshot!.categories.includes(c)) && ["agent", "home"].every(kind => m.roots.some(root => root.kind === kind)) && m.uiState !== undefined && m.entries.some(entry => entry.relativePath === IDENTITY_FILE && m.roots.find(root => root.id === entry.rootId)?.kind === "agent");
 }
 export function automaticRoot(root: BackupRoot, agentDir: string, homeDir: string): string {
   if (root.kind === "agent") return path.resolve(agentDir);
@@ -18,7 +18,7 @@ export function automaticRoot(root: BackupRoot, agentDir: string, homeDir: strin
 export function snapshotExcluded(name: string): boolean {
   return /^(?:node_modules|\.git|\.cache|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.turbo|coverage|cache|caches|logs?|tmp|temp|sessions?|session-history|chat-history|agent-memory(?:-local)?|backup-imports|\.backup-history|\.backup-transactions|\.backup-restore-.+|\.pi-backup-.+)$/i.test(name);
 }
-const machineFields = new Set(["sessionDir", "trustedPaths", "trustedProjects", "projectTrust", "trust", "keychain", "keychainService", "keychainAccount", "systemKeychain", "installationId", "deviceId", "machineId", "lastUpdateCheck", "updateCache"]);
+const machineFields = new Set(["backupExtensionSources", "sessionDir", "trustedPaths", "trustedProjects", "projectTrust", "trust", "keychain", "keychainService", "keychainAccount", "systemKeychain", "installationId", "deviceId", "machineId", "lastUpdateCheck", "updateCache"]);
 export function portableConfig(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(portableConfig);
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([key]) => !machineFields.has(key) && !["__proto__", "constructor", "prototype"].includes(key)).map(([key, item]) => [key, portableConfig(item)]));

@@ -58,7 +58,7 @@ test("actual window smoke child JSONL restores its relation, lifecycle and compl
   assert.equal(run.profile, "work");
   assert.equal(run.status, "completed");
   assert.equal(run.result, markers.childAnswer);
-  const metadata = childEntries.find((entry) => entry.type === "custom" && entry.customType === "pi-web:subagent");
+  const metadata = childEntries.find((entry) => entry.type === "custom" && entry.customType === "pi-desktop:subagent");
   assert.equal(data.childFixture[0].parentSession, metadata.data.parentSessionPath);
   const resources = readSubagentSessionResources(childEntries);
   assert.equal(resources.loadSkills, false);

@@ -40,17 +40,24 @@ function stateFilePath(): string {
   return join(getAgentDir(), "web-push.json");
 }
 
-/**
- * VAPID subject must be a valid `mailto:` or `https:` URL. Apple's push
- * service rejects requests whose subject is not a syntactically valid URL
- * (e.g. the previously used `mailto:pi-web@localhost`, which Apple answers
- * with 403 BadJwtToken), so default to the project homepage and let operators
- * override it via PI_WEB_PUSH_SUBJECT.
- */
-export function vapidSubject(): string {
-  const configured = process.env.PI_WEB_PUSH_SUBJECT?.trim();
-  if (configured) return configured;
-  return "https://github.com/agegr/pi-web";
+export class WebPushConfigurationError extends Error {
+  constructor() {
+    super("Set PI_DESKTOP_PUSH_SUBJECT to a valid mailto: contact address or HTTPS contact URL.");
+    this.name = "WebPushConfigurationError";
+  }
+}
+
+/** VAPID uses the operator's contact address, not a third-party project URL. */
+export function vapidSubject(value = process.env.PI_DESKTOP_PUSH_SUBJECT): string {
+  const subject = value?.trim();
+  if (!subject || /\s/.test(subject)) throw new WebPushConfigurationError();
+  try {
+    const url = new URL(subject);
+    if (url.protocol === "https:" && url.hostname && !url.username && !url.password) return subject;
+    if (url.protocol === "mailto:" && /^[^@/?#]+@[^@/?#]+\.[^@/?#]+$/.test(url.pathname)
+      && !url.search && !url.hash) return subject;
+  } catch { /* Invalid contact URLs use the same configuration error. */ }
+  throw new WebPushConfigurationError();
 }
 
 // Ask the push service to deliver immediately. Lower urgencies let idle
@@ -176,21 +183,23 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
 }
 
 declare global {
-  var __piWebPushNotifier: Promise<WebPushNotifier> | undefined;
+  var __piDesktopPushNotifier: Promise<WebPushNotifier> | undefined;
 }
 
 function getNotifier(): Promise<WebPushNotifier> {
-  if (!globalThis.__piWebPushNotifier) {
-    globalThis.__piWebPushNotifier = Promise.resolve().then(() => createWebPushNotifier(getDefaultEnvironment()));
+  if (!globalThis.__piDesktopPushNotifier) {
+    globalThis.__piDesktopPushNotifier = Promise.resolve().then(() => createWebPushNotifier(getDefaultEnvironment()));
   }
-  return globalThis.__piWebPushNotifier;
+  return globalThis.__piDesktopPushNotifier;
 }
 
 export function getVapidPublicKey(): Promise<string> {
+  vapidSubject();
   return getNotifier().then((notifier) => notifier.getVapidPublicKey());
 }
 
 export function addSubscription(subscription: PushSubscriptionRecord): Promise<void> {
+  vapidSubject();
   return getNotifier().then((notifier) => notifier.addSubscription(subscription));
 }
 

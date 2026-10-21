@@ -331,6 +331,9 @@ export async function POST(req: Request) {
     };
     if (!body.cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
     if (!body.action) return NextResponse.json({ error: "action required" }, { status: 400 });
+    if (typeof body.source === "string" && /^[!+-]?builtin:/.test(body.source.trim())) {
+      return NextResponse.json({ error: "Built-in extensions are managed through builtin settings" }, { status: 400 });
+    }
     const allowedRoots = await getAllowedFileRoots();
     if (!isExistingFilePathAllowed(body.cwd, allowedRoots)) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });

@@ -6,7 +6,7 @@ import test, { after, afterEach } from "node:test";
 import { createJiti } from "jiti";
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
-const testAgentDir = await mkdtemp(join(tmpdir(), "pi-web-subagent-route-global-"));
+const testAgentDir = await mkdtemp(join(tmpdir(), "pi-desktop-subagent-route-global-"));
 process.env.PI_CODING_AGENT_DIR = testAgentDir;
 
 const jiti = createJiti(import.meta.url, {
@@ -59,7 +59,7 @@ function jsonRequest(method, body) {
 }
 
 test("profiles route creates, lists, and deletes a project profile", async (t) => {
-  const cwd = await mkdtemp(join(tmpdir(), "pi-web-subagent-route-"));
+  const cwd = await mkdtemp(join(tmpdir(), "pi-desktop-subagent-route-"));
   allowFileRoot(cwd);
   t.after(() => rm(cwd, { recursive: true, force: true }));
 
@@ -93,7 +93,7 @@ test("profiles route creates, lists, and deletes a project profile", async (t) =
 });
 
 test("profiles route keeps same-name global and project profiles independently editable", async (t) => {
-  const cwd = await mkdtemp(join(tmpdir(), "pi-web-subagent-route-"));
+  const cwd = await mkdtemp(join(tmpdir(), "pi-desktop-subagent-route-"));
   allowFileRoot(cwd);
   t.after(() => rm(cwd, { recursive: true, force: true }));
 
@@ -257,7 +257,7 @@ test("all five built-in agents use writable CRUD files with native precedence in
 });
 
 test("profiles route rejects missing paths, malformed profiles, and unsafe names", async (t) => {
-  const cwd = await mkdtemp(join(tmpdir(), "pi-web-subagent-route-"));
+  const cwd = await mkdtemp(join(tmpdir(), "pi-desktop-subagent-route-"));
   allowFileRoot(cwd);
   t.after(() => rm(cwd, { recursive: true, force: true }));
 

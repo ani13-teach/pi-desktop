@@ -1,4 +1,4 @@
-import { addSubscription, type PushSubscriptionRecord } from "@/lib/web-push";
+import { addSubscription, WebPushConfigurationError, type PushSubscriptionRecord } from "@/lib/web-push";
 
 export const dynamic = "force-dynamic";
 
@@ -31,10 +31,17 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const locale = body.locale === "zh-CN" ? "zh-CN" : "en";
-  await addSubscription({
-    endpoint: body.subscription.endpoint,
-    keys: body.subscription.keys,
-    locale,
-  });
+  try {
+    await addSubscription({
+      endpoint: body.subscription.endpoint,
+      keys: body.subscription.keys,
+      locale,
+    });
+  } catch (error) {
+    if (error instanceof WebPushConfigurationError) {
+      return Response.json({ error: error.message }, { status: 503 });
+    }
+    throw error;
+  }
   return Response.json({ ok: true });
 }

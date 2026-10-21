@@ -13,10 +13,8 @@ function readVersion(pkgPath: string): string {
   return parsed.version;
 }
 
-// Both versions are read from the installed packages so they cannot drift from
-// what actually ships. The desktop suffix keeps the host out of the web
-// app-update check, which only understands plain "x.y.z" versions.
-const appVersion = `${readVersion(join(root, "package.json"))}-desktop`;
+// Read both versions from the packages that actually ship.
+const appVersion = readVersion(join(root, "package.json"));
 const piVersion = readVersion(
   join(root, "node_modules", "@earendil-works", "pi-coding-agent", "package.json"),
 );
@@ -29,7 +27,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: [
-      // Next.js APIs the ported pi-web UI expects, mapped onto the desktop.
+      // Next.js APIs the ported pi-desktop UI expects, mapped onto the desktop.
       { find: /^next\/navigation$/, replacement: `${root}renderer/shims/next-navigation.ts` },
       { find: /^next\/image$/, replacement: `${root}renderer/shims/next-image.tsx` },
       { find: /^next\/font\/google$/, replacement: `${root}renderer/shims/next-font.ts` },

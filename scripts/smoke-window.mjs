@@ -162,7 +162,7 @@ const asArray = (value) => (value == null ? [] : Array.isArray(value) ? value : 
  * A child is only followed when it started at or after the root. Windows keeps
  * the parent id a process was created with, so once that id is recycled, an
  * unrelated long-running process still names one of our pids as its parent and
- * its whole subtree would be pulled in — the user's own pi-web server showed up
+ * its whole subtree would be pulled in — the user's own pi-desktop server showed up
  * as "listening" this way. A process cannot have been started by one that began
  * later, so the creation time rules that case out.
  */

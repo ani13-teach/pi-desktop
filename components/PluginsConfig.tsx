@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sendAgentCommand } from "@/lib/agent-client";
 import type { PluginPackageInfo, PluginStandaloneExtensionInfo, PluginUpdateResult, PluginsResponse } from "@/lib/api-types";
 import { useI18n } from "@/hooks/useI18n";
+import type { DesktopBuiltinSetting, DesktopBuiltinUpdate } from "@/lib/desktop-builtin-settings";
 import { CatalogIcon, CatalogPath } from "./SkillsConfig";
 import {
   getLastSettingsSelection,
@@ -51,6 +52,68 @@ function packageKey(pkg: Pick<PluginPackageInfo, "source" | "scope">): string {
 
 function extensionKey(extension: PluginStandaloneExtensionInfo): string {
   return `extension\0${extension.path}`;
+}
+
+export function isDesktopBuiltinCopy(path: string): boolean {
+  const normalized = path.replace(/\\/g, "/");
+  return /(?:^|\/)(?:responses-instructions|codemode-preference|model-thinking-memory)(?:\.(?:ts|js)|\/index\.(?:ts|js))$/.test(normalized)
+    || /^builtin:(?:responses-instructions|codemode-preference|model-thinking-memory)$/.test(normalized);
+}
+
+function builtinKey(builtin: DesktopBuiltinSetting): string {
+  return `builtin:${builtin.id}`;
+}
+
+function BuiltinExtensionDetail({ builtin, busy, onSave }: {
+  builtin: DesktopBuiltinSetting;
+  busy: boolean;
+  onSave: (update: DesktopBuiltinUpdate) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const providers = builtin.options?.excludedProviders.join("\n") ?? "";
+  const [draft, setDraft] = useState(providers);
+  useEffect(() => setDraft(providers), [providers]);
+  return (
+    <ConfigDetailStack className="catalog-detail-stack">
+      <div className="catalog-heading">
+        <ConfigDetailHeader>
+          <ConfigDetailHeaderInfo className="catalog-identity">
+            <CatalogIcon kind="plugin" />
+            <div className="catalog-heading-copy">
+              <ConfigDetailTitle>{t(`plugins.builtin.${builtin.id}`)}</ConfigDetailTitle>
+              <div className="catalog-tags">
+                <span className="catalog-badge">{t("plugins.builtins")}</span>
+                <span className="catalog-state"><ConfigStatusDot active={builtin.enabled} />{builtin.enabled ? t("agents.runtime.enabled") : t("i18n.disabled")}</span>
+              </div>
+            </div>
+          </ConfigDetailHeaderInfo>
+          <ConfigDetailActions>
+            <ConfigSwitch checked={builtin.enabled} loading={busy} label={t(`plugins.builtin.${builtin.id}`)}
+              onChange={(enabled) => void onSave({ id: builtin.id, enabled })} />
+          </ConfigDetailActions>
+        </ConfigDetailHeader>
+        <p className="catalog-description catalog-muted">{t(`plugins.builtin.${builtin.id}.description`)}</p>
+      </div>
+      {builtin.error && <div className="config-sidebar-message is-error">{builtin.error}</div>}
+      {builtin.id === "responses-instructions" && (
+        <section className="catalog-section">
+          <ConfigField label={<label htmlFor="builtin-excluded-providers">{t("plugins.excludedProviders")}</label>}>
+            <textarea id="builtin-excluded-providers" className="catalog-input" rows={4}
+              style={{ width: "100%", height: "auto", minHeight: 110, padding: "10px 12px", lineHeight: 1.5, boxSizing: "border-box", resize: "vertical" }}
+              value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)} />
+          </ConfigField>
+          <ConfigDetailActions>
+            <ConfigButton variant="primary" disabled={busy || draft === providers}
+              onClick={() => void onSave({ id: builtin.id, options: {
+                excludedProviders: [...new Set(draft.split(/[\n,，]/).map((value) => value.trim()).filter(Boolean))],
+              } })}>
+              {busy ? t("i18n.saving") : t("i18n.save")}
+            </ConfigButton>
+          </ConfigDetailActions>
+        </section>
+      )}
+    </ConfigDetailStack>
+  );
 }
 
 function resourceSummary(pkg: PluginPackageInfo, t: ReturnType<typeof useI18n>["t"]): string {
@@ -374,6 +437,8 @@ export function PluginsConfig({
 }) {
   const { t } = useI18n();
   const [data, setData] = useState<PluginsResponse | null>(null);
+  const [builtins, setBuiltins] = useState<DesktopBuiltinSetting[]>([]);
+  const [builtinReloadPending, setBuiltinReloadPending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("plugins", cwd));
@@ -391,7 +456,9 @@ export function PluginsConfig({
   const [updatingAll, setUpdatingAll] = useState(false);
 
   const packages = useMemo(() => data?.packages ?? [], [data?.packages]);
-  const standaloneExtensions = useMemo(() => data?.standaloneExtensions ?? [], [data?.standaloneExtensions]);
+  const standaloneExtensions = useMemo(() => (data?.standaloneExtensions ?? []).filter((extension) => !isDesktopBuiltinCopy(extension.path)), [data?.standaloneExtensions]);
+  const selectedBuiltin = builtins.find((builtin) => builtinKey(builtin) === selected) ?? null;
+  const filteredBuiltins = builtins.filter((builtin) => [builtin.id, t(`plugins.builtin.${builtin.id}`)].some((value) => value.toLocaleLowerCase().includes(listQuery.trim().toLocaleLowerCase())));
   const selectedPackage = packages.find((pkg) => packageKey(pkg) === selected) ?? null;
   const selectedExtension = standaloneExtensions.find((extension) => extensionKey(extension) === selected) ?? null;
   const projectResourcesLoaded = data?.projectResourcesLoaded ?? true;
@@ -411,17 +478,25 @@ export function PluginsConfig({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/plugins?cwd=${encodeURIComponent(cwd)}`);
+      const [res, builtinRes] = await Promise.all([
+        fetch(`/api/plugins?cwd=${encodeURIComponent(cwd)}`), fetch("/api/plugins/builtins"),
+      ]);
       const next = (await res.json()) as PluginsResponse & { error?: string };
+      const builtinData = (await builtinRes.json()) as { builtins: DesktopBuiltinSetting[]; error?: string };
       if (!res.ok || next.error) throw new Error(next.error ?? `HTTP ${res.status}`);
+      if (!builtinRes.ok || builtinData.error) throw new Error(builtinData.error ?? `HTTP ${builtinRes.status}`);
+      next.standaloneExtensions = next.standaloneExtensions.filter((extension) => !isDesktopBuiltinCopy(extension.path));
       setData(next);
-      setAddMode((current) => (next.packages.length === 0 && next.standaloneExtensions.length === 0) || current);
+      setBuiltins(builtinData.builtins);
       setSelected((current) => {
         if (current && (
-          next.packages.some((pkg) => packageKey(pkg) === current)
+          builtinData.builtins.some((builtin) => builtinKey(builtin) === current)
+          || next.packages.some((pkg) => packageKey(pkg) === current)
           || next.standaloneExtensions.some((extension) => extensionKey(extension) === current)
         )) return current;
-        return next.packages[0]
+        return builtinData.builtins[0]
+          ? builtinKey(builtinData.builtins[0])
+          : next.packages[0]
           ? packageKey(next.packages[0])
           : next.standaloneExtensions[0]
             ? extensionKey(next.standaloneExtensions[0])
@@ -537,7 +612,7 @@ export function PluginsConfig({
           : next.standaloneExtensions[0]
             ? extensionKey(next.standaloneExtensions[0])
             : null);
-        if (next.packages.length === 0 && next.standaloneExtensions.length === 0) setAddMode(true);
+        if (next.packages.length === 0 && next.standaloneExtensions.length === 0 && builtins.length === 0) setAddMode(true);
         setActionMessage(t("i18n.packageRemoved"));
         setUpdateStatuses((current) => {
           const nextStatuses = { ...current };
@@ -565,7 +640,7 @@ export function PluginsConfig({
     } finally {
       setBusyKey(null);
     }
-  }, [busyKey, cwd, t, updatingAll]);
+  }, [builtins.length, busyKey, cwd, t, updatingAll]);
 
   const installPlugin = useCallback(async () => {
     const source = normalizePluginSourceInput(installSource).trim();
@@ -607,13 +682,41 @@ export function PluginsConfig({
       await sendAgentCommand(sessionId, { type: "reload" });
       onReloaded?.();
       await loadPlugins();
+      setBuiltinReloadPending(false);
       setActionMessage(t("i18n.sessionReloaded"));
+      return true;
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [loadPlugins, onReloaded, sessionId, t]);
+
+  const saveBuiltin = useCallback(async (update: DesktopBuiltinUpdate) => {
+    if (busyKey !== null || updatingAll) return;
+    setBusyKey(`builtin:${update.id}`);
+    setActionError(null);
+    setActionMessage(null);
+    setUpdateError(null);
+    try {
+      const res = await fetch("/api/plugins/builtins", {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(update),
+      });
+      const next = (await res.json()) as { builtins: DesktopBuiltinSetting[]; error?: string };
+      if (!res.ok || next.error) throw new Error(next.error ?? `HTTP ${res.status}`);
+      setBuiltins(next.builtins);
+      if (sessionId) {
+        setBuiltinReloadPending(true);
+        if (!await reloadSession()) return;
+      }
+      setActionMessage(t("i18n.saved"));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyKey(null);
     }
-  }, [loadPlugins, onReloaded, sessionId, t]);
+  }, [busyKey, reloadSession, sessionId, t, updatingAll]);
 
   const addBusy = busyKey?.startsWith("install:") ?? false;
   const availableUpdateCount = Object.values(updateStatuses).filter(
@@ -646,12 +749,29 @@ export function PluginsConfig({
                 <div className="config-sidebar-message is-error">
                   {error}
                 </div>
-              ) : filteredPackages.length === 0 && filteredExtensions.length === 0 ? (
+              ) : filteredPackages.length === 0 && filteredExtensions.length === 0 && filteredBuiltins.length === 0 ? (
                 <div className="config-sidebar-message is-empty">
                   {listQuery.trim() ? t("i18n.noResults") : t("i18n.noPlugins")}
                 </div>
               ) : (
                 <>
+                  {filteredBuiltins.length > 0 && (
+                    <div className="config-sidebar-group">
+                      <ConfigSidebarGroupLabel>{t("plugins.builtins")}</ConfigSidebarGroupLabel>
+                      {filteredBuiltins.map((builtin) => (
+                        <ConfigSidebarItem key={builtin.id} active={!addMode && selected === builtinKey(builtin)}
+                          onClick={() => {
+                            setSelected(builtinKey(builtin)); setAddMode(false);
+                            setActionError(null); setActionMessage(null);
+                          }}>
+                          <ConfigStatusDot active={builtin.enabled} />
+                          <ConfigSidebarText className={`is-grow${builtin.enabled ? "" : " is-muted"}`}>
+                            {t(`plugins.builtin.${builtin.id}`)}
+                          </ConfigSidebarText>
+                        </ConfigSidebarItem>
+                      ))}
+                    </div>
+                  )}
                   {filteredExtensions.length > 0 && (
                     <div className="config-sidebar-group">
                       <ConfigSidebarGroupLabel>{t("i18n.extensions")}</ConfigSidebarGroupLabel>
@@ -740,7 +860,10 @@ export function PluginsConfig({
                 onScopeChange={setInstallScope}
                 onInstall={installPlugin}
               />
-            ) : loading ? null : selectedExtension ? (
+            ) : loading ? null : selectedBuiltin ? (
+              <BuiltinExtensionDetail key={selectedBuiltin.id} builtin={selectedBuiltin}
+                busy={busyKey !== null || updatingAll} onSave={saveBuiltin} />
+            ) : selectedExtension ? (
               <StandaloneExtensionDetail extension={selectedExtension} />
             ) : selectedPackage ? (
               <PackageDetail
@@ -789,6 +912,11 @@ export function PluginsConfig({
             )}
         >
           {!embedded && <ConfigButton onClick={onClose}>{t("i18n.close")}</ConfigButton>}
+          {builtinReloadPending && sessionId && (
+            <ConfigButton onClick={() => void reloadSession()} disabled={footerBusy}>
+              {t("i18n.reloadSession")}
+            </ConfigButton>
+          )}
           {hasCheckablePackages && (
             <ConfigButton
               variant={availableUpdateCount > 0 ? "primary" : "secondary"}

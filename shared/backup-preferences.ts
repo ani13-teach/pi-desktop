@@ -7,11 +7,11 @@ export const BACKUP_UI_RESOURCE_ID = "ui-preferences";
 export const BACKUP_PREFERENCE_KEYS = [
   "pi-theme", "pi-locale", "pi-sound-enabled", "pi-quote-selection-enabled", "pi-sidebar-width",
   "pi-right-panel-width", "pi-chat-content-width", "pi-chat-content-font-size", "pi-model-favorites",
-  "pi-thinking-expanded", "pi-tool-preset", "pi-web:file-explorer:open", "pi-web:settings-navigation",
-  "pi-web:last-open-by-workspace", "pi-web:last-custom-cwd", "pi-web:unread-session-ids",
+  "pi-thinking-expanded", "pi-tool-preset", "pi-desktop:file-explorer:open", "pi-desktop:settings-navigation",
+  "pi-desktop:last-open-by-workspace", "pi-desktop:last-custom-cwd", "pi-desktop:unread-session-ids",
 ] as const;
 /** Navigation paths and session identities belong to the current device. */
-export const DEVICE_BACKUP_PREFERENCE_KEYS = ["pi-web:last-open-by-workspace", "pi-web:last-custom-cwd", "pi-web:unread-session-ids"] as const;
+export const DEVICE_BACKUP_PREFERENCE_KEYS = ["pi-desktop:last-open-by-workspace", "pi-desktop:last-custom-cwd", "pi-desktop:unread-session-ids"] as const;
 export const PORTABLE_BACKUP_PREFERENCE_KEYS = BACKUP_PREFERENCE_KEYS.filter(key => !(DEVICE_BACKUP_PREFERENCE_KEYS as readonly string[]).includes(key));
 export function portableBackupUiState(value: unknown): BackupUiState {
   const validated = validateBackupUiState(value);

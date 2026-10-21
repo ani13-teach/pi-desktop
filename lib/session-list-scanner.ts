@@ -56,10 +56,10 @@ function isSubagentRelation(value: unknown): value is SubagentRelation {
 }
 
 declare global {
-	var __piWebScanIndex: Map<string, IndexEntry> | undefined;
-	var __piWebScanIndexLoaded: boolean | undefined;
-	var __piWebScanIndexVersion: number | undefined;
-	var __piWebScanIndexSaveQueued: boolean | undefined;
+	var __piDesktopScanIndex: Map<string, IndexEntry> | undefined;
+	var __piDesktopScanIndexLoaded: boolean | undefined;
+	var __piDesktopScanIndexVersion: number | undefined;
+	var __piDesktopScanIndexSaveQueued: boolean | undefined;
 }
 
 function parseLine(line: string): RawEntry | null {
@@ -270,23 +270,23 @@ async function runPool<T>(items: T[], worker: (item: T) => Promise<void>) {
 function getIndex(): Map<string, IndexEntry> {
 	// HMR can preserve globals from an older scanner implementation. Never
 	// stamp those incomplete summaries with the new persisted format version.
-	if (globalThis.__piWebScanIndexVersion !== INDEX_FORMAT_VERSION) {
-		globalThis.__piWebScanIndex = undefined;
-		globalThis.__piWebScanIndexLoaded = undefined;
-		globalThis.__piWebScanIndexVersion = INDEX_FORMAT_VERSION;
+	if (globalThis.__piDesktopScanIndexVersion !== INDEX_FORMAT_VERSION) {
+		globalThis.__piDesktopScanIndex = undefined;
+		globalThis.__piDesktopScanIndexLoaded = undefined;
+		globalThis.__piDesktopScanIndexVersion = INDEX_FORMAT_VERSION;
 	}
-	if (!globalThis.__piWebScanIndex) globalThis.__piWebScanIndex = new Map();
-	return globalThis.__piWebScanIndex;
+	if (!globalThis.__piDesktopScanIndex) globalThis.__piDesktopScanIndex = new Map();
+	return globalThis.__piDesktopScanIndex;
 }
 
 function indexFilePath(): string {
-	return join(getAgentDir(), "pi-web-session-index.json");
+	return join(getAgentDir(), "pi-desktop-session-index.json");
 }
 
 function loadPersistedIndex(): void {
 	const index = getIndex();
-	if (globalThis.__piWebScanIndexLoaded) return;
-	globalThis.__piWebScanIndexLoaded = true;
+	if (globalThis.__piDesktopScanIndexLoaded) return;
+	globalThis.__piDesktopScanIndexLoaded = true;
 	const path = indexFilePath();
 	if (!existsSync(path)) return;
 	try {
@@ -337,10 +337,10 @@ function loadPersistedIndex(): void {
 }
 
 function queueIndexPersist(): void {
-	if (globalThis.__piWebScanIndexSaveQueued) return;
-	globalThis.__piWebScanIndexSaveQueued = true;
+	if (globalThis.__piDesktopScanIndexSaveQueued) return;
+	globalThis.__piDesktopScanIndexSaveQueued = true;
 	queueMicrotask(() => {
-		globalThis.__piWebScanIndexSaveQueued = undefined;
+		globalThis.__piDesktopScanIndexSaveQueued = undefined;
 		try {
 			const entries: Record<string, IndexEntry> = {};
 			for (const [pathKey, entry] of getIndex()) entries[pathKey] = entry;
@@ -433,8 +433,8 @@ export async function listSessionsIncremental(): Promise<ScannedSessionInfo[]> {
 
 /** Test seam: drop all in-memory index state. */
 export function resetSessionScanIndexForTests(): void {
-	globalThis.__piWebScanIndex = undefined;
-	globalThis.__piWebScanIndexLoaded = undefined;
-	globalThis.__piWebScanIndexVersion = undefined;
-	globalThis.__piWebScanIndexSaveQueued = undefined;
+	globalThis.__piDesktopScanIndex = undefined;
+	globalThis.__piDesktopScanIndexLoaded = undefined;
+	globalThis.__piDesktopScanIndexVersion = undefined;
+	globalThis.__piDesktopScanIndexSaveQueued = undefined;
 }

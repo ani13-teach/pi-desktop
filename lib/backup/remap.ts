@@ -87,7 +87,7 @@ export async function remapStagedPaths(manifest: BackupManifest, stageDir: strin
         try {
           const row = JSON.parse(lines[i]) as Record<string, unknown>;
           if (row.type === "session") { row.cwd = remap(row.cwd); if (row.parentSession) row.parentSession = remap(row.parentSession); lines[i] = JSON.stringify(row); changed = true; }
-          if (row.type === "custom" && row.customType === "pi-web:subagent" && row.data && typeof row.data === "object") { const data = row.data as Record<string, unknown>; if (data.parentSessionPath) data.parentSessionPath = remap(data.parentSessionPath); lines[i]=JSON.stringify(row);changed=true; }
+          if (row.type === "custom" && row.customType === "pi-desktop:subagent" && row.data && typeof row.data === "object") { const data = row.data as Record<string, unknown>; if (data.parentSessionPath) data.parentSessionPath = remap(data.parentSessionPath); lines[i]=JSON.stringify(row);changed=true; }
         } catch { /* historical text rows remain byte-for-byte */ }
       }
       if (changed) next = lines.join("\n");
@@ -95,8 +95,8 @@ export async function remapStagedPaths(manifest: BackupManifest, stageDir: strin
     if (next !== undefined) { const bytes = Buffer.from(next); const h = await fs.open(file,"r+"); try { await h.truncate(0); await h.writeFile(bytes); await h.sync(); } finally { await h.close(); } e.size = bytes.length; e.sha256 = createHash("sha256").update(bytes).digest("hex"); }
   }
   if (result.uiState) {
-    for (const key of ["pi-web:last-custom-cwd"]) if (result.uiState[key]) result.uiState[key] = remap(result.uiState[key]) as string;
-    for (const key of ["pi-web:last-open-by-workspace"]) if (result.uiState[key]) {
+    for (const key of ["pi-desktop:last-custom-cwd"]) if (result.uiState[key]) result.uiState[key] = remap(result.uiState[key]) as string;
+    for (const key of ["pi-desktop:last-open-by-workspace"]) if (result.uiState[key]) {
       try { const parsed = JSON.parse(result.uiState[key]); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) result.uiState[key] = JSON.stringify(Object.fromEntries(Object.entries(parsed).map(([k,v]) => [remap(k), v]))); } catch { /* unknown preference remains unchanged */ }
     }
   }

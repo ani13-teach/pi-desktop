@@ -27,7 +27,7 @@ const {
 const { SessionManager } = await jiti.import("@earendil-works/pi-coding-agent");
 
 test("list versions expose idle session creation, rename and deletion to other windows", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-web-list-sync-"));
+  const dir = await mkdtemp(join(tmpdir(), "pi-desktop-list-sync-"));
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   invalidateSessionListCache();
@@ -77,7 +77,7 @@ test("list versions expose idle session creation, rename and deletion to other w
 });
 
 test("session listing returns a gzip-compressed response when the client accepts it", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-web-list-gzip-"));
+  const dir = await mkdtemp(join(tmpdir(), "pi-desktop-list-gzip-"));
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   invalidateSessionListCache();
@@ -106,7 +106,7 @@ test("session listing returns a gzip-compressed response when the client accepts
 });
 
 test("deleting an unpersisted session shuts down its runtime and invalidates caches", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-web-delete-empty-"));
+  const dir = await mkdtemp(join(tmpdir(), "pi-desktop-delete-empty-"));
   const previousRegistry = globalThis.__piSessions;
   const ids = [];
   globalThis.__piSessions = new Map();
@@ -177,7 +177,7 @@ test("live agent state is available before the session file is persisted", () =>
 });
 
 test("deleting a session removes all persisted subagent descendants", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-web-delete-reparent-"));
+  const dir = await mkdtemp(join(tmpdir(), "pi-desktop-delete-reparent-"));
   const grandparentPath = join(dir, "grandparent.jsonl");
   const parentPath = join(dir, "parent.jsonl");
   const childPath = join(dir, "child.jsonl");
@@ -199,7 +199,7 @@ test("deleting a session removes all persisted subagent descendants", async (t) 
     header(childId, parentPath),
     JSON.stringify({
       type: "custom",
-      customType: "pi-web:subagent",
+      customType: "pi-desktop:subagent",
       id: "meta",
       parentId: null,
       timestamp: "2026-01-01T00:00:00.000Z",
@@ -217,7 +217,7 @@ test("deleting a session removes all persisted subagent descendants", async (t) 
     header(grandchildId, childPath),
     JSON.stringify({
       type: "custom",
-      customType: "pi-web:subagent",
+      customType: "pi-desktop:subagent",
       id: "grandchild-meta",
       parentId: null,
       timestamp: "2026-01-01T00:00:00.000Z",
@@ -265,7 +265,7 @@ test("live detail and state routes work without a persisted JSONL file", async (
     getLeafId: () => entry.id,
     getTree: () => [],
     getSessionName: () => undefined,
-    getSessionFile: () => `/tmp/pi-web-live-route-not-persisted-${process.pid}.jsonl`,
+    getSessionFile: () => `/tmp/pi-desktop-live-route-not-persisted-${process.pid}.jsonl`,
   };
   globalThis.__piSessions = new Map([[id, {
     isAlive: () => true,
@@ -321,7 +321,7 @@ test("session detail returns a gzip-compressed response when the client accepts 
     getLeafId: () => entry.id,
     getTree: () => [],
     getSessionName: () => undefined,
-    getSessionFile: () => `/tmp/pi-web-live-route-gzip-${process.pid}.jsonl`,
+    getSessionFile: () => `/tmp/pi-desktop-live-route-gzip-${process.pid}.jsonl`,
   };
   globalThis.__piSessions = new Map([[id, {
     isAlive: () => true,

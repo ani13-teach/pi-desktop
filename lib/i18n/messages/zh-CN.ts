@@ -4,11 +4,19 @@ import { mcpMessages } from "./mcp";
 import { settingsRefreshMessages } from "./settings-refresh";
 import type { LocalePlugin } from "../types";
 
-/** Pi Web 内置简体中文语言包。 */
+/** pi-desktop 内置简体中文语言包。 */
 export const zhCNLocale: LocalePlugin = {
   id: "zh-CN",
   label: "简体中文",
   messages: {
+    "plugins.builtins": "内置扩展",
+    "plugins.builtin.responses-instructions": "Responses 指令适配",
+    "plugins.builtin.codemode-preference": "Codemode 编排偏好",
+    "plugins.builtin.model-thinking-memory": "模型思考强度记忆",
+    "plugins.builtin.responses-instructions.description": "使用 OpenAI Responses API 时，将系统提示词放入 instructions。",
+    "plugins.builtin.codemode-preference.description": "优先使用 codemode 编排工具调用。",
+    "plugins.builtin.model-thinking-memory.description": "记住每个模型选择的思考强度。",
+    "plugins.excludedProviders": "排除的服务商（每行一个或逗号分隔）",
     ...authModelMessages("zh-CN"),
     ...settingsRefreshMessages("zh-CN"),
     "common.ok": "确定",
@@ -20,7 +28,7 @@ export const zhCNLocale: LocalePlugin = {
     "common.settings": "设置",
     "settings.title": "设置",
     "settings.general": "常规",
-    "settings.generalDescription": "选择 Pi Web 的显示方式和界面语言。",
+    "settings.generalDescription": "选择 pi-desktop 的显示方式和界面语言。",
     "settings.appearance": "外观",
     "settings.appearanceDescription": "选择浅色或深色主题，也可以跟随系统设置。",
     "settings.chatContentWidth": "聊天内容宽度",
@@ -225,7 +233,6 @@ export const zhCNLocale: LocalePlugin = {
     "agentSwitcher.status.failed": "失败",
     "agentSwitcher.status.aborted": "已中止",
     "agentSwitcher.status.interrupted": "已中断",
-    "appUpdate.releaseNotes": "Pi Web v{version} 可用，查看更新说明",
     "sidebar.hide": "隐藏侧边栏",
     "sidebar.show": "显示侧边栏",
     "theme.light": "主题：浅色",

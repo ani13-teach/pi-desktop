@@ -3,6 +3,7 @@ import { createDesktopMcpExtension } from "./mcp-runtime";
 import { createBuiltinAutomodeExtension, preferBuiltinAutomode, BUILTIN_AUTOMODE_PATH } from "./automode-builtin";
 import { createBuiltinRpivTodoExtension, preferBuiltinRpivTodo } from "./rpiv-todo-builtin";
 import { createDesktopCodemodeExtension } from "./codemode";
+import { createBuiltinSessionExtensions } from "./session-extensions-builtin";
 import { createProjectCommandBashExtension, preferUserBashExtension } from "./project-command-env";
 import { extensionCanonicalNames, parseExtensionsSpec } from "./subagent-core/resource-policy";
 import { readSubagentPluginManifest } from "./subagent-plugin-manifest";
@@ -16,7 +17,7 @@ export function createDesktopSessionExtensions(
   loadExtensions = true,
 ): InlineExtension[] {
   return [
-    ...(loadExtensions ? [createDesktopCodemodeExtension(),
+    ...(loadExtensions ? [createDesktopCodemodeExtension(), ...createBuiltinSessionExtensions(),
       { name: "tool-search", builtin: true, replaceable: true, factory: createToolSearchExtension() },
       createDesktopMcpExtension(cwd, settingsManager),
       createProjectCommandBashExtension({ cwd, settings: settingsManager }), createBuiltinRpivTodoExtension()] : []),

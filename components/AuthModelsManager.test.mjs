@@ -68,7 +68,7 @@ test("rendered model settings preserve drafts, OAuth, custom editors and respons
     import {I18nProvider} from './hooks/useI18n';
     localStorage.clear();
     localStorage.setItem('pi-locale', 'en');
-    localStorage.setItem('pi-web:settings-navigation', JSON.stringify({selections:{models:JSON.stringify({type:'oauth',providerId:'openai-codex'})}}));
+    localStorage.setItem('pi-desktop:settings-navigation', JSON.stringify({selections:{models:JSON.stringify({type:'oauth',providerId:'openai-codex'})}}));
     const models = [
       {id:'alpha-model',name:'Alpha Model',contextWindow:128000},
       {id:'beta-model-with-a-very-long-id-that-must-wrap',name:'Beta Model',contextWindow:200000},

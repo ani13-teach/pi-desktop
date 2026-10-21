@@ -75,7 +75,7 @@ export default function(pi) {
     await copyFile(join(dirname(backend), "desktop-extension-loader-fix.mjs"), join(dirname(launchBackend), "desktop-extension-loader-fix.mjs"));
     await cp(join(dirname(backend), "local-plugins", "pi-subagents"), join(dirname(launchBackend), "local-plugins", "pi-subagents"), { recursive: true });
   }
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_WEB_IDLE_TIMEOUT_MS: "0" };
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_DESKTOP_IDLE_TIMEOUT_MS: "0" };
   delete env.PI_CODING_AGENT_SESSION_DIR;
   delete env.NODE_PATH;
   child = fork(launchBackend, [], { execPath: join(installed, "Pi Desktop.exe"), cwd, env, stdio: ["ignore", "pipe", "pipe", "ipc"] });

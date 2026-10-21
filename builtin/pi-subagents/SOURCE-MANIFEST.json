@@ -144,7 +144,7 @@
     },
     "src/resource-policy.ts": {
       "sourceSha256": null,
-      "desktopSha256": "53257d28f477dab6c1d7fd7215fc0e7186101e477c68afda4745b7cc24e417e1"
+      "desktopSha256": "eec457989ce6b6ff335e75179de939ddfedcbeb7482e4db7a1651b7bdf0c06c3"
     },
     "src/restored-tools.ts": {
       "sourceSha256": null,

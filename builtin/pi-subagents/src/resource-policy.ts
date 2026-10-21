@@ -15,7 +15,7 @@ export function extensionCanonicalName(extPath: string): string {
   if (extPath.startsWith("builtin:")) return extPath.slice(8).toLowerCase();
   if (extPath.startsWith("<inline:") && extPath.endsWith(">")) {
     const name = extPath.slice(8, -1).toLowerCase();
-    return name === "pi-desktop-rpiv-todo" ? "rpiv-todo" : name === "pi-web-project-command-environment" ? "bash" : name;
+    return name === "pi-desktop-rpiv-todo" ? "rpiv-todo" : name === "pi-desktop-project-command-environment" ? "bash" : name;
   }
   const base = basename(extPath);
   const name = base === "index.ts" || base === "index.js"

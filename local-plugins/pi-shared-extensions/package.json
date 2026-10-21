@@ -1,0 +1,31 @@
+{
+  "name": "@local/pi-shared-extensions",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": [
+    "pi-package"
+  ],
+  "scripts": {
+    "build": "node ../../scripts/build-shared-extensions.mjs"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-coding-agent": "1.1.0",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./entries/responses-instructions.ts",
+      "./entries/codemode-preference.ts",
+      "./entries/model-thinking-memory.ts",
+      "./entries/rpiv-todo.ts",
+      "./entries/project-command-bash.ts",
+      "./entries/mcp.ts",
+      "./entries/codemode.ts",
+      "./entries/tool-search.ts"
+    ]
+  }
+}

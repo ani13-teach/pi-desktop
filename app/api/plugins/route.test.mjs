@@ -9,7 +9,7 @@ import { createJiti } from "jiti";
 const tempBase = process.platform === "win32"
   ? join(process.env.PUBLIC ?? join(dirname(homedir()), "Public"), "Documents")
   : tmpdir();
-const root = await mkdtemp(join(tempBase, "pi-web-plugin-route-"));
+const root = await mkdtemp(join(tempBase, "pi-desktop-plugin-route-"));
 const agentDir = join(root, "agent");
 const cwd = join(root, "project");
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;

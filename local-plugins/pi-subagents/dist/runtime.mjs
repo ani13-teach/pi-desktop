@@ -6994,7 +6994,7 @@ function extensionCanonicalName(extPath) {
   if (extPath.startsWith("builtin:")) return extPath.slice(8).toLowerCase();
   if (extPath.startsWith("<inline:") && extPath.endsWith(">")) {
     const name2 = extPath.slice(8, -1).toLowerCase();
-    return name2 === "pi-desktop-rpiv-todo" ? "rpiv-todo" : name2 === "pi-web-project-command-environment" ? "bash" : name2;
+    return name2 === "pi-desktop-rpiv-todo" ? "rpiv-todo" : name2 === "pi-desktop-project-command-environment" ? "bash" : name2;
   }
   const base = (0, import_node_path9.basename)(extPath);
   const name = base === "index.ts" || base === "index.js" ? (0, import_node_path9.basename)((0, import_node_path9.dirname)(extPath)) : base.replace(/\.(ts|js)$/, "");
@@ -10139,6 +10139,7 @@ init_mention();
 // src/mention-clone.ts
 var import_pi_coding_agent12 = require("@earendil-works/pi-coding-agent");
 init_child_context();
+init_desktop_host();
 init_mention();
 async function runMentionClone(opts) {
   const { ctx, type, message, agentTool } = opts;
@@ -10197,7 +10198,7 @@ async function runMentionClone(opts) {
     const created = await runInChildSessionContext(async () => {
       const agentDir = (0, import_pi_coding_agent12.getAgentDir)();
       const settingsManager = import_pi_coding_agent12.SettingsManager.create(ctx.cwd, agentDir);
-      const resourceLoader = new import_pi_coding_agent12.DefaultResourceLoader({
+      const loaderOptions = {
         cwd: ctx.cwd,
         agentDir,
         settingsManager,
@@ -10206,8 +10207,10 @@ async function runMentionClone(opts) {
         extensionFactories: [(pi) => {
           pi.on("before_agent_start", () => ({ systemPrompt }));
         }]
-      });
-      await resourceLoader.reload();
+      };
+      const resolvedOptions = await host?.resourceLoaderOptions?.(ctx.cwd, loaderOptions) ?? loaderOptions;
+      const resourceLoader = host?.createResourceLoader?.(resolvedOptions) ?? new import_pi_coding_agent12.DefaultResourceLoader(resolvedOptions);
+      await resourceLoader.reload(host?.reloadOptions?.(ctx.cwd));
       return (0, import_pi_coding_agent12.createAgentSession)({
         cwd: ctx.cwd,
         sessionManager: cloneManager,

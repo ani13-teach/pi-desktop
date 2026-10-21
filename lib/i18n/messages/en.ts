@@ -4,11 +4,19 @@ import { mcpMessages } from "./mcp";
 import { settingsRefreshMessages } from "./settings-refresh";
 import type { LocalePlugin } from "../types";
 
-/** Pi Web 内置英语语言包。 */
+/** pi-desktop 内置英语语言包。 */
 export const enLocale: LocalePlugin = {
   id: "en",
   label: "English",
   messages: {
+    "plugins.builtins": "Built-in extensions",
+    "plugins.builtin.responses-instructions": "Responses instructions",
+    "plugins.builtin.codemode-preference": "Codemode preference",
+    "plugins.builtin.model-thinking-memory": "Model thinking memory",
+    "plugins.builtin.responses-instructions.description": "Move the system prompt into instructions for the OpenAI Responses API.",
+    "plugins.builtin.codemode-preference.description": "Prefer codemode for tool orchestration.",
+    "plugins.builtin.model-thinking-memory.description": "Remember the thinking level selected for each model.",
+    "plugins.excludedProviders": "Excluded providers (one per line or comma-separated)",
     ...authModelMessages("en"),
     ...settingsRefreshMessages("en"),
     "common.ok": "OK",
@@ -20,7 +28,7 @@ export const enLocale: LocalePlugin = {
     "common.settings": "Settings",
     "settings.title": "Settings",
     "settings.general": "General",
-    "settings.generalDescription": "Choose how Pi Web looks and which language it uses.",
+    "settings.generalDescription": "Choose how pi-desktop looks and which language it uses.",
     "settings.appearance": "Appearance",
     "settings.appearanceDescription": "Select a theme or follow your system preference.",
     "settings.chatContentWidth": "Chat content width",
@@ -225,7 +233,6 @@ export const enLocale: LocalePlugin = {
     "agentSwitcher.status.failed": "Failed",
     "agentSwitcher.status.aborted": "Aborted",
     "agentSwitcher.status.interrupted": "Interrupted",
-    "appUpdate.releaseNotes": "Pi Web v{version} is available. View release notes",
     "sidebar.hide": "Hide sidebar",
     "sidebar.show": "Show sidebar",
     "theme.light": "Theme: Light",

@@ -15,7 +15,7 @@ import { SUBAGENT_DISPLAY_TOOLS, nativeSubagentToolNames, registerSubagentToolSo
 
 export const HOST_SUBAGENT_EXTENSION_NAME = "pi-subagents";
 export interface SubagentToolDetails {
-  kind: "pi-web-subagent" | "pi-subagents";
+  kind: "pi-desktop-subagent" | "pi-subagents";
   sessionId: string;
   agentId?: string;
   profile: string;

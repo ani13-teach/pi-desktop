@@ -2,7 +2,7 @@
  * Window smoke probe.
  *
  * Executed inside the real renderer with `webContents.executeJavaScript`, so it
- * exercises the exact chain a user hits: the ported pi-web UI -> fetch/EventSource
+ * exercises the exact chain a user hits: the ported pi-desktop UI -> fetch/EventSource
  * shims -> preload -> main -> backend. It runs in the page's main world, where
  * only the preload bridge is available.
  *

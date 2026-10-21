@@ -6,6 +6,9 @@ import { getProjectTrustStatus } from "./project-trust";
 import { isBuiltInSubagentsEnabled } from "./subagent-settings";
 import { readSubagentPluginManifest, SUBAGENT_PLUGIN_SELECT_EVENT } from "./subagent-plugin-manifest";
 import { defaultSubagentPluginPath, type SubagentPluginPathOptions } from "./subagent-plugin-path";
+import { isLegacySessionExtension } from "./session-extensions-builtin";
+import { BUILTIN_AUTOMODE_NAME, isLegacyAutomodeExtension } from "./automode-builtin";
+import { isOwnedSharedExtension } from "./shared-extension-package";
 
 /** Exclude another installation BEFORE its extension factory can execute. */
 export function isSubagentsSource(path: string, source = ""): boolean {
@@ -40,6 +43,9 @@ export async function filteredSubagentLoaderOptions(
   await settingsManager.reload();
   const builtinExtensions = (options.extensionFactories ?? []).flatMap((extension) =>
     typeof extension !== "function" && extension.builtin === true ? [extension.name] : []);
+  const hostNames = new Set((options.extensionFactories ?? []).flatMap(extension => typeof extension === "function" ? [] : [extension.name]));
+  const ownsAutomode = (options.extensionFactories ?? []).some(extension => 
+    typeof extension !== "function" && extension.name === BUILTIN_AUTOMODE_NAME);
   const ownsSubagents = (options.extensionFactories ?? []).some(extension =>
     typeof extension !== "function" && extension.name === "pi-subagents");
   // Keep the legacy SDK builtin switch as an execution-policy alias, not a factory.
@@ -66,8 +72,20 @@ export async function filteredSubagentLoaderOptions(
   const safeExplicit = trusted ? explicit : explicit.filter((entry) =>
     isBuiltinPath(entry.path) ||
     ![entry.path, entry.metadata.source, entry.metadata.baseDir].some((path) => path && insideProject(path)));
-  const approved = [...safeExplicit, ...discovered].filter((entry) => entry.enabled
-    && (!options.noExtensions || Boolean(readSubagentPluginManifest(entry.path)))
+  const candidates = [...safeExplicit, ...discovered].filter((entry) => entry.enabled
+    && (!options.noExtensions || safeExplicit.includes(entry) || Boolean(readSubagentPluginManifest(entry.path)))
+    && (isBuiltinPath(entry.path) || entry.metadata.scope !== "project" || trusted));
+  // Todo historically activates only for configured users. A selected shared entry
+  // provides the same factory directly; do not run a second inline copy or discard both.
+  const sharedTodo = candidates.some(entry => isOwnedSharedExtension(entry.path, new Set(["pi-desktop-rpiv-todo"])));
+  const extensionFactories = sharedTodo ? options.extensionFactories?.filter(extension =>
+    typeof extension === "function" || extension.name !== "pi-desktop-rpiv-todo") : options.extensionFactories;
+  if (sharedTodo) hostNames.delete("pi-desktop-rpiv-todo");
+  const approved = candidates.filter((entry) => entry.enabled
+    && !(ownsAutomode && isLegacyAutomodeExtension(entry.path))
+    && !isLegacySessionExtension(entry.path, builtinExtensions)
+    && !isOwnedSharedExtension(entry.path, hostNames)
+    && (!options.noExtensions || safeExplicit.includes(entry) || Boolean(readSubagentPluginManifest(entry.path)))
     && (isBuiltinPath(entry.path)
       ? !disabledBuiltins.has(entry.path.slice("builtin:".length))
       : (entry.metadata.scope !== "project" || trusted)));
@@ -108,5 +126,5 @@ export async function filteredSubagentLoaderOptions(
     return provider ? selected.some(candidate => candidate.path === entry.path)
       : entry.path !== "builtin:pi-subagents" && !isSubagentsSource(entry.path, entry.metadata.source);
   });
-  return { ...options, noExtensions: true, additionalExtensionPaths: [...new Set(paths.map((entry) => entry.path))] };
+  return { ...options, extensionFactories, noExtensions: true, additionalExtensionPaths: [...new Set(paths.map((entry) => entry.path))] };
 }

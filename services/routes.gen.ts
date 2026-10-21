@@ -8,28 +8,28 @@ import * as route2 from "../app/api/agent/[id]/lease/route";
 import * as route3 from "../app/api/agent/[id]/route";
 import * as route4 from "../app/api/agent/new/route";
 import * as route5 from "../app/api/agent/running/route";
-import * as route6 from "../app/api/app-update/route";
-import * as route7 from "../app/api/auth/api-key/[provider]/route";
-import * as route8 from "../app/api/auth/login/[provider]/route";
-import * as route9 from "../app/api/auth/logout/[provider]/route";
-import * as route10 from "../app/api/auth/providers/route";
-import * as route11 from "../app/api/automode/route";
-import * as route12 from "../app/api/automode/test/route";
-import * as route13 from "../app/api/cwd/browse/route";
-import * as route14 from "../app/api/cwd/validate/route";
-import * as route15 from "../app/api/default-cwd/route";
-import * as route16 from "../app/api/file-index/route";
-import * as route17 from "../app/api/files/[...path]/route";
-import * as route18 from "../app/api/git/diff/route";
-import * as route19 from "../app/api/git/status/route";
-import * as route20 from "../app/api/home/route";
-import * as route21 from "../app/api/mcp/route";
-import * as route22 from "../app/api/models-config/auth-models/route";
-import * as route23 from "../app/api/models-config/catalog/route";
-import * as route24 from "../app/api/models-config/discover/route";
-import * as route25 from "../app/api/models-config/route";
-import * as route26 from "../app/api/models-config/test/route";
-import * as route27 from "../app/api/models/route";
+import * as route6 from "../app/api/auth/api-key/[provider]/route";
+import * as route7 from "../app/api/auth/login/[provider]/route";
+import * as route8 from "../app/api/auth/logout/[provider]/route";
+import * as route9 from "../app/api/auth/providers/route";
+import * as route10 from "../app/api/automode/route";
+import * as route11 from "../app/api/automode/test/route";
+import * as route12 from "../app/api/cwd/browse/route";
+import * as route13 from "../app/api/cwd/validate/route";
+import * as route14 from "../app/api/default-cwd/route";
+import * as route15 from "../app/api/file-index/route";
+import * as route16 from "../app/api/files/[...path]/route";
+import * as route17 from "../app/api/git/diff/route";
+import * as route18 from "../app/api/git/status/route";
+import * as route19 from "../app/api/home/route";
+import * as route20 from "../app/api/mcp/route";
+import * as route21 from "../app/api/models-config/auth-models/route";
+import * as route22 from "../app/api/models-config/catalog/route";
+import * as route23 from "../app/api/models-config/discover/route";
+import * as route24 from "../app/api/models-config/route";
+import * as route25 from "../app/api/models-config/test/route";
+import * as route26 from "../app/api/models/route";
+import * as route27 from "../app/api/plugins/builtins/route";
 import * as route28 from "../app/api/plugins/check/route";
 import * as route29 from "../app/api/plugins/route";
 import * as route30 from "../app/api/project-trust/route";
@@ -70,28 +70,28 @@ export const ROUTES: { path: string; module: RouteModule }[] = [
   { path: "/api/agent/[id]", module: route3 as RouteModule },
   { path: "/api/agent/new", module: route4 as RouteModule },
   { path: "/api/agent/running", module: route5 as RouteModule },
-  { path: "/api/app-update", module: route6 as RouteModule },
-  { path: "/api/auth/api-key/[provider]", module: route7 as RouteModule },
-  { path: "/api/auth/login/[provider]", module: route8 as RouteModule },
-  { path: "/api/auth/logout/[provider]", module: route9 as RouteModule },
-  { path: "/api/auth/providers", module: route10 as RouteModule },
-  { path: "/api/automode", module: route11 as RouteModule },
-  { path: "/api/automode/test", module: route12 as RouteModule },
-  { path: "/api/cwd/browse", module: route13 as RouteModule },
-  { path: "/api/cwd/validate", module: route14 as RouteModule },
-  { path: "/api/default-cwd", module: route15 as RouteModule },
-  { path: "/api/file-index", module: route16 as RouteModule },
-  { path: "/api/files/[...path]", module: route17 as RouteModule },
-  { path: "/api/git/diff", module: route18 as RouteModule },
-  { path: "/api/git/status", module: route19 as RouteModule },
-  { path: "/api/home", module: route20 as RouteModule },
-  { path: "/api/mcp", module: route21 as RouteModule },
-  { path: "/api/models-config/auth-models", module: route22 as RouteModule },
-  { path: "/api/models-config/catalog", module: route23 as RouteModule },
-  { path: "/api/models-config/discover", module: route24 as RouteModule },
-  { path: "/api/models-config", module: route25 as RouteModule },
-  { path: "/api/models-config/test", module: route26 as RouteModule },
-  { path: "/api/models", module: route27 as RouteModule },
+  { path: "/api/auth/api-key/[provider]", module: route6 as RouteModule },
+  { path: "/api/auth/login/[provider]", module: route7 as RouteModule },
+  { path: "/api/auth/logout/[provider]", module: route8 as RouteModule },
+  { path: "/api/auth/providers", module: route9 as RouteModule },
+  { path: "/api/automode", module: route10 as RouteModule },
+  { path: "/api/automode/test", module: route11 as RouteModule },
+  { path: "/api/cwd/browse", module: route12 as RouteModule },
+  { path: "/api/cwd/validate", module: route13 as RouteModule },
+  { path: "/api/default-cwd", module: route14 as RouteModule },
+  { path: "/api/file-index", module: route15 as RouteModule },
+  { path: "/api/files/[...path]", module: route16 as RouteModule },
+  { path: "/api/git/diff", module: route17 as RouteModule },
+  { path: "/api/git/status", module: route18 as RouteModule },
+  { path: "/api/home", module: route19 as RouteModule },
+  { path: "/api/mcp", module: route20 as RouteModule },
+  { path: "/api/models-config/auth-models", module: route21 as RouteModule },
+  { path: "/api/models-config/catalog", module: route22 as RouteModule },
+  { path: "/api/models-config/discover", module: route23 as RouteModule },
+  { path: "/api/models-config", module: route24 as RouteModule },
+  { path: "/api/models-config/test", module: route25 as RouteModule },
+  { path: "/api/models", module: route26 as RouteModule },
+  { path: "/api/plugins/builtins", module: route27 as RouteModule },
   { path: "/api/plugins/check", module: route28 as RouteModule },
   { path: "/api/plugins", module: route29 as RouteModule },
   { path: "/api/project-trust", module: route30 as RouteModule },

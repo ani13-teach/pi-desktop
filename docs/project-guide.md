@@ -7,7 +7,7 @@
 
 ## 项目是什么
 
-Pi Desktop 把 pi coding agent 和 pi-web 界面装进 Windows 桌面应用，可以聊天、管理模型与会话、运行 Agent、操作项目文件、Git 和终端。
+pi-desktop 是基于 Pi coding agent 内核的独立 Windows 桌面应用，可以聊天、管理模型与会话、运行 Agent、操作项目文件、Git 和终端。
 它不是一个另外启动的网页服务器：界面通过 Electron IPC 与后台通信，资源通过 `pi-app://app/` 加载，**内部不监听 HTTP/WebSocket 端口**。
 代码里的 `http://127.0.0.1:30141` 是兼容路由校验用的虚拟来源，不代表真的启动了30141端口。
 
@@ -86,7 +86,7 @@ env -u ELECTRON_RUN_AS_NODE npm start
 | `desktop/system-proxy.ts`、`lib/http-dispatcher.ts` | 出网代理与默认超时 |
 | `renderer/` | React 挂载、恢复条、桌面 CSS 和浏览器 API 垫片 |
 | `components/`、`hooks/`、`lib/` | 界面、状态和业务逻辑；允许按本地需求修改 |
-| `app/api/` | 来自 pi-web 的服务路由及本地新增路由 |
+| `app/api/` | 应用业务服务路由 |
 | `services/http-router.ts` | 把 HTTP 形状请求分配到路由，不创建 HTTP 服务器 |
 | `services/routes.gen.ts` | 自动生成的路由表，不手工编辑 |
 | `desktop/shims/` | `next/server` 等服务端兼容实现 |
@@ -109,7 +109,7 @@ SDK 与 `node-pty` 等运行依赖保持外部加载；打包时 `node_modules`�
 
 | 数据 | 路径/位置 | 注意事项 |
 |---|---|---|
-| 原始会话 | `A/sessions/**/*.jsonl` | 与 pi CLI/pi-web 共享；不要多客户端同时编辑同一会话 |
+| 原始会话 | `A/sessions/**/*.jsonl` | 与 pi CLI/pi-desktop 共享；不要多客户端同时编辑同一会话 |
 | 全局设置/模型 | `A/settings.json`、`A/models.json` | 模型配置也可能包含 key、请求头或命令型值；桌面显式名单在 `desktopModelSelections`，上下文在 `modelOverrides` |
 | 登录/API 凭据 | `A/auth.json` | 敏感；不能上传或放进调试报告 |
 | 项目信任 | SDK 在 `A` 下的信任存储（`trust.json`） | CLI 与 Desktop 共享；备份不继承此信任 |
@@ -119,7 +119,7 @@ SDK 与 `node-pty` 等运行依赖保持外部加载；打包时 `node_modules`�
 | 内置 Agent 的用户修改 | `A/desktop-agents/` | 删除记录在 `.deleted/`；不是修改安装包 |
 | Agent 记忆 | `A/agent-memory/`、`P/.pi/agent-memory/`、`P/.pi/agent-memory-local/` | 原生子代理按作用域使用；还兼容旧用户记忆目录 |
 | 自动模式 | `A/extensions/pi-automode/config.json`、`P/.pi/automode.local.json` | 共用 CLI 配置；项目配置需满足信任规则 |
-| 会话列表索引 | `A/pi-web-session-index.json` | 派生缓存，不代替原始会话 |
+| 会话列表索引 | `A/pi-desktop-session-index.json` | 派生缓存，不代替原始会话 |
 | 界面偏好/模型收藏 | Electron profile 中 `pi-app://app` 的 localStorage | 不是 `A/settings.json`，也不跨电脑自动同步 |
 | 恢复事务 | `A/.backup-transactions/<id>/journal.json`、目标同卷 `.pi-backup-<id>-<index>/` | 操作期间的私有事务数据；启动时自动恢复或回滚，不是人工迁移用的长期隔离区 |
 
@@ -134,7 +134,7 @@ Electron profile 按运行时 `app.getPath("userData")` 及 `--user-data-dir` �
 | `PI_CODING_AGENT_DIR` | 更换 agent 数据根，用于独立配置/测试；不会自动提供模型凭据 |
 | `PI_DESKTOP_SMOKE_USERDATA` | 由窗口/场景测试脚本转换成 `--user-data-dir`，仅隔离窗口 profile；不是普通应用直接读取的设置 |
 | `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | 后台出网代理，大小写形式也识别；无显式代理时查询系统代理 |
-| `PI_WEB_SKIP_VERSION_CHECK` | 主进程给后台设置为1，关闭网页版更新提示，不是自动更新机制 |
+| `PI_DESKTOP_PUSH_SUBJECT` | 浏览器推送的联系邮箱（`mailto:`）或 HTTPS 联系页；启用浏览器推送前必须配置 |
 | `PI_DESKTOP_SMOKE`、`PI_DESKTOP_SCENARIO` | 自动化测试入口；正常使用不要设置 |
 | `PI_DESKTOP_SMOKE_DROP_TERMINAL` | 设为1会提前关闭测试终端，结果不作为“退出时清理打开终端”的证据 |
 | `PI_DESKTOP_SMOKE_HOLD_MS` | 窗口检查等待采样时间；正常使用无需设置 |
@@ -164,7 +164,7 @@ Electron profile 按运行时 `app.getPath("userData")` 及 `--user-data-dir` �
 | `node tests/auth-model-settings-ipc.mjs` | 授权模型名单、上下文、组合保存与失败重试 | 先构建；临时配置与伪凭据，阻止出网 |
 | `node tests/auth-model-settings-browser.mjs` | 真实模型管理组件交互、浅/深色与窄屏 | 模拟 API、独立窗口数据，不使用真实账号 |
 | `npm run test:gate` | 测试统计门槛的反例检查 | 不证明应用全部功能正常 |
-| `npm run test:web` | 选取的业务/界面测试 | 不收集 `app/api`、`tests`；排除9文件、过滤5用例，名单见脚本 |
+| `npm run test:web` | 选取的业务/界面测试 | 不收集 `app/api`、`tests`；排除8文件、过滤5用例，名单见脚本 |
 | `npm run test:window` | 开发版窗口、IPC、布局及端口/退出采样 | 不发送真实聊天，但部分检查依赖可用模型列表；只清理自身夹具 |
 | `npm run test:prompt` | 后台真实模型提交 | 要凭据、网络，可能收费；测试 host 默认代理回答为 DIRECT，必要时显式提供代理变量 |
 | `npm run test:chat` | 输入、停止、继续及助手回复 | 真实模型；默认开发版 |
@@ -232,7 +232,7 @@ npm run test:resilience:packaged  # 有模型时补刷新/崩溃恢复
 - 新源码需要重新出包时按项目约定只将 patch 加1，同步 package.json 和锁文件，重试同一源码不再升号；授权不扩大为提交/标签/安装/发布/推送。
 - 安装前从托盘完全退出旧版；只隐藏窗口不够。不在用户使用时覆盖 `%LOCALAPPDATA%/Programs/Pi Desktop`。
 - 访问 GitHub 需使用本机配置的代理；本维护环境是 `http://127.0.0.1:7890`，不是所有电脑都应使用的固定地址。
-- `upgrade:pi` 会联网更新四个内核包和锁文件并构建，不是普通启动步骤。同步上游遵循 README 的合并流程，保留本地功能。
+- `upgrade:pi` 会联网更新四个内核包和锁文件并构建，不是普通启动步骤。应用界面和业务源码独立维护。
 
 ## 常见问题
 
@@ -257,7 +257,7 @@ npm run test:resilience:packaged  # 有模型时补刷新/崩溃恢复
 - 窗口有 contextIsolation/sandbox、无 Node 集成，preload 白名单和 CSP；这不是对所有本机行为的沙箱。
 - 后台与扩展有文件/终端能力；项目信任和自动模式降低误操作风险，不保证恶意代码绝对无法影响机器。
 - 不加本地 HTTP/WebSocket 服务、不做自动更新，不为测试绿灯删断言或擅改权限设置。
-- 在源码工作区进行维护；上游参照、已安装目录和旧交付包默认只读。
+- 在源码工作区进行维护；已安装目录和旧交付包默认只读。
 - 保留已有未提交工作，不提交 release、dist、node_modules、vendor 和临时日志；它们已被 `.gitignore` 排除。行尾遵循 `.gitattributes` 的 LF 约定。
 - 内置组件的许可证/来源在 `builtin/` 内各自记录。当前根目录没有统一 LICENSE，不能推断整仓采用某一开源许可；对外再分发前需另外确认授权和依赖许可。
 - 大文件完整分块、无系统 Node 的完整安装、缩包、全面 IPC 参数校验、自动恢复草稿保护等仍是暂缓项；详见 README/REVIEW-FIXES，不在普通维护中顺手实施。

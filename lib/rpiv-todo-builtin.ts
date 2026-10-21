@@ -1,5 +1,5 @@
 import type { InlineExtension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
-import rpivTodo from "../builtin/rpiv-todo/index.ts";
+import rpivTodo from "../local-plugins/pi-shared-extensions/src/rpiv-todo/index.ts";
 
 export const BUILTIN_RPIV_TODO_NAME = "pi-desktop-rpiv-todo";
 export const BUILTIN_RPIV_TODO_PATH = `<inline:${BUILTIN_RPIV_TODO_NAME}>`;

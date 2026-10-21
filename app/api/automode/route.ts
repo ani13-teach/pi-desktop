@@ -31,16 +31,16 @@ import {
   MAX_CLASSIFIER_TIMEOUT_MS,
   PI_GLOBAL_SETTINGS,
   PI_PROJECT_LOCAL_SETTINGS,
-} from "@/builtin/automode/extensions/auto-mode/constants.ts";
+} from "@/local-plugins/pi-shared-extensions/src/automode/constants.ts";
 import {
   loadEffectiveConfigWithDiagnostics,
   validateSettingsFile,
-} from "@/builtin/automode/extensions/auto-mode/config.ts";
-import { parseModelSpec } from "@/builtin/automode/extensions/auto-mode/model.ts";
+} from "@/local-plugins/pi-shared-extensions/src/automode/config.ts";
+import { parseModelSpec } from "@/local-plugins/pi-shared-extensions/src/automode/model.ts";
 import type {
   EffectiveConfig,
   SettingsFile,
-} from "@/builtin/automode/extensions/auto-mode/types.ts";
+} from "@/local-plugins/pi-shared-extensions/src/automode/types.ts";
 
 export const dynamic = "force-dynamic";
 

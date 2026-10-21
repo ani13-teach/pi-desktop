@@ -37,7 +37,7 @@ await writeFile(join(historyDir, "history.jsonl"), [
 const env = {
   ...process.env,
   HOME: sandbox, USERPROFILE: sandbox, APPDATA: join(sandbox, "roaming"), LOCALAPPDATA: join(sandbox, "local"),
-  PI_CODING_AGENT_DIR: agentDir, PI_WEB_IDLE_TIMEOUT_MS: "1200", PI_OFFLINE: "1", PI_TELEMETRY: "0",
+  PI_CODING_AGENT_DIR: agentDir, PI_DESKTOP_IDLE_TIMEOUT_MS: "1200", PI_OFFLINE: "1", PI_TELEMETRY: "0",
 };
 delete env.PI_DESKTOP_SMOKE;
 delete env.PI_DESKTOP_SCENARIO;

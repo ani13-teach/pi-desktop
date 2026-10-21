@@ -20,7 +20,7 @@ await writeFile(join(agentDir, "sessions/fixture/history.jsonl"), [
 ].map(entry => JSON.stringify(entry)).join("\n") + "\n");
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|CLIENT_KEY|NPM_CONFIG_USERCONFIG|^(?:PI_|XDG_|OPENAI|ANTHROPIC|GOOGLE|GEMINI|AWS_|AZURE_|GCP_|CLOUDSDK_|VERTEX_))/i.test(key)) delete env[key];
-Object.assign(env, { HOME: sandbox, USERPROFILE: sandbox, APPDATA: join(sandbox, "roaming"), LOCALAPPDATA: join(sandbox, "local"), PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_TELEMETRY: "0", PI_WEB_IDLE_TIMEOUT_MS: "0" });
+Object.assign(env, { HOME: sandbox, USERPROFILE: sandbox, APPDATA: join(sandbox, "roaming"), LOCALAPPDATA: join(sandbox, "local"), PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_TELEMETRY: "0", PI_DESKTOP_IDLE_TIMEOUT_MS: "0" });
 const child = fork(join(root, "dist/main/backend.mjs"), [], { cwd: project, env, stdio: ["ignore", "pipe", "pipe", "ipc"] });
 const pending = new Map(); let stderr = "", exit; let passed = 0;
 child.stdout.on("data", () => {}); child.stderr.on("data", data => { stderr = (stderr + String(data)).slice(-12000); });

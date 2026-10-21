@@ -2,7 +2,7 @@ import { createRequire as createMcpRuntimeRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { getAgentDir, type InlineExtension, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import { createObservedMcpExtension, type CoreConfigApi, type CoreController, type CoreSnapshot } from "../builtin/mcp/core.mjs";
+import { createObservedMcpExtension, type CoreConfigApi, type CoreController, type CoreSnapshot } from "../local-plugins/pi-shared-extensions/src/mcp/core.mjs";
 import type { McpRuntimeSnapshot } from "./mcp-types";
 import { getMcpConfigRevision } from "./mcp-config-store";
 

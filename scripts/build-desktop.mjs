@@ -6,7 +6,7 @@
  * - backend is ESM because the pi SDK is ESM-only;
  * - native modules and the SDK stay external so they are loaded from
  *   node_modules at runtime instead of being inlined into the bundle;
- * - the ported pi-web code keeps its `@/…` imports, and `next/server` is
+ * - the ported pi-desktop code keeps its `@/…` imports, and `next/server` is
  *   redirected to the desktop shim.
  */
 import { build } from "esbuild";
@@ -22,8 +22,8 @@ await import("./gen-routes.mjs");
 const external = ["electron", "node-pty", "@earendil-works/*"];
 
 /** Resolves `@/lib/x` and `next/server` the way the web build did. */
-const piWebAliases = {
-  name: "pi-web-aliases",
+const piDesktopAliases = {
+  name: "pi-desktop-aliases",
   setup(build_) {
     build_.onResolve({ filter: /^@\// }, async (args) => {
       const result = await build_.resolve(`./${args.path.slice(2)}`, {
@@ -51,7 +51,7 @@ const common = {
   logLevel: "info",
   external,
   alias,
-  plugins: [piWebAliases],
+  plugins: [piDesktopAliases],
   absWorkingDir: root,
 };
 
@@ -107,15 +107,8 @@ for (const name of ["package.json", "extension.ts", "LICENSE", "src", "scripts",
   });
 }
 
-// Retain the MIT notice for the embedded todo implementation in packaged apps.
-const todoOutput = join(root, "dist", "main", "rpiv-todo");
-await mkdir(todoOutput, { recursive: true });
-await copyFile(join(root, "builtin", "rpiv-todo", "LICENSE"), join(todoOutput, "LICENSE"));
-
-// Retain attribution for the locally observed core MCP factory.
-const mcpOutput = join(root, "dist", "main", "mcp");
-await mkdir(mcpOutput, { recursive: true });
-for (const name of ["LICENSE", "SOURCE.md"]) await copyFile(join(root, "builtin", "mcp", name), join(mcpOutput, name));
+// Distribute independently loadable entries built from the same factories as Desktop.
+execFileSync(process.execPath, [join(root, "scripts", "build-shared-extensions.mjs")], { cwd: root, stdio: "inherit" });
 
 // The renderer smoke probe is executed as-is inside the window, so it is copied
 // rather than bundled.

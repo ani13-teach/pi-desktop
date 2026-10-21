@@ -44,6 +44,7 @@ import {
   buildSessionContext,
   createAgentSession,
   DefaultResourceLoader,
+  type ExtensionAPI,
   type ExtensionContext,
   type ExtensionToolContext,
   getAgentDir,
@@ -53,6 +54,7 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { runInChildSessionContext } from "./child-context.js";
+import { host } from "./desktop-host.js";
 import { agentMentionReminder } from "./mention.js";
 import type { SubagentType } from "./types.js";
 
@@ -152,19 +154,21 @@ export async function runMentionClone(opts: MentionCloneOptions): Promise<Mentio
     const created = await runInChildSessionContext(async () => {
       const agentDir = getAgentDir();
       const settingsManager = SettingsManager.create(ctx.cwd, agentDir);
-      const resourceLoader = new DefaultResourceLoader({
+      const loaderOptions = {
         cwd: ctx.cwd,
         agentDir,
         settingsManager,
         systemPromptOverride: () => systemPrompt,
         appendSystemPromptOverride: () => [],
-        extensionFactories: [(pi) => {
+        extensionFactories: [(pi: ExtensionAPI) => {
           // Custom prompts still gain structured sections (e.g. cwd). The
           // native hook sends the parent's effective prompt verbatim instead.
           pi.on("before_agent_start", () => ({ systemPrompt }));
         }],
-      });
-      await resourceLoader.reload();
+      };
+      const resolvedOptions = await host?.resourceLoaderOptions?.(ctx.cwd, loaderOptions) ?? loaderOptions;
+      const resourceLoader = host?.createResourceLoader?.(resolvedOptions) ?? new DefaultResourceLoader(resolvedOptions);
+      await resourceLoader.reload(host?.reloadOptions?.(ctx.cwd));
       return createAgentSession({
         cwd: ctx.cwd,
         sessionManager: cloneManager,

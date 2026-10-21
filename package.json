@@ -1,6 +1,6 @@
 {
   "name": "pi-desktop",
-  "version": "0.2.18",
+  "version": "0.2.19",
   "private": true,
   "description": "Windows desktop host for the pi coding agent (no local HTTP port)",
   "type": "module",
@@ -19,7 +19,7 @@
     "test:models-config": "node tests/models-config-sync.mjs",
     "test:resources": "node --test scripts/build-subagent-factory.test.mjs app/api/agent/events-route.test.mjs app/api/agent/dormant-route.test.mjs && node tests/resource-lifecycle-ipc.mjs",
     "test:resources:window": "node tests/resource-lifecycle-window.mjs",
-    "test:desktop": "node --experimental-strip-types --test tests/automode-builtin.test.mjs tests/automode-draft.test.mjs tests/automode-model-options.test.mjs tests/automode-panel.test.mjs tests/backend-host-shutdown.test.mjs tests/bridge-lifecycle.test.mjs tests/eventsource.test.mjs tests/navigation.test.mjs tests/npm-cli-resolution.test.mjs tests/npx-lifecycle.test.mjs tests/process-tree.test.mjs tests/quit-lifecycle.test.mjs tests/terminal-shutdown.test.mjs tests/system-proxy.test.mjs tests/vendor-npm.test.mjs",
+    "test:desktop": "node --experimental-strip-types --test tests/automode-builtin.test.mjs tests/automode-loader.test.mjs tests/automode-draft.test.mjs tests/automode-model-options.test.mjs tests/automode-panel.test.mjs tests/backend-host-shutdown.test.mjs tests/bridge-lifecycle.test.mjs tests/eventsource.test.mjs tests/navigation.test.mjs tests/npm-cli-resolution.test.mjs tests/npx-lifecycle.test.mjs tests/process-tree.test.mjs tests/quit-lifecycle.test.mjs tests/terminal-shutdown.test.mjs tests/system-proxy.test.mjs tests/vendor-npm.test.mjs",
     "test:isolated": "node --experimental-strip-types scripts/test-isolated.mjs",
     "test:subagent-plugin": "node scripts/test-subagent-plugin.mjs",
     "test:subagent-decoupling": "node scripts/test-subagent-decoupling.mjs",
@@ -106,7 +106,8 @@
     "asarUnpack": [
       "node_modules/**/*",
       "dist/main/backend.mjs",
-      "dist/main/local-plugins/pi-subagents/**/*"
+      "dist/main/local-plugins/pi-subagents/**/*",
+      "dist/main/local-plugins/pi-shared-extensions/**/*"
     ],
     "win": {
       "icon": "build/icon.ico",

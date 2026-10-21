@@ -1,5 +1,5 @@
 /**
- * Backend process: hosts the ported pi-web server code.
+ * Backend process: hosts the ported pi-desktop server code.
  *
  * Nothing is exposed over the network. The renderer sends HTTP-shaped requests
  * over Electron IPC, this process runs the original App Router handler, and the
@@ -41,7 +41,7 @@ const STREAM_IDLE_MS = 5 * 60 * 1000;
 let shutdownPromise: Promise<{ closed: boolean }> | undefined;
 let activatingBackup = false;
 const runtimeBusy = () => maintenance.busy || activatingBackup || [...requests.values()].some(entry => entry.mutating || !entry.reader) || backupRuntimeBusy(
-  globalThis.__piSessions?.values() ?? [], globalThis.__piWebTerminals?.size ?? 0,
+  globalThis.__piSessions?.values() ?? [], globalThis.__piDesktopTerminals?.size ?? 0,
   globalThis.__piStartLocks?.size ?? 0,
 );
 
@@ -177,7 +177,7 @@ function shutdown(): Promise<{ closed: boolean }> {
       await maintenance.waitUntilSettled();
       const starting = [...(globalThis.__piStartLocks?.values() ?? [])];
       if (starting.length) { await Promise.allSettled(starting); continue; }
-      const terminals = [...(globalThis.__piWebTerminals?.keys() ?? [])].filter(id => !cleanedTerminals.has(id));
+      const terminals = [...(globalThis.__piDesktopTerminals?.keys() ?? [])].filter(id => !cleanedTerminals.has(id));
       const sessions = [...(globalThis.__piSessions?.values() ?? [])].filter(session => !cleanedSessions.has(session));
       if (!terminals.length && !sessions.length) break;
       terminals.forEach(id => cleanedTerminals.add(id));

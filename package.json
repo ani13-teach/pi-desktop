@@ -1,6 +1,6 @@
 {
   "name": "pi-desktop",
-  "version": "0.2.19",
+  "version": "0.2.22",
   "private": true,
   "description": "Windows desktop host for the pi coding agent (no local HTTP port)",
   "type": "module",
@@ -106,8 +106,7 @@
     "asarUnpack": [
       "node_modules/**/*",
       "dist/main/backend.mjs",
-      "dist/main/local-plugins/pi-subagents/**/*",
-      "dist/main/local-plugins/pi-shared-extensions/**/*"
+      "dist/main/local-plugins/**/*"
     ],
     "win": {
       "icon": "build/icon.ico",

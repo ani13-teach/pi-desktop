@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { sendAgentCommand } from "@/lib/agent-client";
 import type { PluginPackageInfo, PluginStandaloneExtensionInfo, PluginUpdateResult, PluginsResponse } from "@/lib/api-types";
 import { useI18n } from "@/hooks/useI18n";
-import type { DesktopBuiltinSetting, DesktopBuiltinUpdate } from "@/lib/desktop-builtin-settings";
+import type { LocalPluginInfo, LocalPluginsResponse } from "@/lib/local-plugin-types";
 import { CatalogIcon, CatalogPath } from "./SkillsConfig";
 import {
   getLastSettingsSelection,
@@ -54,25 +55,191 @@ function extensionKey(extension: PluginStandaloneExtensionInfo): string {
   return `extension\0${extension.path}`;
 }
 
-export function isDesktopBuiltinCopy(path: string): boolean {
-  const normalized = path.replace(/\\/g, "/");
-  return /(?:^|\/)(?:responses-instructions|codemode-preference|model-thinking-memory)(?:\.(?:ts|js)|\/index\.(?:ts|js))$/.test(normalized)
-    || /^builtin:(?:responses-instructions|codemode-preference|model-thinking-memory)$/.test(normalized);
-}
+function localKey(plugin: LocalPluginInfo): string { return "local:" + plugin.path; }
 
-function builtinKey(builtin: DesktopBuiltinSetting): string {
-  return `builtin:${builtin.id}`;
-}
+type PluginOptions = { excludedProviders: string[] };
 
-function BuiltinExtensionDetail({ builtin, busy, onSave }: {
-  builtin: DesktopBuiltinSetting;
+function LocalPluginOptions({ cwd, plugin, entry, busy, onSave }: {
+  cwd: string;
+  plugin: LocalPluginInfo;
+  entry: LocalEntry;
   busy: boolean;
-  onSave: (update: DesktopBuiltinUpdate) => Promise<void>;
+  onSave: (options: PluginOptions) => Promise<PluginOptions | null>;
 }) {
   const { t } = useI18n();
-  const providers = builtin.options?.excludedProviders.join("\n") ?? "";
-  const [draft, setDraft] = useState(providers);
-  useEffect(() => setDraft(providers), [providers]);
+  const [options, setOptions] = useState<PluginOptions | null>(null);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    setOptions(null);
+    setError(null);
+    const query = new URLSearchParams({ cwd, path: plugin.path, entryPath: entry.path });
+    void fetch("/api/plugins/options?" + query).then(async res => {
+      const next = await res.json() as { options: PluginOptions; error?: string };
+      if (!res.ok || next.error) throw new Error(next.error ?? "HTTP " + res.status);
+      if (active) { setOptions(next.options); setDraft(next.options.excludedProviders.join("\n")); }
+    }).catch(err => { if (active) setError(err instanceof Error ? err.message : String(err)); });
+    return () => { active = false; };
+  }, [cwd, plugin.path, entry.path]);
+  const providers = options?.excludedProviders.join("\n") ?? "";
+  return <section className="catalog-section">
+    {error && <div role="alert" className="catalog-error">{error}</div>}
+    <ConfigField label={<label htmlFor="plugin-excluded-providers">{t("plugins.excludedProviders")}</label>}>
+      <textarea id="plugin-excluded-providers" className="catalog-input" rows={4}
+        style={{ width: "100%", height: "auto", minHeight: 110, padding: "10px 12px", lineHeight: 1.5, boxSizing: "border-box", resize: "vertical" }}
+        value={draft} disabled={busy || !options} onChange={event => setDraft(event.target.value)} />
+    </ConfigField>
+    <ConfigDetailActions>
+      <ConfigButton variant="primary" disabled={busy || !options || draft === providers} onClick={async () => {
+        const saved = await onSave({ excludedProviders: [...new Set(draft.split(/[\n,，]/).map(value => value.trim()).filter(Boolean))] });
+        if (saved) { setOptions(saved); setDraft(saved.excludedProviders.join("\n")); }
+      }}>{busy ? t("i18n.saving") : t("i18n.save")}</ConfigButton>
+    </ConfigDetailActions>
+  </section>;
+}
+
+function normalizedPath(path: string): string {
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^[A-Za-z]:\//.test(normalized) ? normalized.toLocaleLowerCase() : normalized;
+}
+
+export function isLocalPluginPath(path: string | undefined, plugins: LocalPluginInfo[]): boolean {
+  if (!path) return false;
+  const value = normalizedPath(path);
+  return plugins.some((plugin) => {
+    const root = normalizedPath(plugin.path);
+    return value === root || value.startsWith(root + "/");
+  });
+}
+
+export function isNpmPluginPath(path: string | undefined, npmRoots: string[]): boolean {
+  if (!path) return false;
+  const value = normalizedPath(path);
+  return npmRoots.some(root => value.startsWith(normalizedPath(root) + "/"));
+}
+
+interface ExtensionRuntime {
+  loaded: Array<{ path: string; resolvedPath?: string }>;
+  errors: Array<{ path: string; error: string }>;
+}
+
+export function localEntryRuntime(path: string, runtime: ExtensionRuntime | null): { status: "runtimeUnknown" | "loaded" | "loadFailed" | "notLoaded"; error?: string } {
+  if (!runtime) return { status: "runtimeUnknown" };
+  const matches = (candidate: string) => normalizedPath(candidate) === normalizedPath(path);
+  const failure = runtime.errors.find(entry => matches(entry.path));
+  if (failure) return { status: "loadFailed", error: failure.error };
+  return { status: runtime.loaded.some(entry => matches(entry.path) || (entry.resolvedPath && matches(entry.resolvedPath))) ? "loaded" : "notLoaded" };
+}
+
+type LocalTranslate = ReturnType<typeof useI18n>["t"];
+type LocalRuntimeStatus = ReturnType<typeof localEntryRuntime>;
+type LocalEntry = LocalPluginInfo["extensions"][number];
+
+const LOCAL_ENTRY_KEY_PREFIX = "localentry:";
+const LOCAL_RUNTIME_SEVERITY: Record<LocalRuntimeStatus["status"], number> = { loadFailed: 3, notLoaded: 2, loaded: 1, runtimeUnknown: 0 };
+const LOCAL_ENTRY_LABELS: Record<string, string> = {
+  "responses-instructions": "plugins.entry.responses-instructions",
+  "codemode-preference": "plugins.entry.codemode-preference",
+  "model-thinking-memory": "plugins.entry.model-thinking-memory",
+  "pi-subagents": "plugins.entry.subagents",
+};
+
+function localEntryKey(path: string): string { return LOCAL_ENTRY_KEY_PREFIX + path; }
+function isLocalEntryKey(value: string | null): value is string { return Boolean(value?.startsWith(LOCAL_ENTRY_KEY_PREFIX)); }
+
+function localEntryLabel(entry: LocalEntry): string | undefined {
+  return LOCAL_ENTRY_LABELS[entry.id ?? ""] ?? LOCAL_ENTRY_LABELS[entry.name];
+}
+
+function localEntryTitle(entry: LocalEntry, t: LocalTranslate): string {
+  const key = localEntryLabel(entry);
+  return key ? t(key) : entry.name;
+}
+
+function localEntryDescription(entry: LocalEntry, t: LocalTranslate): string | undefined {
+  const key = localEntryLabel(entry);
+  return key ? t(key + ".description") : undefined;
+}
+
+function localStatus(enabled: boolean, actual: LocalRuntimeStatus, t: LocalTranslate): { label: string; tone: "enabled" | "muted" | "error" } {
+  if (!enabled) return { label: t("plugins.local.disabled"), tone: "muted" };
+  if (actual.status === "loadFailed") return { label: t("plugins.local.failed"), tone: "error" };
+  if (actual.status === "notLoaded") return { label: t("plugins.local.pendingReload"), tone: "enabled" };
+  return { label: t("plugins.local.enabled"), tone: "enabled" };
+}
+
+function localWorstRuntime(paths: string[], runtime: ExtensionRuntime | null): LocalRuntimeStatus {
+  const states = paths.map(path => localEntryRuntime(path, runtime));
+  if (states.length === 0) return { status: "runtimeUnknown" };
+  return [...states].sort((a, b) => LOCAL_RUNTIME_SEVERITY[b.status] - LOCAL_RUNTIME_SEVERITY[a.status])[0];
+}
+
+function LocalStatusLine({ enabled, actual, t }: { enabled: boolean; actual: LocalRuntimeStatus; t: LocalTranslate }) {
+  const status = localStatus(enabled, actual, t);
+  return (
+    <div className="catalog-local-status">
+      <span className={`catalog-state${status.tone === "enabled" ? " is-enabled" : ""}${status.tone === "error" ? " catalog-error" : ""}`} role="status">
+        <ConfigStatusDot active={enabled} color={status.tone === "error" ? "#ef4444" : undefined} />
+        {status.label}
+      </span>
+      {status.tone === "error" && actual.error ? <div className="catalog-error">{actual.error}</div> : null}
+    </div>
+  );
+}
+
+function LocalFacts({ rows }: { rows: Array<{ label: string; value: ReactNode; wide?: boolean }> }) {
+  const { t } = useI18n();
+  return (
+    <details className="catalog-facts">
+      <summary>{t("plugins.local.details")}</summary>
+      <dl className="catalog-info-grid">
+        {rows.map((row) => (
+          <div key={row.label} className={row.wide ? "catalog-info-wide" : undefined}>
+            <dt>{row.label}</dt>
+            <dd>{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+function LocalPackageActions({ plugin, busy, unavailable, onAction, sessionId, onReloadSession }: {
+  sessionId: string | null;
+  onReloadSession: () => void;
+  plugin: LocalPluginInfo;
+  busy: boolean;
+  unavailable: boolean;
+  onAction: (action: "check" | "update" | "remove") => void;
+}) {
+  const { t } = useI18n();
+  return <ConfigDetailActions className="catalog-primary-actions">
+    <ConfigButton disabled={busy} onClick={() => onAction("check")}>{t("i18n.check")}</ConfigButton>
+    <ConfigButton disabled={busy || unavailable} onClick={() => onAction("update")}>{t("i18n.update")}</ConfigButton>
+    <ConfigButton disabled={!sessionId || busy} onClick={onReloadSession}>{t("i18n.reloadSession")}</ConfigButton>
+    <ConfigButton variant="danger" disabled={busy || (plugin.origin === "project" && unavailable)} onClick={() => onAction("remove")}>{t("i18n.remove")}</ConfigButton>
+  </ConfigDetailActions>;
+}
+
+function LocalEntryDetail({ cwd, plugin, entry, busy, unavailable, runtime, onToggle, onAction, onSaveOptions, onOpenSettings, sessionId, onReloadSession }: {
+  cwd: string;
+  sessionId: string | null;
+  onReloadSession: () => void;
+  plugin: LocalPluginInfo;
+  entry: LocalEntry;
+  busy: boolean;
+  unavailable: boolean;
+  runtime: ExtensionRuntime | null;
+  onToggle: (enabled: boolean) => void;
+  onAction: (action: "check" | "update" | "remove") => void;
+  onSaveOptions: (options: PluginOptions) => Promise<PluginOptions | null>;
+  onOpenSettings?: (page: string) => void;
+}) {
+  const { t } = useI18n();
+  const actual = localEntryRuntime(entry.path, runtime);
+  const title = localEntryTitle(entry, t);
+  const description = localEntryDescription(entry, t);
   return (
     <ConfigDetailStack className="catalog-detail-stack">
       <div className="catalog-heading">
@@ -80,39 +247,130 @@ function BuiltinExtensionDetail({ builtin, busy, onSave }: {
           <ConfigDetailHeaderInfo className="catalog-identity">
             <CatalogIcon kind="plugin" />
             <div className="catalog-heading-copy">
-              <ConfigDetailTitle>{t(`plugins.builtin.${builtin.id}`)}</ConfigDetailTitle>
-              <div className="catalog-tags">
-                <span className="catalog-badge">{t("plugins.builtins")}</span>
-                <span className="catalog-state"><ConfigStatusDot active={builtin.enabled} />{builtin.enabled ? t("agents.runtime.enabled") : t("i18n.disabled")}</span>
-              </div>
+              <ConfigDetailTitle>{title}</ConfigDetailTitle>
+              {description && <p className="catalog-description">{description}</p>}
             </div>
           </ConfigDetailHeaderInfo>
           <ConfigDetailActions>
-            <ConfigSwitch checked={builtin.enabled} loading={busy} label={t(`plugins.builtin.${builtin.id}`)}
-              onChange={(enabled) => void onSave({ id: builtin.id, enabled })} />
+            <ConfigSwitch checked={entry.enabled} loading={busy} disabled={unavailable}
+              label={t("plugins.local.entryToggle", { name: title })} onChange={onToggle} />
+            {entry.settingsPage && entry.settingsPage !== "responses-instructions" && onOpenSettings &&
+              <ConfigButton disabled={busy} onClick={() => onOpenSettings(entry.settingsPage!)}>{t("plugins.local.settings")}</ConfigButton>}
           </ConfigDetailActions>
         </ConfigDetailHeader>
-        <p className="catalog-description catalog-muted">{t(`plugins.builtin.${builtin.id}.description`)}</p>
+        <LocalStatusLine enabled={entry.enabled} actual={actual} t={t} />
+        {plugin.errors.map((message, index) => <div role="alert" className="catalog-error" key={index}>{message}</div>)}
+        <LocalPackageActions sessionId={sessionId} onReloadSession={onReloadSession} plugin={plugin} busy={busy} unavailable={unavailable} onAction={onAction} />
       </div>
-      {builtin.error && <div className="config-sidebar-message is-error">{builtin.error}</div>}
-      {builtin.id === "responses-instructions" && (
-        <section className="catalog-section">
-          <ConfigField label={<label htmlFor="builtin-excluded-providers">{t("plugins.excludedProviders")}</label>}>
-            <textarea id="builtin-excluded-providers" className="catalog-input" rows={4}
-              style={{ width: "100%", height: "auto", minHeight: 110, padding: "10px 12px", lineHeight: 1.5, boxSizing: "border-box", resize: "vertical" }}
-              value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)} />
-          </ConfigField>
-          <ConfigDetailActions>
-            <ConfigButton variant="primary" disabled={busy || draft === providers}
-              onClick={() => void onSave({ id: builtin.id, options: {
-                excludedProviders: [...new Set(draft.split(/[\n,，]/).map((value) => value.trim()).filter(Boolean))],
-              } })}>
-              {busy ? t("i18n.saving") : t("i18n.save")}
-            </ConfigButton>
-          </ConfigDetailActions>
-        </section>
-      )}
+      {entry.settingsPage === "responses-instructions" && <LocalPluginOptions cwd={cwd} plugin={plugin} entry={entry} busy={busy || unavailable} onSave={onSaveOptions} />}
+      <LocalFacts rows={[
+        { label: t("plugins.local.package"), value: plugin.name },
+        { label: t("plugins.local.version"), value: plugin.version ?? t("i18n.unknown") },
+        { label: t("plugins.local.location"), value: <CatalogPath path={plugin.path} display={shortenPath(plugin.path)} />, wide: true },
+        { label: t("plugins.local.entryPath"), value: <CatalogPath path={entry.path} display={shortenPath(entry.path)} />, wide: true },
+      ]} />
     </ConfigDetailStack>
+  );
+}
+
+function LocalPluginDetail({ cwd, plugin, busy, projectResourcesLoaded, runtime, onToggle, onAction, onSelectEntry, onSaveOptions, onOpenSettings, sessionId, onReloadSession }: {
+  cwd: string;
+  sessionId: string | null;
+  onReloadSession: () => void;
+  plugin: LocalPluginInfo;
+  busy: boolean;
+  projectResourcesLoaded: boolean;
+  runtime: ExtensionRuntime | null;
+  onToggle: (enabled: boolean, entryPath?: string) => void;
+  onAction: (action: "check" | "update" | "remove") => void;
+  onSelectEntry: (entry: LocalEntry) => void;
+  onSaveOptions: (entry: LocalEntry, options: PluginOptions) => Promise<PluginOptions | null>;
+  onOpenSettings?: (page: string) => void;
+}) {
+  const { t } = useI18n();
+  const entries = plugin.extensions;
+  const unavailable = plugin.errors.length > 0 || (plugin.origin === "project" && !projectResourcesLoaded);
+  const actual = localWorstRuntime(entries.map(entry => entry.path), runtime);
+  const description = plugin.description ?? (entries.length > 0 ? t("plugins.local.entryCount", { count: entries.length }) : undefined);
+  return (
+    <ConfigDetailStack className="catalog-detail-stack">
+      <div className="catalog-heading">
+        <ConfigDetailHeader>
+          <ConfigDetailHeaderInfo className="catalog-identity">
+            <CatalogIcon kind="plugin" />
+            <div className="catalog-heading-copy">
+              <ConfigDetailTitle>{plugin.name}</ConfigDetailTitle>
+              {description && <p className="catalog-description">{description}</p>}
+            </div>
+          </ConfigDetailHeaderInfo>
+          <ConfigDetailActions>
+            <ConfigSwitch checked={plugin.enabled} loading={busy} disabled={unavailable}
+              label={t("plugins.local.packageToggle", { name: plugin.name })} onChange={enabled => onToggle(enabled)} />
+            {plugin.settingsPage && onOpenSettings && <ConfigButton disabled={busy} onClick={() => onOpenSettings(plugin.settingsPage!)}>{t("plugins.local.settings")}</ConfigButton>}
+          </ConfigDetailActions>
+        </ConfigDetailHeader>
+        <LocalStatusLine enabled={plugin.enabled} actual={actual} t={t} />
+        {plugin.errors.map((message, index) => <div role="alert" className="catalog-error" key={index}>{message}</div>)}
+        <LocalPackageActions sessionId={sessionId} onReloadSession={onReloadSession} plugin={plugin} busy={busy} unavailable={unavailable} onAction={onAction} />
+      </div>
+      {entries.length > 0 && <div className="catalog-flow">
+        {entries.map(entry => {
+          const title = localEntryTitle(entry, t);
+          const entryStatus = localStatus(entry.enabled, localEntryRuntime(entry.path, runtime), t);
+          return <div className="catalog-flow-row" key={entry.path}>
+            <ConfigStatusDot active={entry.enabled} color={entryStatus.tone === "error" ? "#ef4444" : undefined} />
+            <button type="button" className="catalog-link catalog-flow-title" title={entry.path} onClick={() => onSelectEntry(entry)}>{title}</button>
+            {entry.settingsPage && entry.settingsPage !== "responses-instructions" && onOpenSettings &&
+              <ConfigButton disabled={busy} onClick={() => onOpenSettings(entry.settingsPage!)}>{t("plugins.local.settings")}</ConfigButton>}
+            <ConfigSwitch checked={entry.enabled} loading={busy} disabled={unavailable}
+              label={t("plugins.local.entryToggle", { name: title })} onChange={enabled => onToggle(enabled, entry.path)} />
+          </div>;
+        })}
+      </div>}
+      {entries.length === 1 && entries[0].settingsPage === "responses-instructions" &&
+        <LocalPluginOptions cwd={cwd} plugin={plugin} entry={entries[0]} busy={busy || unavailable} onSave={options => onSaveOptions(entries[0], options)} />}
+      {!!plugin.resources?.length && <div className="catalog-flow">
+        {plugin.resources.map(resource => <div className="catalog-flow-row" key={resource.kind + ":" + resource.path}>
+          <ConfigStatusDot active={resource.enabled} />
+          <span className="catalog-flow-title" title={resource.path}>{t("i18n." + resource.kind)}</span>
+        </div>)}
+      </div>}
+      <LocalFacts rows={[
+        { label: t("plugins.local.package"), value: plugin.name },
+        { label: t("plugins.local.version"), value: plugin.version ?? t("i18n.unknown") },
+        { label: t("plugins.local.location"), value: <CatalogPath path={plugin.path} display={shortenPath(plugin.path)} />, wide: true },
+      ]} />
+    </ConfigDetailStack>
+  );
+}
+
+function StandaloneExtensionItem({ extension, active, onSelect }: {
+  extension: PluginStandaloneExtensionInfo;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <ConfigSidebarItem active={active} title={extension.path} onClick={onSelect}>
+      <ConfigStatusDot active={extension.enabled} />
+      <ConfigSidebarText className={`is-grow${extension.enabled ? "" : " is-muted"}`}>{extension.name}</ConfigSidebarText>
+    </ConfigSidebarItem>
+  );
+}
+
+function PluginPackageItem({ pkg, active, updateState, onSelect }: {
+  pkg: PluginPackageInfo;
+  active: boolean;
+  updateState?: string;
+  onSelect: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <ConfigSidebarItem active={active} title={pkg.source} onClick={onSelect}>
+      <ConfigStatusDot active={!pkg.disabled} color={statusColor(pkg.status)} />
+      <ConfigSidebarText className={`is-grow${pkg.disabled ? " is-muted" : ""}`}>{pkg.packageName ?? pkg.source}</ConfigSidebarText>
+      <ScopeTag scope={pkg.scope} />
+      {updateState === "update-available" && <span title={t("i18n.updateAvailable")} className="skill-update-indicator">↑</span>}
+    </ConfigSidebarItem>
   );
 }
 
@@ -427,18 +685,41 @@ export function PluginsConfig({
   sessionId,
   onClose,
   onReloaded,
+  onOpenSettings,
   embedded = false,
 }: {
   cwd: string;
   sessionId: string | null;
   onClose: () => void;
   onReloaded?: () => void;
+  onOpenSettings?: (page: string) => void;
   embedded?: boolean;
 }) {
   const { t } = useI18n();
   const [data, setData] = useState<PluginsResponse | null>(null);
-  const [builtins, setBuiltins] = useState<DesktopBuiltinSetting[]>([]);
-  const [builtinReloadPending, setBuiltinReloadPending] = useState(false);
+  const [localData, setLocalData] = useState<LocalPluginsResponse>({ plugins: [], diagnostics: [] });
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [runtimeState, setRuntimeState] = useState<{ key: string; snapshot: ExtensionRuntime | null } | null>(null);
+  const runtimeKey = JSON.stringify([cwd, sessionId]);
+  const currentRuntimeKey = useRef(runtimeKey);
+  currentRuntimeKey.current = runtimeKey;
+  const runtimeRequest = useRef(0);
+  const runtime = runtimeState?.key === runtimeKey ? runtimeState.snapshot : null;
+  const fetchRuntime = useCallback(async () => {
+    const request = ++runtimeRequest.current;
+    setRuntimeState({ key: runtimeKey, snapshot: null });
+    if (!sessionId) return;
+    try {
+      const state = await sendAgentCommand<{ extensionRuntime?: ExtensionRuntime }>(sessionId, { type: "get_state" });
+      if (request !== runtimeRequest.current || currentRuntimeKey.current !== runtimeKey) return;
+      const snapshot = state?.extensionRuntime;
+      setRuntimeState({ key: runtimeKey, snapshot: snapshot && Array.isArray(snapshot.loaded) && Array.isArray(snapshot.errors) ? snapshot : null });
+    } catch {
+      // An unavailable or sleeping session has no current loader snapshot.
+      if (request === runtimeRequest.current && currentRuntimeKey.current === runtimeKey) setRuntimeState({ key: runtimeKey, snapshot: null });
+    }
+  }, [runtimeKey, sessionId]);
+  const [reloadPending, setReloadPending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("plugins", cwd));
@@ -455,10 +736,15 @@ export function PluginsConfig({
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [updatingAll, setUpdatingAll] = useState(false);
 
-  const packages = useMemo(() => data?.packages ?? [], [data?.packages]);
-  const standaloneExtensions = useMemo(() => (data?.standaloneExtensions ?? []).filter((extension) => !isDesktopBuiltinCopy(extension.path)), [data?.standaloneExtensions]);
-  const selectedBuiltin = builtins.find((builtin) => builtinKey(builtin) === selected) ?? null;
-  const filteredBuiltins = builtins.filter((builtin) => [builtin.id, t(`plugins.builtin.${builtin.id}`)].some((value) => value.toLocaleLowerCase().includes(listQuery.trim().toLocaleLowerCase())));
+  const localPlugins = localData.plugins;
+  const packages = useMemo(() => (data?.packages ?? []).filter(pkg => !isLocalPluginPath(pkg.installedPath, localData.plugins) && !isLocalPluginPath(pkg.source, localData.plugins)), [data?.packages, localData.plugins]);
+  const standaloneExtensions = useMemo(() => (data?.standaloneExtensions ?? []).filter(extension => !isLocalPluginPath(extension.path, localData.plugins)), [data?.standaloneExtensions, localData.plugins]);
+  const selectedLocal = localPlugins.find(plugin => localKey(plugin) === selected) ?? null;
+  const selectedEntryPath = isLocalEntryKey(selected) ? selected.slice(LOCAL_ENTRY_KEY_PREFIX.length) : null;
+  const selectedLocalEntry = selectedEntryPath
+    ? localPlugins.flatMap(plugin => plugin.extensions.map(entry => ({ plugin, entry }))).find(item => item.entry.path === selectedEntryPath) ?? null
+    : null;
+  const filteredLocals = localPlugins.filter(plugin => [plugin.name, plugin.path, ...plugin.extensions.flatMap(entry => [entry.name, localEntryTitle(entry, t)])].some(value => value.toLocaleLowerCase().includes(listQuery.trim().toLocaleLowerCase())));
   const selectedPackage = packages.find((pkg) => packageKey(pkg) === selected) ?? null;
   const selectedExtension = standaloneExtensions.find((extension) => extensionKey(extension) === selected) ?? null;
   const projectResourcesLoaded = data?.projectResourcesLoaded ?? true;
@@ -468,38 +754,44 @@ export function PluginsConfig({
     const search = listQuery.trim().toLocaleLowerCase();
     return standaloneExtensions.filter((extension) => [extension.name, extension.path].some((value) => value.toLocaleLowerCase().includes(search)));
   }, [standaloneExtensions, listQuery]);
-  const groupedPackages = useMemo(() => {
-    return (["project", "global"] as PluginScope[]).flatMap((scope) =>
-      ["npm", "git", "path"].map((kind) => ({ scope, kind, packages: filteredPackages.filter((pkg) => pkg.scope === scope && pluginSourceKind(pkg.source) === kind) })),
-    ).filter((group) => group.packages.length > 0);
-  }, [filteredPackages]);
+  const npmRoots = data?.npmRoots ?? [];
+  const npmPackages = filteredPackages.filter(pkg => isNpmPluginPath(pkg.installedPath, npmRoots));
+  const localPackages = filteredPackages.filter(pkg => !isNpmPluginPath(pkg.installedPath, npmRoots));
+  const npmExtensions = filteredExtensions.filter(extension => isNpmPluginPath(extension.path, npmRoots));
+  const localExtensions = filteredExtensions.filter(extension => !isNpmPluginPath(extension.path, npmRoots));
 
   const loadPlugins = useCallback(async () => {
+    void fetchRuntime();
     setLoading(true);
     setError(null);
+    setLocalError(null);
     try {
-      const [res, builtinRes] = await Promise.all([
-        fetch(`/api/plugins?cwd=${encodeURIComponent(cwd)}`), fetch("/api/plugins/builtins"),
+      const localRequest = fetch(`/api/plugins/local?cwd=${encodeURIComponent(cwd)}`).then(async res => {
+        const next = await res.json() as LocalPluginsResponse & { error?: string };
+        if (!res.ok || next.error) throw new Error(next.error ?? `HTTP ${res.status}`);
+        return next;
+      }).catch(err => { setLocalError(err instanceof Error ? err.message : String(err)); return null; });
+      const [res, localNext] = await Promise.all([
+        fetch("/api/plugins?cwd=" + encodeURIComponent(cwd)), localRequest,
       ]);
       const next = (await res.json()) as PluginsResponse & { error?: string };
-      const builtinData = (await builtinRes.json()) as { builtins: DesktopBuiltinSetting[]; error?: string };
-      if (!res.ok || next.error) throw new Error(next.error ?? `HTTP ${res.status}`);
-      if (!builtinRes.ok || builtinData.error) throw new Error(builtinData.error ?? `HTTP ${builtinRes.status}`);
-      next.standaloneExtensions = next.standaloneExtensions.filter((extension) => !isDesktopBuiltinCopy(extension.path));
+      if (!res.ok || next.error) throw new Error(next.error ?? "HTTP " + res.status);
       setData(next);
-      setBuiltins(builtinData.builtins);
+      const discovered = localNext?.plugins ?? [];
+      setLocalData(localNext ?? { plugins: [], diagnostics: [] });
+      const legacyPackages = next.packages.filter(pkg => !isLocalPluginPath(pkg.installedPath, discovered) && !isLocalPluginPath(pkg.source, discovered));
+      const legacyExtensions = next.standaloneExtensions.filter(entry => !isLocalPluginPath(entry.path, discovered));
       setSelected((current) => {
         if (current && (
-          builtinData.builtins.some((builtin) => builtinKey(builtin) === current)
-          || next.packages.some((pkg) => packageKey(pkg) === current)
-          || next.standaloneExtensions.some((extension) => extensionKey(extension) === current)
+          discovered.some(plugin => localKey(plugin) === current)
+          || discovered.some(plugin => plugin.extensions.some(entry => localEntryKey(entry.path) === current))
+          || legacyPackages.some((pkg) => packageKey(pkg) === current)
+          || legacyExtensions.some((extension) => extensionKey(extension) === current)
         )) return current;
-        return builtinData.builtins[0]
-          ? builtinKey(builtinData.builtins[0])
-          : next.packages[0]
-          ? packageKey(next.packages[0])
-          : next.standaloneExtensions[0]
-            ? extensionKey(next.standaloneExtensions[0])
+        return discovered[0] ? localKey(discovered[0]) : legacyPackages[0]
+          ? packageKey(legacyPackages[0])
+          : legacyExtensions[0]
+            ? extensionKey(legacyExtensions[0])
             : null;
       });
     } catch (err) {
@@ -507,13 +799,14 @@ export function PluginsConfig({
     } finally {
       setLoading(false);
     }
-  }, [cwd]);
+  }, [cwd, fetchRuntime]);
 
   useEffect(() => {
     setUpdateStatuses({});
     setUpdateError(null);
     void loadPlugins();
-  }, [cwd]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { ++runtimeRequest.current; };
+  }, [loadPlugins]);
 
   useEffect(() => {
     if (selected) setLastSettingsSelection("plugins", selected, cwd);
@@ -569,14 +862,18 @@ export function PluginsConfig({
     setActionMessage(null);
     setUpdateError(null);
     try {
-      const res = await fetch("/api/plugins", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "update", cwd }),
-      });
-      const next = (await res.json()) as PluginsResponse & { error?: string };
-      if (!res.ok || next.error) throw new Error(next.error ?? `HTTP ${res.status}`);
-      setData(next);
+      const scopes = new Set(packages.map(pkg => pkg.scope));
+      for (const scope of scopes) {
+        const res = await fetch("/api/plugins", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "update", cwd, scope }),
+        });
+        const next = (await res.json()) as PluginsResponse & { error?: string };
+        if (!res.ok || next.error) throw new Error(next.error ?? `HTTP ${res.status}`);
+        setData(next);
+      }
+      setReloadPending(true);
       setUpdateStatuses({});
       setActionMessage(t("i18n.packagesUpdated"));
       if (sessionId) {
@@ -587,7 +884,7 @@ export function PluginsConfig({
     } finally {
       setUpdatingAll(false);
     }
-  }, [cwd, sessionId, t]);
+  }, [cwd, packages, sessionId, t]);
 
   const runAction = useCallback(async (action: PluginAction, pkg: PluginPackageInfo) => {
     if (busyKey !== null || updatingAll) return;
@@ -606,13 +903,14 @@ export function PluginsConfig({
       const next = (await res.json()) as PluginsResponse & { error?: string };
       if (!res.ok || next.error) throw new Error(next.error ?? `HTTP ${res.status}`);
       setData(next);
+      setReloadPending(true);
       if (action === "remove") {
         setSelected(next.packages[0]
           ? packageKey(next.packages[0])
           : next.standaloneExtensions[0]
             ? extensionKey(next.standaloneExtensions[0])
             : null);
-        if (next.packages.length === 0 && next.standaloneExtensions.length === 0 && builtins.length === 0) setAddMode(true);
+        if (next.packages.length === 0 && next.standaloneExtensions.length === 0 && localPlugins.length === 0) setAddMode(true);
         setActionMessage(t("i18n.packageRemoved"));
         setUpdateStatuses((current) => {
           const nextStatuses = { ...current };
@@ -640,7 +938,7 @@ export function PluginsConfig({
     } finally {
       setBusyKey(null);
     }
-  }, [builtins.length, busyKey, cwd, t, updatingAll]);
+  }, [localPlugins.length, busyKey, cwd, t, updatingAll]);
 
   const installPlugin = useCallback(async () => {
     const source = normalizePluginSourceInput(installSource).trim();
@@ -660,6 +958,8 @@ export function PluginsConfig({
       const next = (await res.json()) as PluginsResponse & { error?: string };
       if (!res.ok || next.error) throw new Error(next.error ?? `HTTP ${res.status}`);
       setData(next);
+      setReloadPending(true);
+      await loadPlugins();
       const installed = findInstalledPackage(next.packages, source, installScope);
       setSelected(installed ? packageKey(installed) : key);
       setAddMode(false);
@@ -670,7 +970,7 @@ export function PluginsConfig({
     } finally {
       setBusyKey(null);
     }
-  }, [busyKey, cwd, installScope, installSource, projectResourcesLoaded, t, updatingAll]);
+  }, [busyKey, cwd, installScope, installSource, loadPlugins, projectResourcesLoaded, t, updatingAll]);
 
   const reloadSession = useCallback(async () => {
     if (!sessionId) return;
@@ -682,7 +982,7 @@ export function PluginsConfig({
       await sendAgentCommand(sessionId, { type: "reload" });
       onReloaded?.();
       await loadPlugins();
-      setBuiltinReloadPending(false);
+      setReloadPending(false);
       setActionMessage(t("i18n.sessionReloaded"));
       return true;
     } catch (err) {
@@ -693,30 +993,66 @@ export function PluginsConfig({
     }
   }, [loadPlugins, onReloaded, sessionId, t]);
 
-  const saveBuiltin = useCallback(async (update: DesktopBuiltinUpdate) => {
-    if (busyKey !== null || updatingAll) return;
-    setBusyKey(`builtin:${update.id}`);
-    setActionError(null);
-    setActionMessage(null);
-    setUpdateError(null);
+  const saveLocalOptions = useCallback(async (plugin: LocalPluginInfo, entry: LocalEntry, options: PluginOptions): Promise<PluginOptions | null> => {
+    if (busyKey !== null || updatingAll) return null;
+    setBusyKey(localKey(plugin));
+    setActionError(null); setActionMessage(null); setUpdateError(null);
     try {
-      const res = await fetch("/api/plugins/builtins", {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(update),
+      const res = await fetch("/api/plugins/options", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, path: plugin.path, entryPath: entry.path, options }),
       });
-      const next = (await res.json()) as { builtins: DesktopBuiltinSetting[]; error?: string };
-      if (!res.ok || next.error) throw new Error(next.error ?? `HTTP ${res.status}`);
-      setBuiltins(next.builtins);
-      if (sessionId) {
-        setBuiltinReloadPending(true);
-        if (!await reloadSession()) return;
-      }
+      const next = await res.json() as { options: PluginOptions; error?: string };
+      if (!res.ok || next.error) throw new Error(next.error ?? "HTTP " + res.status);
+      setReloadPending(true);
+      setActionMessage(t("i18n.saved"));
+      return next.options;
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+      return null;
+    } finally { setBusyKey(null); }
+  }, [busyKey, cwd, t, updatingAll]);
+
+  const manageLocal = useCallback(async (plugin: LocalPluginInfo, action: "check" | "update" | "remove") => {
+    if (busyKey !== null || updatingAll) return;
+    if (action === "remove" && !window.confirm(t("i18n.remove") + " " + plugin.name + "?")) return;
+    setBusyKey(action + ":" + localKey(plugin));
+    setActionError(null); setActionMessage(null); setUpdateError(null);
+    try {
+      if (action === "check") { await loadPlugins(); return; }
+      const res = await fetch("/api/plugins/local", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, path: plugin.path, action }),
+      });
+      const next = await res.json() as LocalPluginsResponse & { error?: string };
+      if (!res.ok || next.error) throw new Error(next.error ?? "HTTP " + res.status);
+      setLocalData(next);
+      setReloadPending(true);
+      await loadPlugins();
+      setActionMessage(t(action === "remove" ? "i18n.packageRemoved" : "i18n.packageUpdated"));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally { setBusyKey(null); }
+  }, [busyKey, cwd, loadPlugins, t, updatingAll]);
+
+  const saveLocal = useCallback(async (plugin: LocalPluginInfo, enabled: boolean, entryPath?: string) => {
+    if (busyKey !== null || updatingAll) return;
+    setBusyKey(localKey(plugin));
+    setActionError(null); setActionMessage(null); setUpdateError(null);
+    try {
+      const res = await fetch("/api/plugins/local", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, path: plugin.path, enabled, ...(entryPath ? { entryPath } : {}) }),
+      });
+      const next = await res.json() as LocalPluginsResponse & { error?: string };
+      if (!res.ok || next.error) throw new Error(next.error ?? "HTTP " + res.status);
+      setLocalData(next);
+      setReloadPending(true);
       setActionMessage(t("i18n.saved"));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyKey(null);
-    }
-  }, [busyKey, reloadSession, sessionId, t, updatingAll]);
+    } finally { setBusyKey(null); }
+  }, [busyKey, cwd, t, updatingAll]);
 
   const addBusy = busyKey?.startsWith("install:") ?? false;
   const availableUpdateCount = Object.values(updateStatuses).filter(
@@ -749,89 +1085,43 @@ export function PluginsConfig({
                 <div className="config-sidebar-message is-error">
                   {error}
                 </div>
-              ) : filteredPackages.length === 0 && filteredExtensions.length === 0 && filteredBuiltins.length === 0 ? (
+              ) : filteredPackages.length === 0 && filteredExtensions.length === 0 && filteredLocals.length === 0 ? (
                 <div className="config-sidebar-message is-empty">
                   {listQuery.trim() ? t("i18n.noResults") : t("i18n.noPlugins")}
                 </div>
               ) : (
                 <>
-                  {filteredBuiltins.length > 0 && (
+                  {(["user", "project"] as const).map(origin => {
+                    const plugins = filteredLocals.filter(plugin => plugin.origin === origin);
+                    const extensions = localExtensions.filter(extension => extension.scope === (origin === "project" ? "project" : "global"));
+                    const pkgs = localPackages.filter(pkg => pkg.scope === (origin === "project" ? "project" : "global"));
+                    if (!plugins.length && !extensions.length && !pkgs.length) return null;
+                    return <div className="config-sidebar-group" key={origin}>
+                      <ConfigSidebarGroupLabel>{t("plugins.local." + origin)}</ConfigSidebarGroupLabel>
+                      {plugins.map(plugin => <ConfigSidebarItem key={plugin.path} active={!addMode && (selected === localKey(plugin) || selectedLocalEntry?.plugin.path === plugin.path)} title={plugin.path}
+                        onClick={() => { setSelected(localKey(plugin)); setAddMode(false); setActionError(null); setActionMessage(null); }}>
+                        <ConfigStatusDot active={plugin.enabled} />
+                        <ConfigSidebarText className={"is-grow" + (plugin.enabled ? "" : " is-muted")}>{plugin.name}</ConfigSidebarText>
+                      </ConfigSidebarItem>)}
+                      {extensions.map(extension => <StandaloneExtensionItem key={extensionKey(extension)} extension={extension}
+                        active={!addMode && selected === extensionKey(extension)}
+                        onSelect={() => { setSelected(extensionKey(extension)); setAddMode(false); setActionError(null); setActionMessage(null); }} />)}
+                      {pkgs.map(pkg => <PluginPackageItem key={packageKey(pkg)} pkg={pkg} active={!addMode && selected === packageKey(pkg)}
+                        updateState={updateStatuses[packageKey(pkg)]?.state}
+                        onSelect={() => { setSelected(packageKey(pkg)); setAddMode(false); setActionError(null); setActionMessage(null); }} />)}
+                    </div>;
+                  })}
+                  {npmPackages.length > 0 || npmExtensions.length > 0 ? (
                     <div className="config-sidebar-group">
-                      <ConfigSidebarGroupLabel>{t("plugins.builtins")}</ConfigSidebarGroupLabel>
-                      {filteredBuiltins.map((builtin) => (
-                        <ConfigSidebarItem key={builtin.id} active={!addMode && selected === builtinKey(builtin)}
-                          onClick={() => {
-                            setSelected(builtinKey(builtin)); setAddMode(false);
-                            setActionError(null); setActionMessage(null);
-                          }}>
-                          <ConfigStatusDot active={builtin.enabled} />
-                          <ConfigSidebarText className={`is-grow${builtin.enabled ? "" : " is-muted"}`}>
-                            {t(`plugins.builtin.${builtin.id}`)}
-                          </ConfigSidebarText>
-                        </ConfigSidebarItem>
-                      ))}
+                      <ConfigSidebarGroupLabel>{t("plugins.local.npm")}</ConfigSidebarGroupLabel>
+                      {npmPackages.map(pkg => <PluginPackageItem key={packageKey(pkg)} pkg={pkg} active={!addMode && selected === packageKey(pkg)}
+                        updateState={updateStatuses[packageKey(pkg)]?.state}
+                        onSelect={() => { setSelected(packageKey(pkg)); setAddMode(false); setActionError(null); setActionMessage(null); }} />)}
+                      {npmExtensions.map(extension => <StandaloneExtensionItem key={extensionKey(extension)} extension={extension}
+                        active={!addMode && selected === extensionKey(extension)}
+                        onSelect={() => { setSelected(extensionKey(extension)); setAddMode(false); setActionError(null); setActionMessage(null); }} />)}
                     </div>
-                  )}
-                  {filteredExtensions.length > 0 && (
-                    <div className="config-sidebar-group">
-                      <ConfigSidebarGroupLabel>{t("i18n.extensions")}</ConfigSidebarGroupLabel>
-                      {filteredExtensions.map((extension) => {
-                        const key = extensionKey(extension);
-                        return (
-                          <ConfigSidebarItem
-                            key={key}
-                            active={!addMode && selected === key}
-                            title={extension.path}
-                            onClick={() => {
-                              setSelected(key);
-                              setAddMode(false);
-                              setActionError(null);
-                              setActionMessage(null);
-                            }}
-                          >
-                            <ConfigStatusDot active={extension.enabled} />
-                            <ConfigSidebarText className={`is-grow${extension.enabled ? "" : " is-muted"}`}>
-                              {extension.name}
-                            </ConfigSidebarText>
-                          </ConfigSidebarItem>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {groupedPackages.map((group) => (
-                    <div key={`${group.scope}:${group.kind}`} className="config-sidebar-group">
-                      <ConfigSidebarGroupLabel>
-                        {t(`skills.scope.${group.scope}`)} / {group.kind === "path" ? t("skills.scope.path") : group.kind}
-                      </ConfigSidebarGroupLabel>
-                      {group.packages.map((pkg) => {
-                        const key = packageKey(pkg);
-                        const isSelected = !addMode && selected === key;
-                        return (
-                          <ConfigSidebarItem
-                            key={key}
-                            active={isSelected}
-                            title={pkg.source}
-                            onClick={() => {
-                              setSelected(key);
-                              setAddMode(false);
-                              setActionError(null);
-                              setActionMessage(null);
-                            }}
-                          >
-                            <ConfigStatusDot active={!pkg.disabled} color={statusColor(pkg.status)} />
-                            <ConfigSidebarText className={`is-grow${pkg.disabled ? " is-muted" : ""}`}>
-                              {pkg.packageName ?? pkg.source}
-                            </ConfigSidebarText>
-                            {updateStatuses[packageKey(pkg)]?.state === "update-available" && (
-                              <span title={t("i18n.updateAvailable")} className="skill-update-indicator">
-                                ↑
-                              </span>
-                            )}
-                          </ConfigSidebarItem>
-                        );
-                      })}
-                    </div>
-                  ))}
+                  ) : null}
                 </>
               )}
             </ConfigSidebarList>
@@ -860,9 +1150,23 @@ export function PluginsConfig({
                 onScopeChange={setInstallScope}
                 onInstall={installPlugin}
               />
-            ) : loading ? null : selectedBuiltin ? (
-              <BuiltinExtensionDetail key={selectedBuiltin.id} builtin={selectedBuiltin}
-                busy={busyKey !== null || updatingAll} onSave={saveBuiltin} />
+            ) : loading ? null : selectedLocalEntry ? (
+              <LocalEntryDetail sessionId={sessionId} onReloadSession={() => void reloadSession()} key={selectedLocalEntry.entry.path} cwd={cwd} plugin={selectedLocalEntry.plugin} entry={selectedLocalEntry.entry}
+                busy={busyKey !== null || updatingAll}
+                unavailable={selectedLocalEntry.plugin.errors.length > 0 || (selectedLocalEntry.plugin.origin === "project" && !projectResourcesLoaded)}
+                runtime={runtime}
+                onToggle={enabled => void saveLocal(selectedLocalEntry.plugin, enabled, selectedLocalEntry.entry.path)}
+                onAction={action => void manageLocal(selectedLocalEntry.plugin, action)}
+                onSaveOptions={options => saveLocalOptions(selectedLocalEntry.plugin, selectedLocalEntry.entry, options)}
+                onOpenSettings={onOpenSettings} />
+            ) : selectedLocal ? (
+              <LocalPluginDetail sessionId={sessionId} onReloadSession={() => void reloadSession()} key={selectedLocal.path} cwd={cwd} plugin={selectedLocal}
+                busy={busyKey !== null || updatingAll} projectResourcesLoaded={projectResourcesLoaded} runtime={runtime}
+                onToggle={(enabled, entryPath) => void saveLocal(selectedLocal, enabled, entryPath)}
+                onSelectEntry={entry => { setSelected(localEntryKey(entry.path)); setActionError(null); setActionMessage(null); }}
+                onAction={action => void manageLocal(selectedLocal, action)}
+                onSaveOptions={(entry, options) => saveLocalOptions(selectedLocal, entry, options)}
+                onOpenSettings={onOpenSettings} />
             ) : selectedExtension ? (
               <StandaloneExtensionDetail extension={selectedExtension} />
             ) : selectedPackage ? (
@@ -886,9 +1190,12 @@ export function PluginsConfig({
         </ConfigSplitView>
         </div>
 
+        {localData.diagnostics.length > 0 && <div className="config-sidebar-message is-error" role="status">
+          {localData.diagnostics.map((diagnostic, index) => <div key={index}><CatalogPath path={diagnostic.path} />{diagnostic.message}</div>)}
+        </div>}
         <ConfigFooter status={
-            actionError || updateError || error ? (
-              <span className="catalog-error" role="alert">{actionError || updateError || error}</span>
+            actionError || updateError || error || localError ? (
+              <span className="catalog-error" role="alert">{actionError || updateError || error || localError}</span>
             ) : busyKey || updatingAll || checkingUpdates.size > 0 || loading ? (
               <span className="catalog-muted" role="status">{updatingAll || busyKey?.startsWith("update:") ? t("i18n.updating") : busyKey === "reload" ? t("i18n.reloading") : busyKey?.startsWith("install:") ? t("i18n.installing") : busyKey?.startsWith("remove:") ? t("i18n.removing") : checkingUpdates.size > 0 ? t("i18n.checking") : loading ? t("i18n.loading") : t("i18n.saving")}</span>
             ) : actionMessage ? (
@@ -912,7 +1219,7 @@ export function PluginsConfig({
             )}
         >
           {!embedded && <ConfigButton onClick={onClose}>{t("i18n.close")}</ConfigButton>}
-          {builtinReloadPending && sessionId && (
+          {reloadPending && sessionId && (
             <ConfigButton onClick={() => void reloadSession()} disabled={footerBusy}>
               {t("i18n.reloadSession")}
             </ConfigButton>

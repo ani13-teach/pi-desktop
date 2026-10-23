@@ -6,7 +6,6 @@ import { projectTrustReloadOptions } from "./project-trust";
 import { filteredSubagentLoaderOptions } from "./extension-loader-options";
 import { FilteredResourceLoader } from "./filtered-resource-loader";
 export { filteredSubagentLoaderOptions, isSubagentsSource } from "./extension-loader-options";
-import { isBuiltInSubagentsEnabled } from "./subagent-settings";
 import { resolveSubagentRuntimeMaxConcurrent } from "./subagent-runtime-settings";
 import { registerSessionLivenessProvider } from "./session-liveness";
 import { readSubagentRun, SUBAGENT_META_TYPE, SUBAGENT_RESULT_TYPE, SUBAGENT_STATUS_TYPE, type SubagentRunInfo } from "./subagents";
@@ -107,7 +106,7 @@ export function registerSubagentPluginHost(
         handled: boolean; ready?: Promise<void>;
       };
       request.handled = true;
-      if (!selectedPath || !isBuiltInSubagentsEnabled()) {
+      if (!selectedPath) {
         request.ready = Promise.reject(new Error("Subagent plugin is not selected for this session"));
       } else if (request.protocolVersion !== 1 || request.pluginId !== "pi-desktop-subagents") {
         request.ready = Promise.reject(new Error("Unsupported subagent plugin protocol"));
@@ -131,11 +130,10 @@ export function createSubagentExtension(cwd: string, dependencies: SubagentHostD
     name: HOST_SUBAGENT_EXTENSION_NAME,
     hidden: true,
     async factory(pi) {
-      if (!isBuiltInSubagentsEnabled()) return;
       const selection = { selected: false, registered: false };
       pi.events.emit(SUBAGENT_PLUGIN_QUERY_EVENT, selection);
       if (selection.selected && !selection.registered) {
-        throw new Error("Selected subagent plugin did not register; built-in fallback is disabled");
+        throw new Error("Selected subagent plugin did not register; fallback is disabled");
       }
     },
   };
@@ -264,15 +262,19 @@ async function activateSubagentModule(
         },
         async resourceLoaderOptions(configCwd, options, effectiveCwd) {
           const policy = options.extensionsOverride;
+          const eventBus = options.eventBus ?? createEventBus();
+          eventBus.on("pi-desktop:session-context", data => {
+            if (data && typeof data === "object") Object.assign(data, { cwd: effectiveCwd ?? configCwd });
+          });
           const shared = {
             ...options,
+            eventBus,
             extensionFactories: [
               ...createDesktopSessionExtensions(effectiveCwd ?? configCwd, options.settingsManager!, !options.noExtensions),
               ...(options.extensionFactories ?? []),
             ],
             extensionsOverride: (loaded: Parameters<typeof applyDesktopSessionExtensionPolicy>[0]) => applyDesktopSessionExtensionPolicy(loaded, policy),
           };
-          // Supply built-in providers BEFORE discovery so builtin:codemode resolves.
           return shared;
         },
         createResourceLoader(options) { return new FilteredResourceLoader(options); },

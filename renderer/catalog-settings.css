@@ -568,3 +568,72 @@
     flex-direction: column;
   }
 }
+
+.catalog-local-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.catalog-flow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.catalog-flow-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+}
+
+.catalog-flow-row:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.catalog-flow-title {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalog-facts {
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  min-width: 0;
+}
+
+.catalog-facts > summary {
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.catalog-facts > summary::-webkit-details-marker {
+  display: none;
+}
+
+.catalog-facts[open] > summary {
+  margin-bottom: 16px;
+}
+
+.catalog-facts .catalog-info-grid {
+  row-gap: 16px;
+}

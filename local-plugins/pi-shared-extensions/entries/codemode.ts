@@ -1,3 +1,3 @@
 import { createCodemodeExtension } from "@earendil-works/pi-coding-agent";
 
-export default createCodemodeExtension();
+export default createCodemodeExtension({ mode: "on" });

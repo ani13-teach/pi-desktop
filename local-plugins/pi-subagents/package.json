@@ -35,7 +35,15 @@
       "subagents": {
         "protocolVersion": 1,
         "role": "executor"
-      }
+      },
+      "entries": [
+        {
+          "path": "./extension.ts",
+          "id": "pi-subagents",
+          "defaultEnabled": true,
+          "settingsPage": "subagents"
+        }
+      ]
     }
   }
 }

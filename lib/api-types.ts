@@ -6,7 +6,6 @@ export interface SubagentProfilesResponse {
 }
 
 export interface SubagentSettingsResponse {
-  enabled: boolean;
   maxConcurrent: number;
 }
 
@@ -139,6 +138,7 @@ export interface PluginPackageInfo {
 }
 
 export interface PluginsResponse {
+  npmRoots?: string[];
   packages: PluginPackageInfo[];
   standaloneExtensions: PluginStandaloneExtensionInfo[];
   totals: PluginResourceCounts;

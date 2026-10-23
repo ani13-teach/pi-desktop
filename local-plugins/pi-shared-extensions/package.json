@@ -26,6 +26,56 @@
       "./entries/mcp.ts",
       "./entries/codemode.ts",
       "./entries/tool-search.ts"
-    ]
+    ],
+    "desktop": {
+      "entries": [
+        {
+          "path": "./entries/responses-instructions.ts",
+          "id": "responses-instructions",
+          "defaultEnabled": true,
+          "settingsPage": "responses-instructions"
+        },
+        {
+          "path": "./entries/codemode-preference.ts",
+          "id": "codemode-preference",
+          "defaultEnabled": true
+        },
+        {
+          "path": "./entries/model-thinking-memory.ts",
+          "id": "model-thinking-memory",
+          "defaultEnabled": true
+        },
+        {
+          "path": "./entries/rpiv-todo.ts",
+          "id": "rpiv-todo",
+          "defaultEnabled": true,
+          "settingsPage": "todo"
+        },
+        {
+          "path": "./entries/project-command-bash.ts",
+          "id": "project-command-bash",
+          "defaultEnabled": true,
+          "settingsPage": "tools"
+        },
+        {
+          "path": "./entries/mcp.ts",
+          "id": "mcp",
+          "defaultEnabled": true,
+          "settingsPage": "mcp"
+        },
+        {
+          "path": "./entries/codemode.ts",
+          "id": "codemode",
+          "defaultEnabled": true,
+          "settingsPage": "tools"
+        },
+        {
+          "path": "./entries/tool-search.ts",
+          "id": "tool-search",
+          "defaultEnabled": true,
+          "settingsPage": "tools"
+        }
+      ]
+    }
   }
 }

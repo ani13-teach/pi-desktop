@@ -44,5 +44,5 @@ test("preserves title newlines like pi's TUI and keeps long titles from hiding t
 test("resets collapse state when a new extension request arrives", () => {
   assert.match(source, /<ExtensionDialog key=\{extensionDialog.id\}/);
   assert.match(source, /<ExtensionCustomPanel key=\{extensionCustomUi.id\}/);
-  assert.match(customSource, /if \(!collapsed\) inputRef.current\?\.focus\(\);\s*}, \[collapsed\]\)/);
+  assert.doesNotMatch(customSource, /\.focus\(/);
 });

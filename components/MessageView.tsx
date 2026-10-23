@@ -8,6 +8,7 @@ import { ImagePreview } from "./ImagePreview";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ModelLabel } from "./ModelLabel";
 import { getModelName } from "@/lib/model-label";
+import { IncrementalTokenRate } from "@/lib/incremental-token-rate";
 import { copyText } from "@/lib/clipboard";
 import { useI18n } from "@/hooks/useI18n";
 import { parseCompactionSummary } from "@/lib/compaction-summary";
@@ -629,7 +630,6 @@ function AssistantMessageView({
   const providerError = getAssistantErrorMessage(message, { isStreaming });
   const [hovered, setHovered] = useState(false);
   const [copied, setCopied] = useState(false);
-  const streamStartRef = useRef<number | null>(null);
   const [tps, setTps] = useState<number | null>(null);
   const blockItemsRef = useRef(blockItems);
   blockItemsRef.current = blockItems;
@@ -704,10 +704,11 @@ function AssistantMessageView({
         }
         return next;
       });
-      streamStartRef.current = null;
       setTps(null);
       return;
     }
+    const tokenRate = new IncrementalTokenRate(estimatedTokensRef.current, performance.now());
+    setTps(null);
     const tick = () => {
       const items = blockItemsRef.current;
       const now = Date.now();
@@ -734,11 +735,7 @@ function AssistantMessageView({
         return changed ? next : prev;
       });
 
-      const tokens = estimatedTokensRef.current;
-      if (tokens === 0) return;
-      if (streamStartRef.current === null) streamStartRef.current = now;
-      const elapsed = (now - streamStartRef.current) / 1000;
-      if (elapsed > 0.5) setTps(tokens / elapsed);
+      setTps(tokenRate.sample(estimatedTokensRef.current, performance.now()));
     };
     const id = setInterval(tick, 300);
     return () => clearInterval(id);

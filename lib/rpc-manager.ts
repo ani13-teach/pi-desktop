@@ -800,6 +800,7 @@ export class AgentSessionWrapper {
       case "get_state": {
         const model = this.inner.model;
         const contextUsage = this.inner.getContextUsage();
+        const extensions = this.inner.resourceLoader.getExtensions?.();
         return {
           sessionId: this.inner.sessionId,
           sessionFile: this.inner.sessionFile ?? "",
@@ -821,6 +822,10 @@ export class AgentSessionWrapper {
             : null,
           systemPrompt: this.exactSystemPrompt?.() ?? this.inner.agent.state?.systemPrompt ?? "",
           thinkingLevel: this.inner.agent.state?.thinkingLevel ?? "off",
+          extensionRuntime: extensions ? {
+            loaded: extensions.extensions.map(extension => ({ path: extension.path, resolvedPath: extension.resolvedPath })),
+            errors: extensions.errors.map(error => ({ path: error.path, error: error.error })),
+          } : undefined,
           extensionStatuses: this.getExtensionStatuses(),
           extensionWidgets: this.getExtensionWidgets(),
         };
@@ -2307,6 +2312,9 @@ export async function startRpcSession(
         : projectTrustReloadOptions(configCwd, agentDir);
     const settingsManager = SettingsManager.create(configCwd, agentDir);
     const eventBus = createEventBus();
+    eventBus.on("pi-desktop:session-context", data => {
+      if (data && typeof data === "object") Object.assign(data, { cwd: sessionCwd });
+    });
     if (!chatOnly || (policy && policy.allowedSubagents !== false && policy.depth < policy.maxSubagentDepth)) {
       registerSubagentPluginHost(eventBus, sessionCwd, SUBAGENT_HOST_DEPENDENCIES, policy);
     }

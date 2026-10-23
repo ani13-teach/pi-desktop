@@ -22,7 +22,7 @@ const plugins: PluginsResponse = { projectResourcesLoaded: true, diagnostics: []
   ] },
 ] };
 const profiles: SubagentProfilesResponse = { profiles: [{ name: "scout", displayName: "项目巡检员", description: "读取工程信息并生成验收结论。", systemPrompt: "检查项目中的问题并汇总已验证结果。", tools: ["read", "grep", "find"], loadSkills: true, loadExtensions: false, model: "Synthetic/alpha", inheritContext: false, runInBackground: true, promptMode: "replace", enabled: true, scope: "builtin", effective: true, filePath: "C:/synthetic-only/agents/scout.md" }] };
-const subagents: SubagentSettingsResponse = { enabled: true, maxConcurrent: 4 };
+const subagents: SubagentSettingsResponse = { maxConcurrent: 4 };
 const shell: ShellToolSettingsResponse = { isWindows: true, powerShellEnabled: true };
 const authCatalog: AuthModelCatalog = { providers: { "openai-codex": { selectedIds: ["synthetic-codex"], models: [{ id: "synthetic-codex", name: "Synthetic Codex", contextWindow: 128000, maxTokens: 16000, enabled: true }] } } };
 const modelConfig = { providers: { Synthetic: { baseUrl: "https://synthetic.invalid/v1", api: "openai-completions", apiKey: "fixture-not-a-secret", models: [{ id: "alpha", name: "工程 Alpha", contextWindow: 128000, maxTokens: 8192, reasoning: true, input: ["text"], cost: { input: 1, output: 2 } }, { id: "beta", name: "工程 Beta", contextWindow: 64000, maxTokens: 4096 }] } } };

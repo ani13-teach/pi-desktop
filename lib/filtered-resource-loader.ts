@@ -1,7 +1,7 @@
 import { createEventBus, DefaultResourceLoader, type ResourceLoader } from "@earendil-works/pi-coding-agent";
 import type { DefaultResourceLoaderOptions, ResourceLoaderReloadOptions } from "./subagent-core/desktop-host";
 import { projectTrustReloadOptions } from "./project-trust";
-import { filteredSubagentLoaderOptions } from "./extension-loader-options";
+import { filteredAdditionalResources, filteredSubagentLoaderOptions } from "./extension-loader-options";
 
 type InitialLoader = { loader: ResourceLoader; extensionPaths: string[] };
 
@@ -14,6 +14,7 @@ export class FilteredResourceLoader implements ResourceLoader {
   private readonly current: ResourceLoader;
   private readonly options: DefaultResourceLoaderOptions;
   private readonly extensionPaths: string[];
+  private readonly resourcePaths: { skills: string[]; prompts: string[]; themes: string[] };
 
   constructor(options: DefaultResourceLoaderOptions, initial?: InitialLoader) {
     this.options = {
@@ -23,9 +24,11 @@ export class FilteredResourceLoader implements ResourceLoader {
       eventBus: options.eventBus ?? createEventBus(),
     };
     this.extensionPaths = initial?.extensionPaths ?? [];
+    this.resourcePaths = filteredAdditionalResources(this.extensionPaths) ?? { skills: [], prompts: [], themes: [] };
     // Construction is inert. No extension imports happen before reload filters.
     this.current = initial?.loader ?? new DefaultResourceLoader({
-      ...this.options, noExtensions: true, additionalExtensionPaths: this.extensionPaths,
+      ...this.options, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, additionalExtensionPaths: this.extensionPaths,
+      additionalSkillPaths: this.resourcePaths.skills, additionalPromptTemplatePaths: this.resourcePaths.prompts, additionalThemePaths: this.resourcePaths.themes,
     });
   }
 
@@ -34,6 +37,9 @@ export class FilteredResourceLoader implements ResourceLoader {
     if (!settingsManager) throw new Error("FilteredResourceLoader requires a settingsManager");
     const filtered = await filteredSubagentLoaderOptions(this.options, settingsManager);
     this.extensionPaths.splice(0, this.extensionPaths.length, ...(filtered.additionalExtensionPaths ?? []));
+    this.resourcePaths.skills.splice(0, this.resourcePaths.skills.length, ...(filtered.additionalSkillPaths ?? []));
+    this.resourcePaths.prompts.splice(0, this.resourcePaths.prompts.length, ...(filtered.additionalPromptTemplatePaths ?? []));
+    this.resourcePaths.themes.splice(0, this.resourcePaths.themes.length, ...(filtered.additionalThemePaths ?? []));
     await this.current.reload(options ?? projectTrustReloadOptions(this.options.cwd, this.options.agentDir));
   }
 

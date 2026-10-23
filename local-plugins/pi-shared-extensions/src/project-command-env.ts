@@ -83,6 +83,7 @@ export function createProjectCommandBashOperations(
 export function createProjectCommandBashFactory(options: {
   cwd: string;
   settings: ProjectShellSettings;
+  agentBinDir?: string;
 }): ExtensionFactory {
   return (pi) => {
     const displayDefinition = createBashToolDefinition(options.cwd);
@@ -92,6 +93,7 @@ export function createProjectCommandBashFactory(options: {
         const executionDefinition = createBashToolDefinition(options.cwd, {
           commandPrefix: options.settings.getShellCommandPrefix(),
           operations: createProjectCommandBashOperations({
+            agentBinDir: options.agentBinDir,
             shellPath: options.settings.getShellPath(),
           }),
         });

@@ -241,7 +241,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     handleBuiltinSlashCommand,
     handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands, scrollUserMsgToTop,
     loadContext, activeLeafId, scrollToBottom, scrollToMessage,
-    applyScrollCompensation, isFollowingTail, scrollNavigationRevisionRef,
+    applyScrollCompensation, isFollowingTail, scrollNavigationRevisionRef, scrollViewportSuspendedRef, restoreViewport,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionDraftKey, onAgentEnd: wrappedOnAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked,
     modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
@@ -445,8 +445,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     scope: `${session?.id ?? sessionIdRef.current ?? ""}|${activeLeafId ?? ""}`,
     enabled: !loading && !pendingScrollRestore && !searchTarget,
     navigationRevisionRef: scrollNavigationRevisionRef,
+    suspendedRef: scrollViewportSuspendedRef,
     isFollowingTail,
     applyScrollCompensation,
+    restoreViewport,
   });
   beforeHistoryPrependRef.current = viewportAnchor.beforeHistoryPrepend;
 
@@ -1856,10 +1858,6 @@ function ExtensionCustomPanel({
   const displayLines = normalizeCustomPanelLines(request.lines);
   const summary = displayLines.find((line) => line.trim())?.trim();
 
-  useEffect(() => {
-    if (!collapsed) inputRef.current?.focus();
-  }, [collapsed]);
-
   return (
     <div
       style={{
@@ -1913,9 +1911,6 @@ function ExtensionCustomPanel({
       ) : (
       <div
         role="dialog"
-        onClick={(event) => {
-          if (!(event.target as HTMLElement).closest("button")) inputRef.current?.focus();
-        }}
         style={{
           pointerEvents: "auto",
           position: "relative",

@@ -372,6 +372,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const previousScrollTopRef = useRef(0);
   const scrollCompensationTopRef = useRef<number | null>(null);
   const scrollNavigationRevisionRef = useRef(0);
+  const scrollViewportSuspendedRef = useRef(false);
   const liveFollowFrameRef = useRef<number | null>(null);
   const executeBashRef = useRef<(command: string, excludeFromContext: boolean) => Promise<void> | undefined>(undefined);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -2150,6 +2151,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const container = scrollContainerRef.current;
     if (!container) return;
     scrollNavigationRevisionRef.current += 1;
+    scrollViewportSuspendedRef.current = false;
     scrollCompensationTopRef.current = null;
     if (liveFollowFrameRef.current !== null) {
       cancelAnimationFrame(liveFollowFrameRef.current);
@@ -2174,6 +2176,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const el = lastUserMsgRef.current;
     if (!container || !el) return;
     scrollNavigationRevisionRef.current += 1;
+    scrollViewportSuspendedRef.current = false;
     scrollCompensationTopRef.current = null;
     const elAbsTop = el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
     const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
@@ -2198,8 +2201,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, []);
 
   const isFollowingTail = useCallback(() => isNearBottomRef.current, []);
+  const restoreViewport = useCallback((top: number, following: boolean) => {
+    isNearBottomRef.current = following;
+    applyScrollCompensation(top);
+  }, [applyScrollCompensation]);
 
   const handleScrollPositionChange = useCallback(() => {
+    if (scrollViewportSuspendedRef.current) return;
     const container = scrollContainerRef.current;
     if (container) {
       const { scrollTop, clientHeight, scrollHeight } = container;
@@ -2444,7 +2452,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     isNew,
     promptAnchorActive,
     // Refs
-    sessionIdRef, scrollContainerRef, scrollNavigationRevisionRef,
+    sessionIdRef, scrollContainerRef, scrollNavigationRevisionRef, scrollViewportSuspendedRef,
     lastUserMsgRef, pendingScrollToUserRef, initialScrollDoneRef,
     // Actions
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
@@ -2453,7 +2461,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     handleBuiltinSlashCommand,
     setNoticePaused: setPausedNoticeId,
     handleToolPresetChange, handleThinkingLevelChange, loadTools, loadSlashCommands, setActiveLeafId, setData, setMessages, loadContext,
-    scrollToBottom, scrollUserMsgToTop, scrollToMessage, applyScrollCompensation, isFollowingTail,
+    scrollToBottom, scrollUserMsgToTop, scrollToMessage, applyScrollCompensation, isFollowingTail, restoreViewport,
     dispatch, setAgentRunning, setForkingEntryId,
     bashRunning, pendingBash,
     // Subscriptions

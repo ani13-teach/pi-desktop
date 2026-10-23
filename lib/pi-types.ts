@@ -70,6 +70,10 @@ interface SkillLike {
 }
 
 interface ResourceLoaderLike {
+  getExtensions?(): {
+    extensions: Array<{ path: string; resolvedPath: string }>;
+    errors: Array<{ path: string; error: string }>;
+  };
   getSkills(): { skills: SkillLike[] };
   getAgentsFiles(): { agentsFiles: Array<{ path: string; content: string }> };
 }

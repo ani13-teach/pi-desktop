@@ -1,16 +1,21 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { DefaultPackageManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { createEventBus, DefaultPackageManager, SettingsManager, type EventBus } from "@earendil-works/pi-coding-agent";
 import type { DefaultResourceLoaderOptions } from "./subagent-core/desktop-host";
 import { getProjectTrustStatus } from "./project-trust";
-import { isBuiltInSubagentsEnabled } from "./subagent-settings";
+import { readLocalPluginCatalog } from "./local-plugin-catalog";
+import { ensureLocalPluginInstallation } from "./local-plugin-installation";
 import { readSubagentPluginManifest, SUBAGENT_PLUGIN_SELECT_EVENT } from "./subagent-plugin-manifest";
-import { defaultSubagentPluginPath, type SubagentPluginPathOptions } from "./subagent-plugin-path";
-import { isLegacySessionExtension } from "./session-extensions-builtin";
+import type { SubagentPluginPathOptions } from "./subagent-plugin-path";
 import { BUILTIN_AUTOMODE_NAME, isLegacyAutomodeExtension } from "./automode-builtin";
-import { isOwnedSharedExtension } from "./shared-extension-package";
 
-/** Exclude another installation BEFORE its extension factory can execute. */
+type AdditionalResources = { skills: string[]; prompts: string[]; themes: string[] };
+const resourcePathsByExtensions = new WeakMap<string[], AdditionalResources>();
+export function filteredAdditionalResources(paths: string[]): AdditionalResources | undefined { return resourcePathsByExtensions.get(paths); }
+
+const sessionContextHandlers = new WeakMap<EventBus, () => void>();
+
+/** Recognize obsolete, undeclared subagent packages before importing them. */
 export function isSubagentsSource(path: string, source = ""): boolean {
   if (/(?:^|[/\\])pi-subagents(?:[/\\]|$)/i.test(path) || /(?:^|[/@])pi-subagents(?:@|$)/i.test(source.replace(/^npm:/, ""))) return true;
   let dir = dirname(path);
@@ -27,104 +32,72 @@ export function isSubagentsSource(path: string, source = ""): boolean {
   return false;
 }
 
-/** Resolve without importing, then load only approved files and registered built-ins.
- * Keep the caller's noExtensions policy distinct from the SDK mode used to
- * prevent a second, unfiltered discovery pass.
- */
+/** Resolve package and extension filters before importing any ordinary plugin. */
 export async function filteredSubagentLoaderOptions(
   options: DefaultResourceLoaderOptions,
   settingsManager: SettingsManager,
   pluginOptions: SubagentPluginPathOptions = {},
 ): Promise<DefaultResourceLoaderOptions> {
+  const eventBus = options.eventBus ?? createEventBus();
+  sessionContextHandlers.get(eventBus)?.();
+  sessionContextHandlers.set(eventBus, eventBus.on("pi-desktop:session-context", data => {
+    const query = data as { cwd?: string; agentDir?: string; desktop?: boolean; settingsManager?: SettingsManager };
+    if (query && typeof query === "object") {
+      query.cwd ??= options.cwd;
+      query.agentDir = options.agentDir;
+      query.settingsManager = settingsManager;
+      query.desktop = true;
+    }
+  }));
   const trusted = getProjectTrustStatus(options.cwd, options.agentDir).trusted;
-  // Resolve settings under the same trust decision as the SDK. In particular,
-  // untrusted project settings must not enable/disable built-ins or packages.
   settingsManager.setProjectTrusted(trusted);
+  await ensureLocalPluginInstallation({ agentDir: options.agentDir, programRoot: pluginOptions.programRoot, moduleUrl: pluginOptions.moduleUrl });
   await settingsManager.reload();
-  const builtinExtensions = (options.extensionFactories ?? []).flatMap((extension) =>
-    typeof extension !== "function" && extension.builtin === true ? [extension.name] : []);
-  const hostNames = new Set((options.extensionFactories ?? []).flatMap(extension => typeof extension === "function" ? [] : [extension.name]));
-  const ownsAutomode = (options.extensionFactories ?? []).some(extension => 
-    typeof extension !== "function" && extension.name === BUILTIN_AUTOMODE_NAME);
-  const ownsSubagents = (options.extensionFactories ?? []).some(extension =>
-    typeof extension !== "function" && extension.name === "pi-subagents");
-  // Keep the legacy SDK builtin switch as an execution-policy alias, not a factory.
-  if (ownsSubagents && !builtinExtensions.includes("pi-subagents")) builtinExtensions.push("pi-subagents");
+  const catalog = await readLocalPluginCatalog({
+    cwd: options.cwd, agentDir: options.agentDir,
+    moduleUrl: pluginOptions.moduleUrl, programRoot: pluginOptions.programRoot,
+  }, settingsManager);
   const manager = new DefaultPackageManager({
-    cwd: options.cwd, agentDir: options.agentDir, settingsManager, builtinExtensions,
+    cwd: options.cwd, agentDir: options.agentDir, settingsManager: catalog.settingsManager,
   });
-  const disabledBuiltins = new Set(options.disabledBuiltinExtensions ?? []);
-  const isBuiltinPath = (path: string) => path.startsWith("builtin:");
-  const resolved = options.noExtensions && !ownsSubagents
-    ? [] : (await manager.resolve(async () => "skip")).extensions;
-  const discovered = options.noExtensions
-    ? resolved.filter(entry => ownsSubagents && readSubagentPluginManifest(entry.path))
-    : resolved;
   const explicit = options.additionalExtensionPaths?.length
-    ? (await manager.resolveExtensionSources(options.additionalExtensionPaths, { temporary: true })).extensions
+    ? (await manager.resolveExtensionSources(options.additionalExtensionPaths.filter(path => catalog.isSafePath(path)), { temporary: true })).extensions
     : [];
   const insideProject = (path: string) => {
     const local = relative(options.cwd, resolve(path));
     return local === "" || (!local.startsWith("..") && !isAbsolute(local));
   };
-  // Built-in IDs are not filesystem paths. Explicit file paths are labelled
-  // "temporary" by the SDK, so inspect their original source when gating trust.
-  const safeExplicit = trusted ? explicit : explicit.filter((entry) =>
-    isBuiltinPath(entry.path) ||
-    ![entry.path, entry.metadata.source, entry.metadata.baseDir].some((path) => path && insideProject(path)));
-  const candidates = [...safeExplicit, ...discovered].filter((entry) => entry.enabled
-    && (!options.noExtensions || safeExplicit.includes(entry) || Boolean(readSubagentPluginManifest(entry.path)))
-    && (isBuiltinPath(entry.path) || entry.metadata.scope !== "project" || trusted));
-  // Todo historically activates only for configured users. A selected shared entry
-  // provides the same factory directly; do not run a second inline copy or discard both.
-  const sharedTodo = candidates.some(entry => isOwnedSharedExtension(entry.path, new Set(["pi-desktop-rpiv-todo"])));
-  const extensionFactories = sharedTodo ? options.extensionFactories?.filter(extension =>
-    typeof extension === "function" || extension.name !== "pi-desktop-rpiv-todo") : options.extensionFactories;
-  if (sharedTodo) hostNames.delete("pi-desktop-rpiv-todo");
-  const approved = candidates.filter((entry) => entry.enabled
-    && !(ownsAutomode && isLegacyAutomodeExtension(entry.path))
-    && !isLegacySessionExtension(entry.path, builtinExtensions)
-    && !isOwnedSharedExtension(entry.path, hostNames)
-    && (!options.noExtensions || safeExplicit.includes(entry) || Boolean(readSubagentPluginManifest(entry.path)))
-    && (isBuiltinPath(entry.path)
-      ? !disabledBuiltins.has(entry.path.slice("builtin:".length))
-      : (entry.metadata.scope !== "project" || trusted)));
-  const providers = [...new Map(approved.filter(entry => readSubagentPluginManifest(entry.path))
-    .map(entry => [resolve(entry.path), entry])).values()];
-  const executionEnabled = ownsSubagents && isBuiltInSubagentsEnabled()
-    && !disabledBuiltins.has("pi-subagents")
-    && !resolved.some(entry => entry.path === "builtin:pi-subagents" && !entry.enabled);
-  const selected = executionEnabled ? providers : [];
+  const safeExplicit = trusted ? explicit : explicit.filter(entry =>
+    ![entry.path, entry.metadata.source, entry.metadata.baseDir].some(path => path && insideProject(path)));
+  const ownsAutomode = (options.extensionFactories ?? []).some(extension =>
+    typeof extension !== "function" && extension.name === BUILTIN_AUTOMODE_NAME);
+  const approved = [...safeExplicit, ...(options.noExtensions ? [] : catalog.resolved.extensions)]
+    .filter(entry => entry.enabled && !entry.path.startsWith("builtin:")
+      && catalog.isSafePath(entry.path)
+      && !(ownsAutomode && isLegacyAutomodeExtension(entry.path))
+      && (entry.metadata.scope !== "project" || trusted));
+  const canonical = (path: string) => { try { return realpathSync(path); } catch { return resolve(path); } };
+  const unique = [...new Map(approved.map(entry => [canonical(entry.path), entry])).values()];
+  const selected = unique.filter(entry => readSubagentPluginManifest(entry.path));
   if (selected.length > 1) throw new Error("Only one subagent execution plugin may be enabled");
-  const defaultEntry = executionEnabled && selected.length === 0 ? defaultSubagentPluginPath(pluginOptions) : undefined;
-  if (defaultEntry && !resolved.some(entry => resolve(entry.path) === defaultEntry && !entry.enabled)) {
-    // Ask the SDK to apply its own !glob / +exact / -exact file semantics.
-    // Package-filter exclusions are already retained in `resolved`, including
-    // extensions: [] and autoload:false project deltas. No settings are saved.
-    const global = settingsManager.getGlobalSettings();
-    const project = settingsManager.getProjectSettings();
-    const probeSettings = SettingsManager.inMemory({ ...global, extensions: [defaultEntry, ...(global.extensions ?? [])] });
-    const probe = new DefaultPackageManager({ cwd: options.cwd, agentDir: options.agentDir, settingsManager: probeSettings });
-    const candidate = (await probe.resolve(async () => "skip")).extensions.find(entry => entry.path === defaultEntry);
-    let projectEnabled = true;
-    if (trusted && project.extensions?.length) {
-      const projectProbeSettings = SettingsManager.inMemory({ extensions: [defaultEntry, ...project.extensions] });
-      const projectProbe = new DefaultPackageManager({ cwd: options.cwd, agentDir: join(options.cwd, ".pi"), settingsManager: projectProbeSettings });
-      projectEnabled = (await projectProbe.resolve(async () => "skip")).extensions.find(entry => entry.path === defaultEntry)?.enabled ?? true;
-    }
-    if (candidate?.enabled && projectEnabled) {
-      approved.push(candidate);
-      selected.push(candidate);
-    }
-  }
   if (selected.some(entry => readSubagentPluginManifest(entry.path)?.protocolVersion !== 1)) {
     throw new Error("Unsupported subagent plugin protocol version");
   }
-  options.eventBus?.emit(SUBAGENT_PLUGIN_SELECT_EVENT, { path: selected[0]?.path });
-  const paths = approved.filter(entry => {
-    const provider = readSubagentPluginManifest(entry.path);
-    return provider ? selected.some(candidate => candidate.path === entry.path)
-      : entry.path !== "builtin:pi-subagents" && !isSubagentsSource(entry.path, entry.metadata.source);
-  });
-  return { ...options, extensionFactories, noExtensions: true, additionalExtensionPaths: [...new Set(paths.map((entry) => entry.path))] };
+  eventBus.emit(SUBAGENT_PLUGIN_SELECT_EVENT, { path: selected[0]?.path });
+  const paths = unique;
+  const resources = (kind: "skills" | "prompts" | "themes") => catalog.resolved[kind]
+    .filter(entry => entry.enabled && catalog.isSafePath(entry.path) && (entry.metadata.scope !== "project" || trusted))
+    .map(entry => entry.path);
+  const explicitResources = (paths: string[]) => paths.filter(path =>
+    catalog.isSafePath(resolve(options.cwd, path)) && (trusted || !insideProject(path)));
+  const additionalExtensionPaths = paths.map(entry => entry.path);
+  const additional = {
+    skills: [...new Set([...explicitResources(options.additionalSkillPaths ?? []), ...(options.noSkills ? [] : resources("skills"))])],
+    prompts: [...new Set([...explicitResources(options.additionalPromptTemplatePaths ?? []), ...(options.noPromptTemplates ? [] : resources("prompts"))])],
+    themes: [...new Set([...explicitResources(options.additionalThemePaths ?? []), ...(options.noThemes ? [] : resources("themes"))])],
+  };
+  resourcePathsByExtensions.set(additionalExtensionPaths, additional);
+  return { ...options, eventBus, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, additionalExtensionPaths,
+    additionalSkillPaths: additional.skills, additionalPromptTemplatePaths: additional.prompts, additionalThemePaths: additional.themes,
+  };
 }

@@ -41,7 +41,7 @@ try {
   const revision = JSON.parse(await readFile(join(pluginDir, "dist/runtime.json"), "utf8"));
   assert.equal(await exists(join(pluginDir, "dist", revision.module)), true);
   const pkg = JSON.parse(await readFile(join(stage, "package.json"), "utf8"));
-  assert.ok(pkg.build.asarUnpack.includes("dist/main/local-plugins/pi-subagents/**/*"));
+  assert.ok(pkg.build.asarUnpack.includes("dist/main/local-plugins/**/*"));
   run(["scripts/test-subagent-plugin.mjs"]);
   run(["tests/subagent-runtime-ipc.mjs"]);
   console.log("PASS decoupled build, SDK suites and IPC without builtin/pi-subagents");

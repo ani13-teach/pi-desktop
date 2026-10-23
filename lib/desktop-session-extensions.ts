@@ -1,12 +1,6 @@
-import { createToolSearchExtension, type InlineExtension, type LoadExtensionsResult, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import { createDesktopMcpExtension } from "./mcp-runtime";
+import { type InlineExtension, type LoadExtensionsResult, type SettingsManager } from "@earendil-works/pi-coding-agent";
 import { createBuiltinAutomodeExtension, preferBuiltinAutomode, BUILTIN_AUTOMODE_PATH } from "./automode-builtin";
-import { createBuiltinRpivTodoExtension, preferBuiltinRpivTodo } from "./rpiv-todo-builtin";
-import { createDesktopCodemodeExtension } from "./codemode";
-import { createBuiltinSessionExtensions } from "./session-extensions-builtin";
-import { createProjectCommandBashExtension, preferUserBashExtension } from "./project-command-env";
 import { extensionCanonicalNames, parseExtensionsSpec } from "./subagent-core/resource-policy";
-import { readSubagentPluginManifest } from "./subagent-plugin-manifest";
 
 /** Root, child and resumed sessions receive the same ordinary capability providers.
  * Orchestration is registered separately because each session owns its own tasks.
@@ -16,13 +10,7 @@ export function createDesktopSessionExtensions(
   settingsManager: SettingsManager,
   loadExtensions = true,
 ): InlineExtension[] {
-  return [
-    ...(loadExtensions ? [createDesktopCodemodeExtension(), ...createBuiltinSessionExtensions(),
-      { name: "tool-search", builtin: true, replaceable: true, factory: createToolSearchExtension() },
-      createDesktopMcpExtension(cwd, settingsManager),
-      createProjectCommandBashExtension({ cwd, settings: settingsManager }), createBuiltinRpivTodoExtension()] : []),
-    createBuiltinAutomodeExtension(),
-  ];
+  return [createBuiltinAutomodeExtension()];
 }
 
 export const TOOL_SCOPE_GUARD_PATH = "<inline:pi-agent-tool-scope>";
@@ -33,11 +21,9 @@ export function applyDesktopSessionExtensionPolicy(
   policy?: (loaded: LoadExtensionsResult) => LoadExtensionsResult,
   ownerExtensionPaths: readonly string[] = [],
 ): LoadExtensionsResult {
-  const preferred = preferBuiltinRpivTodo(preferBuiltinAutomode(preferUserBashExtension(loaded)));
+  const preferred = preferBuiltinAutomode(loaded);
   if (!policy) return preferred;
-  const ownsSubagents = ownerExtensionPaths.includes("<inline:pi-subagents>");
-  const guards = preferred.extensions.filter(entry => entry.path === BUILTIN_AUTOMODE_PATH || entry.path === TOOL_SCOPE_GUARD_PATH || ownerExtensionPaths.includes(entry.path)
-    || (ownsSubagents && readSubagentPluginManifest(entry.path)?.protocolVersion === 1));
+  const guards = preferred.extensions.filter(entry => entry.path === BUILTIN_AUTOMODE_PATH || entry.path === TOOL_SCOPE_GUARD_PATH || ownerExtensionPaths.includes(entry.path));
   const scoped = policy({ ...preferred, extensions: preferred.extensions.filter(entry => !guards.includes(entry)) });
   return { ...scoped, extensions: [...new Set([...scoped.extensions, ...guards])] };
 }

@@ -285,6 +285,7 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
   });
 
   return {
+    npmRoots: [join(agentDir, "npm"), ...(projectTrust.trusted ? [join(cwd, ".pi", "npm")] : [])],
     packages,
     standaloneExtensions,
     totals,
@@ -332,7 +333,7 @@ export async function POST(req: Request) {
     if (!body.cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
     if (!body.action) return NextResponse.json({ error: "action required" }, { status: 400 });
     if (typeof body.source === "string" && /^[!+-]?builtin:/.test(body.source.trim())) {
-      return NextResponse.json({ error: "Built-in extensions are managed through builtin settings" }, { status: 400 });
+      return NextResponse.json({ error: "Unsupported plugin source" }, { status: 400 });
     }
     const allowedRoots = await getAllowedFileRoots();
     if (!isExistingFilePathAllowed(body.cwd, allowedRoots)) {
@@ -388,13 +389,16 @@ export async function POST(req: Request) {
       const settingsError = settingsManager.drainErrors()[0];
       if (settingsError) throw settingsError.error;
     } else if (body.action === "update") {
-      if (!source && !projectTrust.trusted && packageManager.listConfiguredPackages().some((pkg) => pkg.scope === "project")) {
-        return NextResponse.json(
-          { error: "Project resources must be trusted before updating project plugins" },
-          { status: 403 },
-        );
-      }
-      await packageManager.update(source);
+      const global = settingsManager.getGlobalSettings();
+      const project = settingsManager.getProjectSettings();
+      const scopedSettings = SettingsManager.fromStorage({
+        withLock(target, update) {
+          update(JSON.stringify(target === "global"
+            ? { ...global, packages: local ? [] : global.packages }
+            : { ...project, packages: local ? project.packages : [] }));
+        },
+      }, { projectTrusted: projectTrust.trusted });
+      await new DefaultPackageManager({ cwd: body.cwd, agentDir, settingsManager: scopedSettings }).update(source);
     } else if (body.action === "disable") {
       if (!source) return NextResponse.json({ error: "source required" }, { status: 400 });
       setPackageDisabled(settingsManager, source, scope, true);

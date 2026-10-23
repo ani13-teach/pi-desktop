@@ -10,8 +10,8 @@
  *   redirected to the desktop shim.
  */
 import { build } from "esbuild";
-import { execFileSync } from "node:child_process";
-import { cp, copyFile, mkdir, readFile, rm } from "node:fs/promises";
+import { copyFile, readFile, rm } from "node:fs/promises";
+import { buildLocalPlugins } from "./build-local-plugins.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -94,21 +94,8 @@ await build({
   },
 });
 
-// Build the independently editable package; the backend never imports its graph.
-execFileSync(process.execPath, [join(root, "scripts", "sync-subagent-core.mjs"), "--check"], { cwd: root, stdio: "inherit" });
-const subagentsRoot = join(root, "local-plugins", "pi-subagents");
-execFileSync(process.execPath, [join(subagentsRoot, "scripts", "build.mjs")], { cwd: subagentsRoot, stdio: "inherit" });
-const subagentsOutput = join(root, "dist", "main", "local-plugins", "pi-subagents");
-await mkdir(subagentsOutput, { recursive: true });
-for (const name of ["package.json", "extension.ts", "LICENSE", "src", "scripts", "dist"]) {
-  await cp(join(subagentsRoot, name), join(subagentsOutput, name), {
-    recursive: true,
-    filter: source => !source.slice(subagentsRoot.length + 1).split(/[/\\\\]/).some(part => part === "test" || part.startsWith(".tmp")),
-  });
-}
-
-// Distribute independently loadable entries built from the same factories as Desktop.
-execFileSync(process.execPath, [join(root, "scripts", "build-shared-extensions.mjs")], { cwd: root, stdio: "inherit" });
+// Build every direct local plugin package independently of the backend graph.
+await buildLocalPlugins();
 
 // The renderer smoke probe is executed as-is inside the window, so it is copied
 // rather than bundled.

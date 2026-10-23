@@ -1,8 +1,10 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import type { ProjectTrustStatus } from "./api-types";
 
 export function getProjectTrustStatus(cwd: string, agentDir: string): ProjectTrustStatus {
-  const requiresTrust = Boolean(cwd) && hasTrustRequiringProjectResources(cwd);
+  const requiresTrust = Boolean(cwd) && (hasTrustRequiringProjectResources(cwd) || existsSync(join(cwd, ".pi", "local-plugins")));
   if (!requiresTrust) return { requiresTrust: false, trusted: true };
 
   const trustStore = new ProjectTrustStore(agentDir);

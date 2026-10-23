@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { interopDefault: true });
 const { default: rpivTodo } = await jiti.import("../local-plugins/pi-shared-extensions/src/rpiv-todo/index.ts");
-const { BUILTIN_RPIV_TODO_PATH, preferBuiltinRpivTodo } = await jiti.import("../lib/rpiv-todo-builtin.ts");
+
 const { t } = await jiti.import("../local-plugins/pi-shared-extensions/src/rpiv-todo/state/i18n-bridge.ts");
 
 function session(id, branch = []) {
@@ -38,17 +42,29 @@ function session(id, branch = []) {
   };
 }
 
-test("inline copy replaces enabled external rpiv-todo only, including Windows paths", () => {
-  const external = "C:\\Users\\tester\\.pi\\agent\\npm\\node_modules\\@juicesharp\\rpiv-todo\\index.ts";
-  const builtin = { path: BUILTIN_RPIV_TODO_PATH };
-  const original = { path: external };
-  const base = { extensions: [original, builtin], errors: [{ path: external, error: "duplicate todo" }], runtime: {} };
-  assert.deepEqual(preferBuiltinRpivTodo(base).extensions, [builtin]);
-  assert.deepEqual(preferBuiltinRpivTodo(base).errors, []);
-  assert.deepEqual(preferBuiltinRpivTodo({ ...base, extensions: [builtin], errors: [] }).extensions, []);
-  const failed = { ...base, extensions: [builtin], errors: [{ path: external, error: "broken plugin" }] };
-  assert.deepEqual(preferBuiltinRpivTodo(failed).extensions, []);
-  assert.deepEqual(preferBuiltinRpivTodo(failed).errors, failed.errors);
+test("ordinary disk Todo reloads without an inline factory or host duplicate preference", async t => {
+  const root = await mkdtemp(join(tmpdir(), "pi-rpiv-todo-loader-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, "project"), agentDir = join(root, "agent");
+  await mkdir(cwd); await mkdir(agentDir);
+  const loader = new DefaultResourceLoader({
+    cwd, agentDir, settingsManager: SettingsManager.inMemory({}),
+    noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+    additionalExtensionPaths: [resolve("local-plugins/pi-shared-extensions/entries/rpiv-todo.ts")],
+  });
+  for (let i = 0; i < 2; i++) {
+    await loader.reload();
+    const loaded = loader.getExtensions();
+    assert.deepEqual(loaded.errors, []);
+    assert.equal(loaded.extensions.length, 1);
+    const entry = loaded.extensions[0];
+    assert.ok(!entry.path.startsWith("<inline:"));
+    assert.equal(entry.tools.has("todo"), true);
+    assert.equal(entry.commands.has("todos"), true);
+    const result = await entry.tools.get("todo").definition.execute("fixture", { action: "list" }, undefined, undefined,
+      { sessionManager: { getSessionId: () => `loader-${i}` } });
+    assert.deepEqual(result.details.tasks, []);
+  }
 });
 
 test("uses live rpiv-i18n translations when the installed plugin registered them", () => {

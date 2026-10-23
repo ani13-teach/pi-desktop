@@ -42,6 +42,7 @@ test("lists auto-discovered top-level extensions", async () => {
 
   assert.equal(response.status, 200);
   assert.deepEqual(body.packages, []);
+  assert.deepEqual(body.npmRoots, [join(agentDir, "npm"), join(cwd, ".pi", "npm")]);
   assert.deepEqual(body.standaloneExtensions, [{
     kind: "extension",
     name: "rtk",
@@ -51,6 +52,16 @@ test("lists auto-discovered top-level extensions", async () => {
     enabled: true,
   }]);
   assert.equal(body.totals.extensions, 1);
+});
+
+test("trusted projects expose their managed npm directory", async () => {
+  const trustedCwd = join(root, "trusted-project");
+  await mkdir(trustedCwd);
+  allowFileRoot(trustedCwd);
+  await trustProject(trustedCwd);
+  const response = await GET(new Request(`http://localhost/api/plugins?cwd=${encodeURIComponent(trustedCwd)}`));
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).npmRoots, [join(agentDir, "npm"), join(trustedCwd, ".pi", "npm")]);
 });
 
 test("removes existing local declaration without deleting its files", async () => {
@@ -168,6 +179,9 @@ for (const scope of ["global", "project"]) {
 test("untrusted project declarations cannot be removed", async () => {
   await seedPackages([], ["local/deleted-plugin"]);
   await rm(join(agentDir, "trust.json"), { force: true });
+  const listing = await GET(new Request(`http://localhost/api/plugins?cwd=${encodeURIComponent(cwd)}`));
+  assert.equal(listing.status, 200);
+  assert.deepEqual((await listing.json()).npmRoots, [join(agentDir, "npm")]);
   const response = await removePackage("local/deleted-plugin", "project");
   assert.equal(response.status, 403);
   assert.deepEqual((await readSettings("project")).packages, ["local/deleted-plugin"]);
@@ -216,4 +230,70 @@ for (const scope of ["global", "project"]) {
       assert.equal((await refreshed.json()).packages.some((pkg) => pkg.source === source && pkg.scope === scope), false);
     });
   }
+}
+
+function mutatePackage(action, source, scope) {
+  return POST(new Request("http://localhost/api/plugins", {
+    method: "POST", headers: { host: "localhost", "content-type": "application/json" },
+    body: JSON.stringify({ action, source, cwd, ...(scope === undefined ? {} : { scope }) }),
+  }));
+}
+
+for (const scope of [undefined, "project"]) {
+  const label = scope ?? "omitted (global)";
+  test(`npm install targets ${label} scope without installing anything`, async (t) => {
+    await seedPackages([], []);
+    const calls = [];
+    t.mock.method(DefaultPackageManager.prototype, "installAndPersist", async (...args) => calls.push(args));
+    const response = await mutatePackage("install", "npm:api-scope-test", scope);
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls, [["npm:api-scope-test", { local: scope === "project" }]]);
+  });
+
+  test(`npm remove targets ${label} scope and preserves the other declaration`, async (t) => {
+    const source = "npm:api-scope-test";
+    await seedPackages([source], [source]);
+    const calls = [];
+    t.mock.method(DefaultPackageManager.prototype, "remove", async (...args) => calls.push(args));
+    const response = await mutatePackage("remove", source, scope);
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls, [[source, { local: scope === "project" }]]);
+    const target = scope ?? "global", other = target === "global" ? "project" : "global";
+    assert.deepEqual((await readSettings(target)).packages, []);
+    assert.deepEqual((await readSettings(other)).packages, [source]);
+  });
+
+  for (const source of ["npm:api-scope-test", undefined]) {
+    test(`npm ${source ? "named" : "all"} update targets only ${label} scope`, async (t) => {
+      const configured = "npm:api-scope-test";
+      await seedPackages([configured], [configured]);
+      const beforeGlobal = await readFile(settingsPath("global"), "utf8");
+      const beforeProject = await readFile(settingsPath("project"), "utf8");
+      const batches = [];
+      t.mock.method(DefaultPackageManager.prototype, "updateConfiguredSources", async (sources) => batches.push(sources));
+      const response = await mutatePackage("update", source, scope);
+      assert.equal(response.status, 200);
+      assert.equal(await readFile(settingsPath("global"), "utf8"), beforeGlobal);
+      assert.equal(await readFile(settingsPath("project"), "utf8"), beforeProject);
+      assert.deepEqual(batches.flat(), [{ source: configured, scope: scope === "project" ? "project" : "user" }]);
+    });
+  }
+}
+
+for (const action of ["install", "update", "remove"]) {
+  test(`explicit project npm ${action} requires trust before invoking package mutations`, async (t) => {
+    const source = "npm:api-scope-test";
+    await seedPackages([source], [source]);
+    await rm(join(agentDir, "trust.json"), { force: true });
+    const beforeGlobal = await readFile(settingsPath("global"), "utf8");
+    const beforeProject = await readFile(settingsPath("project"), "utf8");
+    const calls = [];
+    for (const method of ["installAndPersist", "remove", "updateConfiguredSources"]) {
+      t.mock.method(DefaultPackageManager.prototype, method, async (...args) => calls.push({ method, args }));
+    }
+    assert.equal((await mutatePackage(action, source, "project")).status, 403);
+    assert.deepEqual(calls, []);
+    assert.equal(await readFile(settingsPath("global"), "utf8"), beforeGlobal);
+    assert.equal(await readFile(settingsPath("project"), "utf8"), beforeProject);
+  });
 }

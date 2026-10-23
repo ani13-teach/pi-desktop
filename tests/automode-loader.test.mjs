@@ -12,16 +12,22 @@ const jiti = createJiti(import.meta.url);
 const { BUILTIN_AUTOMODE_NAME, BUILTIN_AUTOMODE_PATH, isLegacyAutomodeExtension } = await jiti.import("../lib/automode-builtin.ts");
 const { filteredSubagentLoaderOptions } = await jiti.import("../lib/extension-loader-options.ts");
 const { FilteredResourceLoader } = await jiti.import("../lib/filtered-resource-loader.ts");
+const { ensureLocalPluginInstallation, removeInstalledLocalPlugin } = await jiti.import("../lib/local-plugin-installation.ts");
 const run = promisify(execFile);
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "pi-automode-loader-"));
   const cwd = join(root, "project"), agentDir = join(root, "agent");
   await mkdir(cwd); await mkdir(agentDir);
+  const installation = { agentDir, programRoot: resolve("dist/main") };
+  await ensureLocalPluginInstallation(installation);
+  for (const name of ["pi-shared-extensions", "pi-subagents"]) await removeInstalledLocalPlugin(installation, join(agentDir, "local-plugins", name));
+  await rm(join(agentDir, "settings.json"), { force: true });
   const marker = `legacy-automode:${root}`;
   const poison = `globalThis[${JSON.stringify(marker)}] = true; throw new Error("LEGACY_AUTOMODE_IMPORTED"); export default function() {}`;
   const calls = [];
   const options = { cwd, agentDir, settingsManager: SettingsManager.create(cwd, agentDir),
+    disabledBuiltinExtensions: ["responses-instructions", "codemode-preference", "model-thinking-memory"],
     noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     extensionFactories: [{ name: BUILTIN_AUTOMODE_NAME, factory(pi) {
       calls.push("builtin");
@@ -151,6 +157,7 @@ test("production builtin keeps original config and one guard under normal and re
     for (const restricted of [false, true]) {
       const settingsManager = SettingsManager.create(cwd, agentDir);
       const options = { cwd, agentDir, settingsManager, noExtensions: restricted, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+        disabledBuiltinExtensions: ["responses-instructions", "codemode-preference", "model-thinking-memory"],
         additionalExtensionPaths: [${JSON.stringify(legacy)}],
         extensionFactories: createDesktopSessionExtensions(cwd, settingsManager, false),
         extensionsOverride: base => applyDesktopSessionExtensionPolicy(base, restricted ? createAgentExtensionPolicy(false, undefined, cwd) : undefined) };

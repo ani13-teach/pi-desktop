@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const builtinSubagents = join(root, "local-plugins", "pi-subagents");
+const builtinSubagents = join(root, "builtin", "pi-subagents", "plugin");
 const marker = ".pi-local-plugin-build.json";
 const inside = (parent, child) => { const rel = relative(parent, child); return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel)); };
 async function canonical(path) {

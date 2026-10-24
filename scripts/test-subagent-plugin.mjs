@@ -10,8 +10,8 @@ function run(args, env = process.env) {
 }
 
 run(["scripts/sync-subagent-core.mjs", "--check"]);
-run(["local-plugins/pi-subagents/scripts/build.mjs"]);
-run(["--test", "local-plugins/pi-subagents/test/plugin.test.mjs"]);
+run(["builtin/pi-subagents/plugin/scripts/build.mjs"]);
+run(["--test", "builtin/pi-subagents/plugin/test/plugin.test.mjs"]);
 const suites = ["lib/subagent-extension.test.mjs", "lib/subagent-coordination.test.mjs", "lib/subagent-capabilities.test.mjs"];
 for (const provider of ["default", "plugin"]) {
   console.log("Provider: " + provider);

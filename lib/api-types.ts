@@ -123,6 +123,9 @@ export interface PluginUpdateResult {
 }
 
 export interface PluginPackageInfo {
+  kind: "official" | "local" | "npm";
+  officialId?: string;
+  displayName?: string;
   source: string;
   scope: PluginScope;
   canCheckForUpdates: boolean;
@@ -138,6 +141,7 @@ export interface PluginPackageInfo {
 }
 
 export interface PluginsResponse {
+  migrationNotice?: string;
   npmRoots?: string[];
   packages: PluginPackageInfo[];
   standaloneExtensions: PluginStandaloneExtensionInfo[];

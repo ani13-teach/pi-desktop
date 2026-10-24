@@ -35,10 +35,14 @@ test("renders extension confirmation and options as markdown", () => {
   assert.match(dialogSource, /ref=\{index === 0 \? focusFirstOption : undefined\}/);
 });
 
-test("preserves title newlines like pi's TUI and keeps long titles from hiding the body", () => {
-  const header = dialogSource.slice(dialogSource.indexOf('role="dialog"'), dialogSource.indexOf("{request.method === \"confirm\""));
-  assert.match(header, /whiteSpace: "pre-wrap", overflowWrap: "anywhere" \}\}>\{request\.title\}/);
-  assert.match(header, /maxHeight: "50%", overflowY: "auto" \}\}>[\s\S]*?\{request\.title\}/);
+test("scrolls the full title and body together without moving the footer", () => {
+  const dialog = dialogSource.slice(0, dialogSource.indexOf("type ExtensionCustomRequest"));
+  assert.match(dialog, /whiteSpace: "pre-wrap", overflowWrap: "anywhere" \}\}>\{request\.title\}/);
+  assert.match(dialog, /data-extension-dialog-scroll style=\{\{ flex: "1 1 auto", minHeight: 0, overflowY: "auto" \}\}>[\s\S]*?\{request\.title\}[\s\S]*?\{request\.options\.map/);
+  assert.equal((dialog.match(/overflowY: "auto"/g) ?? []).length, 1);
+  assert.doesNotMatch(dialog, /maxHeight: "50%"/);
+  assert.match(dialog, /<\/div>\s*<\/div>\s*<div style=\{\{ flexShrink: 0, display: "flex", justifyContent: "flex-end"/);
+  assert.match(dialog, /element\?\.focus\(\{ preventScroll: true \}\)/);
 });
 
 test("resets collapse state when a new extension request arrives", () => {

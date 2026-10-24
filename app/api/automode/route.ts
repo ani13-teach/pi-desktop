@@ -1,25 +1,11 @@
-/**
- * Reads and writes the auto-mode configuration.
- *
- * The values live in the files pi-automode itself reads, so the panel works
- * whether the running copy is the one shipped in this build or a plugin
- * installed under `~/.pi/agent/extensions/pi-automode`:
- *
- * - global:  `~/.pi/agent/extensions/pi-automode/config.json`
- * - project: `<cwd>/.pi/automode.local.json` (read only for a trusted project)
- *
- * Scalar settings use last-one-wins precedence (project, then global, then the
- * built-in default); `deniedPaths` accumulates across both scopes. The
- * effective values and every file that was ignored come back from the
- * vendored loader, so the panel never has to guess.
- */
+/** Reads and writes the configuration files used by the pi-automode extension. */
 import { NextResponse } from "next/server";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { getProjectTrustStatus } from "@/lib/project-trust";
-import { BUILTIN_AUTOMODE_BASED_ON, BUILTIN_AUTOMODE_VERSION } from "@/lib/automode-builtin";
+import { readAutomodePlugin } from "./plugin";
 import {
   DEFAULT_ALLOW_INSIDE_WORKING_DIRECTORY,
   DEFAULT_CLASSIFY_READ_ONLY_TOOLS,
@@ -31,16 +17,16 @@ import {
   MAX_CLASSIFIER_TIMEOUT_MS,
   PI_GLOBAL_SETTINGS,
   PI_PROJECT_LOCAL_SETTINGS,
-} from "@/local-plugins/pi-shared-extensions/src/automode/constants.ts";
+} from "@/lib/automode-settings/constants";
 import {
   loadEffectiveConfigWithDiagnostics,
   validateSettingsFile,
-} from "@/local-plugins/pi-shared-extensions/src/automode/config.ts";
-import { parseModelSpec } from "@/local-plugins/pi-shared-extensions/src/automode/model.ts";
+} from "@/lib/automode-settings/config";
+import { parseModelSpec } from "@/lib/automode-settings/model";
 import type {
   EffectiveConfig,
   SettingsFile,
-} from "@/local-plugins/pi-shared-extensions/src/automode/types.ts";
+} from "@/lib/automode-settings/types";
 
 export const dynamic = "force-dynamic";
 
@@ -139,16 +125,7 @@ function effectiveSummary(config: EffectiveConfig) {
     allowInsideWorkingDirectory: config.allowInsideWorkingDirectory,
     deniedPaths: config.deniedPaths,
     log: config.log,
-    ruleCounts: {
-      environment: config.environment.length,
-      allow: config.allow.length,
-      protectedPaths: config.protectedPaths.length,
-      softDeny: config.softDeny.length,
-      hardDeny: config.hardDeny.length,
-      permissionDeny: config.permissionDeny.length,
-      permissionAsk: config.permissionAsk.length,
-      permissionAllow: config.permissionAllow.length,
-    },
+    ruleCounts: null,
   };
 }
 
@@ -158,11 +135,6 @@ function resolvePaths(cwd: string) {
     globalPath,
     projectPath: join(cwd, PI_PROJECT_LOCAL_SETTINGS[0]!),
   };
-}
-
-/** The plugin directory this build replaces, if the user still has it installed. */
-function installedPluginPath(): string {
-  return join(getAgentDir(), "extensions", "pi-automode");
 }
 
 function readState(cwd: string) {
@@ -182,20 +154,18 @@ function readState(cwd: string) {
 }
 
 export async function GET(req: Request) {
+  if (!isApiRequestAllowed(req)) return NextResponse.json({ error: "Untrusted API request" }, { status: 403 });
   try {
     const cwd = new URL(req.url).searchParams.get("cwd") || process.cwd();
     const state = readState(cwd);
-    const pluginPath = installedPluginPath();
+    const plugin = await readAutomodePlugin(cwd, getAgentDir(), state.trusted);
     const globalValues = autoModeOf(state.global.value);
     const projectValues = autoModeOf(state.project.value);
 
     return NextResponse.json({
       cwd,
-      builtin: {
-        version: BUILTIN_AUTOMODE_VERSION,
-        basedOn: BUILTIN_AUTOMODE_BASED_ON,
-      },
-      plugin: { path: pluginPath, installed: existsSync(pluginPath), active: false },
+      builtin: { version: null, basedOn: null },
+      plugin,
       paths: state.paths,
       trusted: state.trusted,
       global: { values: globalValues, error: state.global.error },

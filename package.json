@@ -1,12 +1,13 @@
 {
   "name": "pi-desktop",
-  "version": "0.2.22",
+  "version": "0.2.23",
   "private": true,
   "description": "Windows desktop host for the pi coding agent (no local HTTP port)",
   "type": "module",
   "main": "dist/main/main.cjs",
   "scripts": {
     "build:desktop": "node scripts/build-desktop.mjs",
+    "test:official-build": "node --test scripts/build-builtin-plugins.test.mjs scripts/build-local-plugins.test.mjs",
     "build:ui": "vite build && node scripts/copy-public.mjs",
     "build": "npm run build:desktop && npm run build:ui",
     "start": "npm run build && npm run vendor:npm && electron .",
@@ -17,12 +18,10 @@
     "test:navigation": "node --experimental-strip-types --test tests/navigation.test.mjs",
     "test:prompt": "node tests/backend-ipc.mjs --prompt",
     "test:models-config": "node tests/models-config-sync.mjs",
-    "test:resources": "node --test scripts/build-subagent-factory.test.mjs app/api/agent/events-route.test.mjs app/api/agent/dormant-route.test.mjs && node tests/resource-lifecycle-ipc.mjs",
+    "test:resources": "node --test app/api/agent/events-route.test.mjs app/api/agent/dormant-route.test.mjs && node tests/resource-lifecycle-ipc.mjs",
     "test:resources:window": "node tests/resource-lifecycle-window.mjs",
-    "test:desktop": "node --experimental-strip-types --test tests/automode-builtin.test.mjs tests/automode-loader.test.mjs tests/automode-draft.test.mjs tests/automode-model-options.test.mjs tests/automode-panel.test.mjs tests/backend-host-shutdown.test.mjs tests/bridge-lifecycle.test.mjs tests/eventsource.test.mjs tests/navigation.test.mjs tests/npm-cli-resolution.test.mjs tests/npx-lifecycle.test.mjs tests/process-tree.test.mjs tests/quit-lifecycle.test.mjs tests/terminal-shutdown.test.mjs tests/system-proxy.test.mjs tests/vendor-npm.test.mjs",
+    "test:desktop": "node --experimental-strip-types --test tests/automode-loader.test.mjs tests/automode-settings.test.mjs tests/automode-settings-api.test.mjs tests/automode-draft.test.mjs tests/automode-model-options.test.mjs tests/automode-panel.test.mjs tests/backend-host-shutdown.test.mjs tests/bridge-lifecycle.test.mjs tests/eventsource.test.mjs tests/navigation.test.mjs tests/npm-cli-resolution.test.mjs tests/npx-lifecycle.test.mjs tests/process-tree.test.mjs tests/quit-lifecycle.test.mjs tests/terminal-shutdown.test.mjs tests/system-proxy.test.mjs tests/vendor-npm.test.mjs",
     "test:isolated": "node --experimental-strip-types scripts/test-isolated.mjs",
-    "test:subagent-plugin": "node scripts/test-subagent-plugin.mjs",
-    "test:subagent-decoupling": "node scripts/test-subagent-decoupling.mjs",
     "test:backup": "node --experimental-strip-types --test lib/backup/*.test.mjs desktop/backup*.test.mjs components/BackupSettings.test.mjs tests/backup-preferences.test.mjs",
     "test:backup:window": "npm run build && node scripts/test-backup-window.mjs",
     "test:quit": "node scripts/test-quit.mjs",
@@ -106,7 +105,7 @@
     "asarUnpack": [
       "node_modules/**/*",
       "dist/main/backend.mjs",
-      "dist/main/local-plugins/**/*"
+      "dist/main/builtin/**/*"
     ],
     "win": {
       "icon": "build/icon.ico",

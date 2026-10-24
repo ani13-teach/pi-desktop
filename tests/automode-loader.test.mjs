@@ -2,172 +2,172 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
-import { createJiti } from "jiti";
+import { build } from "esbuild";
 import { ProjectTrustStore, SettingsManager } from "@earendil-works/pi-coding-agent";
 
-const jiti = createJiti(import.meta.url);
-const { BUILTIN_AUTOMODE_NAME, BUILTIN_AUTOMODE_PATH, isLegacyAutomodeExtension } = await jiti.import("../lib/automode-builtin.ts");
-const { filteredSubagentLoaderOptions } = await jiti.import("../lib/extension-loader-options.ts");
-const { FilteredResourceLoader } = await jiti.import("../lib/filtered-resource-loader.ts");
-const { ensureLocalPluginInstallation, removeInstalledLocalPlugin } = await jiti.import("../lib/local-plugin-installation.ts");
+// Relocate only the host loader; no plugin or application build is performed.
+const harness = await mkdtemp(new URL("../.tmp-automode-loader-", import.meta.url));
+const backend = join(harness, "backend.mjs");
+await build({ stdin: { contents: 'export { FilteredResourceLoader } from "./filtered-resource-loader.ts"; export { filteredSubagentLoaderOptions } from "./extension-loader-options.ts"; export { matchesOfficialPlugin, readOfficialPlugins } from "./official-plugins.ts";', resolveDir: fileURLToPath(new URL("../lib/", import.meta.url)) },
+  outfile: backend, bundle: true, platform: "node", format: "esm", packages: "external", define: { "import.meta.url": JSON.stringify(pathToFileURL(backend).href) } });
+const { FilteredResourceLoader, filteredSubagentLoaderOptions, matchesOfficialPlugin, readOfficialPlugins } = await import(pathToFileURL(backend).href);
 const run = promisify(execFile);
+test.after(() => rm(harness, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "pi-automode-loader-"));
   const cwd = join(root, "project"), agentDir = join(root, "agent");
   await mkdir(cwd); await mkdir(agentDir);
-  const installation = { agentDir, programRoot: resolve("dist/main") };
-  await ensureLocalPluginInstallation(installation);
-  for (const name of ["pi-shared-extensions", "pi-subagents"]) await removeInstalledLocalPlugin(installation, join(agentDir, "local-plugins", name));
-  await rm(join(agentDir, "settings.json"), { force: true });
+  const oldHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = root; process.env.USERPROFILE = root;
   const marker = `legacy-automode:${root}`;
-  const poison = `globalThis[${JSON.stringify(marker)}] = true; throw new Error("LEGACY_AUTOMODE_IMPORTED"); export default function() {}`;
-  const calls = [];
+  const poison = `globalThis[${JSON.stringify(marker)}] = true; throw new Error("SHADOW_AUTOMODE_IMPORTED"); export default function() {}`;
+  const file = async (path, text = poison) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, text); return path; };
+  const entry = await file(join(harness, "builtin/automode/extension.ts"), `export default function(pi) {
+    pi.on("tool_call", () => undefined);
+    pi.registerCommand("automode", { handler: async () => {} });
+    pi.registerTool({ name: "automode_inspect", label: "Auto Mode", description: "Inspect", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [] }) });
+  }`);
+  await file(join(harness, "builtin/automode/package.json"), JSON.stringify({ name: "@official/automode", pi: { extensions: ["./extension.ts"] } }));
+  const manifestPath = join(harness, "builtin/builtin-plugins.json");
+  const manifest = { schema: 1, plugins: [{ id: "automode", name: "Auto Mode", packageName: "@official/automode", aliases: ["pi-automode"], version: "1.0.0",
+    entry: "builtin/automode/extension.ts", defaultEnabled: true, resources: { extensions: 1, skills: 0, prompts: 0, themes: 0 } }] };
+  await file(manifestPath, JSON.stringify(manifest));
   const options = { cwd, agentDir, settingsManager: SettingsManager.create(cwd, agentDir),
-    disabledBuiltinExtensions: ["responses-instructions", "codemode-preference", "model-thinking-memory"],
-    noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-    extensionFactories: [{ name: BUILTIN_AUTOMODE_NAME, factory(pi) {
-      calls.push("builtin");
-      pi.on("tool_call", () => undefined);
-      pi.registerCommand("automode", { handler: async () => {} });
-      pi.registerTool({ name: "automode_inspect", label: "Auto Mode", description: "Inspect", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [] }) });
-    } }] };
+    noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true };
   t.after(async () => {
     delete globalThis[marker];
+    for (const [key, value] of Object.entries(oldHome)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
-  const file = async (path, text = poison) => { await mkdir(resolve(path, ".."), { recursive: true }); await writeFile(path, text); return path; };
-  return { root, cwd, agentDir, marker, calls, options, file };
+  return { root, cwd, agentDir, marker, options, file, entry, manifestPath, manifest };
 }
 
-function assertSingleGuard(loader) {
+function assertSingleGuard(loader, entry) {
   const loaded = loader.getExtensions();
   assert.deepEqual(loaded.errors, []);
-  const guards = loaded.extensions.filter(entry => entry.path === BUILTIN_AUTOMODE_PATH);
+  const guards = loaded.extensions.filter(e => e.path === entry);
   assert.equal(guards.length, 1);
-  assert.equal(loaded.extensions.filter(entry => entry.tools.has("automode_inspect")).length, 1);
-  assert.equal(loaded.extensions.filter(entry => entry.commands.has("automode")).length, 1);
+  assert.equal(loaded.extensions.filter(e => e.tools.has("automode_inspect")).length, 1);
+  assert.equal(loaded.extensions.filter(e => e.commands.has("automode")).length, 1);
   assert.equal(guards[0].handlers.get("tool_call").length, 1);
 }
 
-test("old global/project/explicit/package entries never execute on startup or reload", async t => {
+test("official automode shadows global/project/explicit/package copies on startup and reload", async t => {
   const f = await fixture(t);
-  const globalCopy = await f.file(join(f.agentDir, "extensions", "pi-automode", "extensions", "auto-mode.js"));
-  await f.file(join(f.agentDir, "extensions", "pi-automode", "package.json"), JSON.stringify({ name: "pi-automode", pi: { extensions: ["./extensions/auto-mode.js"] } }));
-  await f.file(join(f.cwd, ".pi", "extensions", "pi-automode", "index.js"));
-  const explicit = await f.file(join(f.root, "explicit", "pi-automode", "extensions", "auto-mode.js"));
+  const globalCopy = await f.file(join(f.agentDir, "extensions/pi-automode/index.js"));
+  await f.file(join(f.agentDir, "extensions/pi-automode/package.json"), JSON.stringify({ name: "pi-automode", pi: { extensions: ["./index.js"] } }));
+  await f.file(join(f.cwd, ".pi/extensions/pi-automode/index.js"));
+  const explicit = await f.file(join(f.root, "explicit/pi-automode/auto-mode.js"));
   const renamed = join(f.root, "renamed-install");
-  const packageCopy = await f.file(join(renamed, "src", "entry.js"));
+  const packageCopy = await f.file(join(renamed, "src/entry.js"));
   await f.file(join(renamed, "package.json"), JSON.stringify({ name: "@fixture/pi-automode", pi: { extensions: ["./src/entry.js"] } }));
-  const ordinary = await f.file(join(f.agentDir, "extensions", "ordinary.js"), 'export default function(pi) { pi.registerCommand("ordinary", { handler: async () => {} }); }');
+  const ordinary = await f.file(join(f.agentDir, "extensions/ordinary.js"), 'export default function(pi) { pi.registerCommand("ordinary", { handler: async () => {} }); }');
   await writeFile(join(f.agentDir, "settings.json"), JSON.stringify({ packages: [renamed], extensions: [explicit, globalCopy] }));
   new ProjectTrustStore(f.agentDir).set(f.cwd, true);
-  f.options.additionalExtensionPaths = [explicit, packageCopy];
+  f.options.additionalExtensionPaths = [explicit, packageCopy, f.entry, f.entry];
   const original = [...f.options.additionalExtensionPaths];
-  const filtered = await filteredSubagentLoaderOptions(f.options, f.options.settingsManager);
-  assert.deepEqual(filtered.additionalExtensionPaths, [ordinary]);
-  assert.deepEqual(f.calls, []);
-  assert.equal(globalThis[f.marker], undefined);
+  assert.deepEqual((await filteredSubagentLoaderOptions(f.options, f.options.settingsManager)).additionalExtensionPaths, [f.entry, ordinary]);
   const loader = new FilteredResourceLoader(f.options);
   for (let i = 0; i < 2; i++) {
     await loader.reload();
-    assertSingleGuard(loader);
-    assert.ok(loader.getExtensions().extensions.some(entry => entry.commands.has("ordinary")));
+    assertSingleGuard(loader, f.entry);
+    assert.ok(loader.getExtensions().extensions.some(e => e.commands.has("ordinary")));
     assert.equal(globalThis[f.marker], undefined);
   }
-  assert.equal(f.calls.length, 2);
   assert.deepEqual(f.options.additionalExtensionPaths, original);
 });
 
-test("explicit legacy entries are excluded even for noExtensions child policies", async t => {
+test("noExtensions admits only explicitly selected official entries and never shadow copies", async t => {
   const f = await fixture(t);
-  const old = await f.file(join(f.root, "pi-automode", "extensions", "auto-mode.js"));
+  const old = await f.file(join(f.root, "pi-automode/index.js"));
   f.options.noExtensions = true;
   f.options.additionalExtensionPaths = [old];
-  const filtered = await filteredSubagentLoaderOptions(f.options, f.options.settingsManager);
-  assert.deepEqual(filtered.additionalExtensionPaths, []);
   const loader = new FilteredResourceLoader(f.options);
   await loader.reload();
-  assertSingleGuard(loader);
+  assert.deepEqual(loader.getExtensions().errors, []);
+  assert.deepEqual(loader.getExtensions().extensions, []);
+  const selected = new FilteredResourceLoader({ ...f.options, additionalExtensionPaths: [old, f.entry, f.entry] });
+  await selected.reload();
+  assertSingleGuard(selected, f.entry);
   assert.equal(globalThis[f.marker], undefined);
 });
 
-test("renamed links resolve to the old installation before importing", async t => {
+test("renamed symlinks match the official alias before importing", async t => {
   const f = await fixture(t);
   const oldDir = join(f.root, "pi-automode");
   await f.file(join(oldDir, "index.js"));
   const alias = join(f.root, "alias");
   await symlink(oldDir, alias, process.platform === "win32" ? "junction" : "dir");
-  const entry = join(alias, "index.js");
-  assert.equal(isLegacyAutomodeExtension(entry), true);
-  f.options.additionalExtensionPaths = [entry];
+  f.options.additionalExtensionPaths = [join(alias, "index.js")];
   const loader = new FilteredResourceLoader(f.options);
   await loader.reload();
-  assertSingleGuard(loader);
+  assertSingleGuard(loader, f.entry);
   assert.equal(globalThis[f.marker], undefined);
 });
 
-test("identity matching is exact and does not claim generic auto-mode extensions", async t => {
+test("official identities are exact package names and aliases, not generic auto-mode filenames", async t => {
   const f = await fixture(t);
-  for (const path of ["C:\\Users\\fixture\\PI-AUTOMODE\\extensions\\auto-mode.ts", "/tmp/pi-automode/index.ts", "/tmp/pi-automode.ts"]) {
-    assert.equal(isLegacyAutomodeExtension(path), true, path);
-  }
-  for (const path of ["builtin:pi-automode", BUILTIN_AUTOMODE_PATH, "/tmp/pi-automode-extra/index.ts", "/tmp/auto-mode.ts", "/tmp/my-pi-automode.ts"]) {
-    assert.equal(isLegacyAutomodeExtension(path), false, path);
-  }
-  const unrelated = await f.file(join(f.root, "other-package", "auto-mode.js"), "export default function() {}");
-  await f.file(join(f.root, "other-package", "package.json"), JSON.stringify({ name: "pi-automode", pi: { extensions: ["./different.js"] } }));
-  assert.equal(isLegacyAutomodeExtension(unrelated), false);
+  const official = readOfficialPlugins({ manifestPath: f.manifestPath });
+  for (const path of [join(f.root, "pi-automode/index.ts"), join(f.root, "pi-automode.ts"), f.entry]) assert.equal(matchesOfficialPlugin(official, path), true, path);
+  for (const name of ["pi-automode-extra", "auto-mode", "my-pi-automode"]) assert.equal(matchesOfficialPlugin(official, join(f.root, name, "index.ts")), false, name);
+  const unrelated = await f.file(join(f.root, "renamed/auto-mode.js"), "export default function() {}");
+  await f.file(join(f.root, "renamed/package.json"), JSON.stringify({ name: "@user/pi-automode" }));
+  assert.equal(matchesOfficialPlugin(official, unrelated), true, "a renamed package still reserves its declared identity");
 });
 
-test("hosts without the built-in retain the standalone plugin", async t => {
+test("reload re-reads official switches and manifests without restoring shadowed copies", async t => {
   const f = await fixture(t);
-  const old = await f.file(join(f.agentDir, "extensions", "pi-automode", "index.js"), 'export default function(pi) { pi.registerCommand("standalone", { handler: async () => {} }); }');
-  f.options.extensionFactories = [];
-  const filtered = await filteredSubagentLoaderOptions(f.options, f.options.settingsManager);
-  assert.deepEqual(filtered.additionalExtensionPaths, [old]);
+  const old = await f.file(join(f.agentDir, "extensions/pi-automode/index.js"), 'export default function(pi) { pi.registerCommand("standalone", { handler: async () => {} }); }');
   const loader = new FilteredResourceLoader(f.options);
+  await loader.reload(); assertSingleGuard(loader, f.entry);
+  await writeFile(join(f.agentDir, "settings.json"), JSON.stringify({ officialPlugins: { automode: false } }));
   await loader.reload();
   assert.deepEqual(loader.getExtensions().errors, []);
+  assert.deepEqual(loader.getExtensions().extensions, []);
+  await writeFile(f.manifestPath, JSON.stringify({ schema: 1, plugins: [] }));
+  await loader.reload();
+  assert.deepEqual(loader.getExtensions().errors, []);
+  assert.deepEqual(loader.getExtensions().extensions.map(e => e.path), [old]);
   assert.equal(loader.getExtensions().extensions[0].commands.has("standalone"), true);
+  await writeFile(f.manifestPath, JSON.stringify(f.manifest));
+  await writeFile(join(f.agentDir, "settings.json"), "{}");
+  await loader.reload(); assertSingleGuard(loader, f.entry);
 });
 
-test("production builtin keeps original config and one guard under normal and restricted child policies", { timeout: 30000 }, async t => {
+test("production official automode preserves configuration and one guard under explicit child selection", { timeout: 30000 }, async t => {
   const f = await fixture(t);
   const home = join(f.root, "home");
-  const configPath = join(home, ".pi", "agent", "extensions", "pi-automode", "config.json");
+  const configPath = join(home, ".pi/agent/extensions/pi-automode/config.json");
   const config = JSON.stringify({ autoMode: { enabled: true, classifierModel: "fixture/mock", classifierReasoningLevel: "low", log: { enabled: false } }, permissions: { deny: ["Bash(never-run-fixture-command)"] } }, null, 2);
   await f.file(configPath, config);
-  const legacy = await f.file(join(home, ".pi", "agent", "extensions", "pi-automode", "index.js"));
+  await f.file(f.entry, `export { default } from ${JSON.stringify(fileURLToPath(new URL("../builtin/automode/extension.ts", import.meta.url)))};`);
   const script = `
     import assert from "node:assert/strict";
     import os from "node:os";
     import { readFile } from "node:fs/promises";
     import { createJiti } from "jiti";
-    import { SettingsManager } from "@earendil-works/pi-coding-agent";
+    import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
     const jiti = createJiti(${JSON.stringify(import.meta.url)});
-    const { createDesktopSessionExtensions, applyDesktopSessionExtensionPolicy, createAgentExtensionPolicy } = await jiti.import("../lib/desktop-session-extensions.ts");
-    const { FilteredResourceLoader } = await jiti.import("../lib/filtered-resource-loader.ts");
-    const { BUILTIN_AUTOMODE_PATH } = await jiti.import("../lib/automode-builtin.ts");
+    const { filteredSubagentLoaderOptions } = await jiti.import("../lib/extension-loader-options.ts");
+    const { createAgentExtensionPolicy } = await jiti.import("../lib/desktop-session-extensions.ts");
     assert.equal(os.homedir(), process.env.USERPROFILE);
-    const cwd = ${JSON.stringify(f.cwd)}, agentDir = ${JSON.stringify(f.agentDir)};
+    const cwd = ${JSON.stringify(f.cwd)}, agentDir = ${JSON.stringify(f.agentDir)}, entry = ${JSON.stringify(f.entry)};
     for (const restricted of [false, true]) {
       const settingsManager = SettingsManager.create(cwd, agentDir);
       const options = { cwd, agentDir, settingsManager, noExtensions: restricted, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-        disabledBuiltinExtensions: ["responses-instructions", "codemode-preference", "model-thinking-memory"],
-        additionalExtensionPaths: [${JSON.stringify(legacy)}],
-        extensionFactories: createDesktopSessionExtensions(cwd, settingsManager, false),
-        extensionsOverride: base => applyDesktopSessionExtensionPolicy(base, restricted ? createAgentExtensionPolicy(false, undefined, cwd) : undefined) };
-      const loader = new FilteredResourceLoader(options);
+        additionalExtensionPaths: restricted ? [entry] : [],
+        extensionsOverride: createAgentExtensionPolicy(restricted ? [entry] : true, undefined, cwd) };
       for (let i = 0; i < 2; i++) {
+        const loader = new DefaultResourceLoader(await filteredSubagentLoaderOptions(options, settingsManager, { manifestPath: ${JSON.stringify(f.manifestPath)} }));
         await loader.reload();
         const loaded = loader.getExtensions();
         assert.deepEqual(loaded.errors, []);
-        assert.equal(globalThis[${JSON.stringify(f.marker)}], undefined);
-        assert.deepEqual(loaded.extensions.map(e => e.path), [BUILTIN_AUTOMODE_PATH]);
+        assert.deepEqual(loaded.extensions.map(e => e.path), [entry]);
         const guard = loaded.extensions[0];
         assert.equal(guard.handlers.get("tool_call").length, 1);
         assert.equal(guard.commands.has("automode"), true);

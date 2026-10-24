@@ -41,7 +41,7 @@ test("lists auto-discovered top-level extensions", async () => {
   const body = await response.json();
 
   assert.equal(response.status, 200);
-  assert.deepEqual(body.packages, []);
+  assert.deepEqual(body.packages.filter(pkg => pkg.kind !== "official"), []);
   assert.deepEqual(body.npmRoots, [join(agentDir, "npm"), join(cwd, ".pi", "npm")]);
   assert.deepEqual(body.standaloneExtensions, [{
     kind: "extension",
@@ -51,7 +51,7 @@ test("lists auto-discovered top-level extensions", async () => {
     scope: "global",
     enabled: true,
   }]);
-  assert.equal(body.totals.extensions, 1);
+  assert.equal(body.totals.extensions, 1 + body.packages.filter(pkg => pkg.kind === "official" && pkg.status === "loaded").reduce((n, pkg) => n + pkg.counts.extensions, 0));
 });
 
 test("trusted projects expose their managed npm directory", async () => {
@@ -93,10 +93,10 @@ test("unknown, wrong-scope and repeated removals report not found", async (t) =>
   assert.deepEqual((await readSettings()).packages, [source]);
   assert.equal((await removePackage(source)).status, 200);
   assert.equal((await removePackage(source)).status, 404);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 0);
 });
 
-for (const source of ["npm:test-plugin@1.0.0", "git:github.com/example/test-plugin"]) {
+for (const source of ["npm:test-plugin@1.0.0"]) {
   test(`uninstall failures preserve declaration (${source})`, async (t) => {
     await seedPackages([disabled(source)]);
     t.mock.method(DefaultPackageManager.prototype, "remove", async (input, options) => {
@@ -140,7 +140,7 @@ test("waits for settings flush before returning the refreshed list", async (t) =
   const response = await removePackage(source);
   assert.equal(response.status, 200);
   assert.equal(flushed, true);
-  assert.deepEqual((await response.json()).packages, []);
+  assert.deepEqual((await response.json()).packages.filter(pkg => pkg.kind !== "official"), []);
 });
 
 test("settings persistence errors are not reported as success", async (t) => {
@@ -195,6 +195,16 @@ async function seedPackages(globalPackages, projectPackages = []) {
   await writeFile(settingsPath("global"), JSON.stringify({ packages: globalPackages, theme: "dark" }));
   await writeFile(settingsPath("project"), JSON.stringify({ packages: projectPackages }));
   trustProject(cwd, agentDir);
+  for (const [scope, packages] of [["global", globalPackages], ["project", projectPackages]]) {
+    for (const entry of packages) {
+      const source = typeof entry === "string" ? entry : entry.source;
+      if (!source.startsWith("npm:")) continue;
+      const name = source.slice(4).replace(/(?<!^)@[^@]*$/, "");
+      const dir = join(scope === "global" ? agentDir : join(cwd, ".pi"), "npm", "node_modules", name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0", pi: { extensions: [] } }));
+    }
+  }
 }
 
 async function readSettings(scope = "global") {

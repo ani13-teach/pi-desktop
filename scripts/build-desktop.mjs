@@ -10,8 +10,8 @@
  *   redirected to the desktop shim.
  */
 import { build } from "esbuild";
+import { buildBuiltinPlugins } from "./build-builtin-plugins.mjs";
 import { copyFile, readFile, rm } from "node:fs/promises";
-import { buildLocalPlugins } from "./build-local-plugins.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -94,8 +94,7 @@ await build({
   },
 });
 
-// Build every direct local plugin package independently of the backend graph.
-await buildLocalPlugins();
+await buildBuiltinPlugins();
 
 // The renderer smoke probe is executed as-is inside the window, so it is copied
 // rather than bundled.

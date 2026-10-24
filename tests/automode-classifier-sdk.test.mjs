@@ -5,8 +5,8 @@ import { createAssistantMessageEventStream, getCurrentSystemPrompt, InMemoryCred
 import { ModelRegistry, ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 
 const jiti = createJiti(import.meta.url);
-const { defaultClassifyAction, buildClassifierPrompt } = await jiti.import("../local-plugins/pi-shared-extensions/src/automode/classifier.ts");
-const { buildEffectiveConfigFromSources } = await jiti.import("../local-plugins/pi-shared-extensions/src/automode/config.ts");
+const { defaultClassifyAction, buildClassifierPrompt } = await jiti.import("../builtin/automode/src/classifier.ts");
+const { buildEffectiveConfigFromSources } = await jiti.import("../builtin/automode/src/config.ts");
 
 for (const [name, response, expected] of [["allow", "0", "allow"], ["malformed fails closed", "invalid", "block"]]) {
   test(`Pi 1.1 classifier context normalization: ${name}`, async () => {

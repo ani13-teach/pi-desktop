@@ -1,17 +1,5 @@
-import { type InlineExtension, type LoadExtensionsResult, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import { createBuiltinAutomodeExtension, preferBuiltinAutomode, BUILTIN_AUTOMODE_PATH } from "./automode-builtin";
-import { extensionCanonicalNames, parseExtensionsSpec } from "./subagent-core/resource-policy";
-
-/** Root, child and resumed sessions receive the same ordinary capability providers.
- * Orchestration is registered separately because each session owns its own tasks.
- */
-export function createDesktopSessionExtensions(
-  cwd: string,
-  settingsManager: SettingsManager,
-  loadExtensions = true,
-): InlineExtension[] {
-  return [createBuiltinAutomodeExtension()];
-}
+import { type LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
+import { canonicalExtensionPath, extensionCanonicalNames, parseExtensionsSpec } from "./subagent-core/resource-policy";
 
 export const TOOL_SCOPE_GUARD_PATH = "<inline:pi-agent-tool-scope>";
 
@@ -21,10 +9,9 @@ export function applyDesktopSessionExtensionPolicy(
   policy?: (loaded: LoadExtensionsResult) => LoadExtensionsResult,
   ownerExtensionPaths: readonly string[] = [],
 ): LoadExtensionsResult {
-  const preferred = preferBuiltinAutomode(loaded);
-  if (!policy) return preferred;
-  const guards = preferred.extensions.filter(entry => entry.path === BUILTIN_AUTOMODE_PATH || entry.path === TOOL_SCOPE_GUARD_PATH || ownerExtensionPaths.includes(entry.path));
-  const scoped = policy({ ...preferred, extensions: preferred.extensions.filter(entry => !guards.includes(entry)) });
+  if (!policy) return loaded;
+  const guards = loaded.extensions.filter(entry => entry.path === TOOL_SCOPE_GUARD_PATH || ownerExtensionPaths.includes(entry.path));
+  const scoped = policy({ ...loaded, extensions: loaded.extensions.filter(entry => !guards.includes(entry)) });
   return { ...scoped, extensions: [...new Set([...scoped.extensions, ...guards])] };
 }
 
@@ -35,9 +22,13 @@ export function createAgentExtensionPolicy(
 ): (loaded: LoadExtensionsResult) => LoadExtensionsResult {
   const spec = Array.isArray(extensions) ? parseExtensionsSpec(extensions, cwd) : undefined;
   const all = extensions === true || spec?.wildcard === true;
-  const excluded = new Set(excludeExtensions?.map(name => name.toLowerCase()));
+  const excluded = parseExtensionsSpec([...(excludeExtensions ?? [])], cwd);
+  const paths = new Set(spec?.paths);
+  const excludedPaths = new Set(excluded.paths);
   return loaded => ({ ...loaded, extensions: loaded.extensions.filter(entry => {
     const names = extensionCanonicalNames(entry.path);
-    return !names.some(name => excluded.has(name)) && (all || names.some(name => spec?.names.has(name)));
+    const path = canonicalExtensionPath(entry.path);
+    return !excludedPaths.has(path) && !names.some(name => excluded.names.has(name))
+      && (all || paths.has(path) || names.some(name => spec?.names.has(name)));
   }) });
 }

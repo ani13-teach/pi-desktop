@@ -1,5 +1,5 @@
 import { getCurrentTools } from "@earendil-works/pi-ai";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { AgentSession, AgentSessionEvent, ResourceLoader, InlineExtension } from "@earendil-works/pi-coding-agent";
@@ -85,6 +85,10 @@ export function extensionCanonicalNames(extPath: string): string[] {
   return pkg && pkg !== canonical ? [canonical, pkg] : [canonical];
 }
 
+export function canonicalExtensionPath(path: string): string {
+  try { return realpathSync(path); } catch { return resolve(path); }
+}
+
 /**
  * Classify `extensions: string[]` frontmatter entries for the loader-level filter.
  *
@@ -92,9 +96,8 @@ export function extensionCanonicalNames(extPath: string): string[] {
  * it is a NAME. `"*"` sets the wildcard flag (keep all default-discovered extensions).
  *
  * Path entries are resolved (`~` expanded, made absolute against `cwd`) into `paths`
- * — and their canonical name is also added to `names`. The loader override matches
- * everything by canonical name, so path-loaded extensions are matched via their name
- * rather than their post-staging `Extension.path`.
+ * without adding basename aliases to `names`. A path selector must not grant access
+ * to unrelated extensions that happen to share the same entry filename.
  */
 export function parseExtensionsSpec(
   entries: string[],
@@ -119,8 +122,7 @@ export function parseExtensionsSpec(
       p = homedir() + p.slice(1);
     }
     const abs = isAbsolute(p) ? p : resolve(cwd, p);
-    paths.push(abs);
-    names.add(extensionCanonicalName(abs));
+    paths.push(canonicalExtensionPath(abs));
   }
   return { names, paths, wildcard };
 }

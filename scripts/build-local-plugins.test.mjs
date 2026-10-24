@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { buildLocalPlugin, buildLocalPlugins, validateOutput } from "./build-local-plugins.mjs";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
 async function fixture(t) {
   const path = await mkdtemp(join(tmpdir(), "pi-local-plugin-build-"));
   t.after(() => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
@@ -72,27 +70,15 @@ test("failed compilation never publishes a completed gift marker", async t => {
   assert.equal((await json(join(output, ".pi-local-plugin-build.json"))).complete, false);
 });
 
-test("production plugins build in isolation with valid entries, metadata, licenses and subagent runtime", async t => {
+test("remaining local packages build independently from the official inventory", async t => {
   const output = join(await fixture(t), "plugins");
-  assert.deepEqual(new Set(await buildLocalPlugins({ output })), new Set(["pi-grill-me", "pi-shared-extensions", "pi-subagents"]));
-  for (const name of ["pi-shared-extensions", "pi-subagents"]) {
-    const source = await json(join(root, "local-plugins", name, "package.json"));
+  const names = await buildLocalPlugins({ output });
+  assert.ok(!names.includes("pi-shared-extensions"));
+  assert.ok(!names.includes("pi-subagents"));
+  assert.ok(names.includes("pi-grill-me"));
+  for (const name of names) {
     const result = await json(join(output, name, "package.json"));
-    for (const entry of result.pi.extensions) await readFile(resolve(output, name, entry));
-    assert.deepEqual(result.pi.desktop.entries.map(({ path, ...rest }) => rest), source.pi.desktop.entries.map(({ path, legacyBuiltin, hostOwner, ...rest }) => rest));
+    for (const entry of result.pi.extensions ?? []) await readFile(resolve(output, name, entry));
     assert.equal((await json(join(output, name, ".pi-local-plugin-build.json"))).complete, true);
-    for (const entry of result.pi.desktop.entries) await readFile(resolve(output, name, entry.path));
   }
-  const runtime = await json(join(output, "pi-subagents", "dist", "runtime.json"));
-  assert.match(runtime.module, /^runtime\.[a-f0-9]{64}\.mjs$/);
-  assert.equal(await readFile(join(output, "pi-subagents", "dist", runtime.module), "utf8"), await readFile(join(output, "pi-subagents", "dist", "runtime.mjs"), "utf8"));
-  await readFile(join(output, "pi-subagents", "LICENSE"));
-  for (const name of ["rpiv-todo", "mcp"]) await readFile(join(output, "pi-shared-extensions", "src", name, "LICENSE"));
-  const env = { ...process.env, PI_SHARED_PACKAGE_TEST_PATH: join(output, "pi-shared-extensions") };
-  delete env.NODE_TEST_CONTEXT;
-  execFileSync(process.execPath, ["--test", "--test-name-pattern=built package loads", "tests/shared-extension-package.test.mjs"], {
-    cwd: root, env, stdio: "inherit",
-  });
-  const host = await json(join(root, "package.json"));
-  assert.ok(host.build.asarUnpack.includes("dist/main/local-plugins/**/*"));
 });

@@ -2,10 +2,14 @@ import { NextResponse } from "next/server";
 import type { PluginScope } from "@/lib/api-types";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
 import { checkPluginUpdates } from "@/lib/plugin-updates";
+import { readPlugins } from "../route";
+import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
+  if (!isApiRequestAllowed(req)) return NextResponse.json({ error: "Untrusted API request" }, { status: 403 });
+  if (!hasJsonContentType(req)) return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
   try {
     const body = await req.json() as {
       cwd?: unknown;
@@ -27,6 +31,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "source and scope must be provided together" }, { status: 400 });
     }
 
+    if (source && scope) {
+      const pkg = (await readPlugins(cwd)).packages.find(pkg => pkg.source === source && pkg.scope === scope);
+      if (!pkg) return NextResponse.json({ error: "Configured package not found" }, { status: 404 });
+      if (pkg.kind !== "npm") return NextResponse.json({ error: "Only installed npm plugins can be checked" }, { status: 400 });
+    }
     const updates = await checkPluginUpdates(cwd, source && scope ? { source, scope } : undefined);
     if (source && scope && updates.length === 0) {
       return NextResponse.json({ error: "Configured package not found" }, { status: 404 });

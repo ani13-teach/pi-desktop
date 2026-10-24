@@ -5,7 +5,7 @@ import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@e
 import { randomUUID } from "crypto";
 import { existsSync, realpathSync, writeFileSync } from "fs";
 import { resolve } from "path";
-import { createDesktopSessionExtensions, applyDesktopSessionExtensionPolicy, createAgentExtensionPolicy } from "./desktop-session-extensions";
+import { applyDesktopSessionExtensionPolicy, createAgentExtensionPolicy } from "./desktop-session-extensions";
 import { createToolScopeGuard, installExtensionToolScope, isToolInSessionScope, parseExtSelectors, parseExtensionsSpec } from "./subagent-core/resource-policy";
 import { BUILTIN_TOOL_NAMES } from "./subagent-core/agent-types";
 import { validateAgentImages } from "./image-attachments";
@@ -1808,8 +1808,7 @@ export class AgentSessionWrapper {
       }
     }
     const command = this.inner.extensionRunner.getRegisteredCommands().find(item => item.invocationName === "mcp");
-    const explicitlyDisabled = this.inner.settingsManager.getSettings().extensions?.includes("-builtin:mcp");
-    const provider = runtime ? "builtin" : command ? "external" : this.chatOnly || explicitlyDisabled ? "disabled" : "unloaded";
+    const provider = runtime ? "plugin" : command ? "external" : this.chatOnly ? "disabled" : "unloaded";
     const roots = getMcpSettingsRoots(this.configurationRoot, this.inner.settingsManager);
     // Trust changes outside this session make it pending too; do not apply them here.
     const trusted = getProjectTrustStatus(roots.cwd, roots.agentDir).trusted;
@@ -2338,7 +2337,6 @@ export async function startRpcSession(
               : {}),
             appendSystemPrompt: subagentResources.appendSystemPrompt,
             extensionFactories: [
-              ...createDesktopSessionExtensions(sessionCwd, settingsManager, subagentResources.loadExtensions),
               ...(toolScopeGuard ? [toolScopeGuard.extension] : []),
               ...(policy && policy.allowedSubagents !== false && policy.depth < policy.maxSubagentDepth
                 ? [createSubagentExtension(sessionCwd, SUBAGENT_HOST_DEPENDENCIES, policy)] : []),
@@ -2352,7 +2350,6 @@ export async function startRpcSession(
           ? CHAT_ONLY_RESOURCE_LOADER_OPTIONS
         : {
             extensionFactories: [
-              ...createDesktopSessionExtensions(sessionCwd, settingsManager),
               createSubagentExtension(sessionCwd, SUBAGENT_HOST_DEPENDENCIES),
             ],
             extensionsOverride: (base) => applyDesktopSessionExtensionPolicy(base),

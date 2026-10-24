@@ -13,7 +13,7 @@ const builtins = new Set(builtinModules.flatMap(name => [name, `node:${name}`]))
  */
 export async function buildSubagentFactory({
   outfile,
-  entryPoint = resolve(root, "local-plugins/pi-subagents/src/index.ts"),
+  entryPoint = resolve(root, "builtin/pi-subagents/plugin/src/index.ts"),
   sdkImportSpecifier = name => name,
 } = {}) {
   if (!outfile) throw new Error("Subagent factory outfile is required");

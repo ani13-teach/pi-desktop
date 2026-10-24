@@ -1,7 +1,7 @@
 import { getAgentDir, type AgentSession, type InlineExtension, type ExtensionAPI, createEventBus } from "@earendil-works/pi-coding-agent";
 import { SUBAGENT_PLUGIN_REGISTER_EVENT, SUBAGENT_PLUGIN_SELECT_EVENT, SUBAGENT_PLUGIN_QUERY_EVENT } from "./subagent-plugin-manifest";
 import type { AgentManagerPort as AgentManager, AgentRecordView as AgentRecord, AgentResourcePolicy, DesktopChildInfo, DesktopHost, SubagentExecutorModule as SubagentModule } from "./subagent-core/desktop-host";
-import { createDesktopSessionExtensions, applyDesktopSessionExtensionPolicy } from "./desktop-session-extensions";
+import { applyDesktopSessionExtensionPolicy } from "./desktop-session-extensions";
 import { projectTrustReloadOptions } from "./project-trust";
 import { filteredSubagentLoaderOptions } from "./extension-loader-options";
 import { FilteredResourceLoader } from "./filtered-resource-loader";
@@ -270,7 +270,6 @@ async function activateSubagentModule(
             ...options,
             eventBus,
             extensionFactories: [
-              ...createDesktopSessionExtensions(effectiveCwd ?? configCwd, options.settingsManager!, !options.noExtensions),
               ...(options.extensionFactories ?? []),
             ],
             extensionsOverride: (loaded: Parameters<typeof applyDesktopSessionExtensionPolicy>[0]) => applyDesktopSessionExtensionPolicy(loaded, policy),

@@ -2,7 +2,15 @@ import { createRequire as createMcpRuntimeRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { getAgentDir, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import { type CoreConfigApi } from "../local-plugins/pi-shared-extensions/src/mcp/core.mjs";
+export interface CoreConfigApi {
+  loadMcpConfig(options: { agentDir: string; cwd: string; projectTrusted: boolean }): {
+    servers: Array<{ name: string; source: string; scope?: "global" | "project" | "extension"; config: Record<string, unknown> }>;
+    errors: string[];
+    autoEnableCodemode?: boolean;
+    projectConfig?: string;
+  };
+  validateMcpServerConfig(name: string, value: unknown): Record<string, unknown> | string;
+}
 import type { McpRuntimeSnapshot } from "./mcp-types";
 
 export interface DesktopMcpRuntimeController {

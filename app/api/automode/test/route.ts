@@ -11,7 +11,7 @@ import { join } from "path";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
 import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
-import { parseModelSpec } from "@/local-plugins/pi-shared-extensions/src/automode/model.ts";
+import { parseModelSpec } from "@/lib/automode-settings/model";
 
 export const dynamic = "force-dynamic";
 

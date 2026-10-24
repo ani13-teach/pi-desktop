@@ -1,0 +1,27 @@
+{
+  "name": "@pi-desktop/pi-rpiv-todo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./extension.ts"
+    ],
+    "desktop": {
+      "displayName": "任务清单",
+      "defaultEnabled": true,
+      "official": true,
+      "aliases": ["rpiv-todo","rpiv-todo.ts"]
+    }
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  }
+}

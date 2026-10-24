@@ -98,8 +98,10 @@ test("all shared config sidebar items use a fixed 30px height", () => {
 test("plugin sidebar rows omit detail metadata", () => {
   const pluginSource = Object.fromEntries(configSources).PluginsConfig;
   const sidebarSource = pluginSource.match(/<ConfigSidebarList>[\s\S]*?<\/ConfigSidebarList>/)?.[0] ?? "";
-  assert.match(sidebarSource, /<ConfigSidebarItem/);
-  assert.match(sidebarSource, /<ConfigSidebarText[\s\S]*?\{pkg\.source\}/);
+  assert.match(sidebarSource, /<PluginPackageItem/);
+  const packageRow = pluginSource.slice(pluginSource.indexOf("function PluginPackageItem"), pluginSource.indexOf("function resourceSummary"));
+  assert.match(packageRow, /<ConfigSidebarItem/);
+  assert.match(packageRow, /<ConfigSidebarText[\s\S]*?\{pkg\.packageName \?\? pkg\.source\}/);
   assert.doesNotMatch(sidebarSource, /resourceSummary\(pkg|versionSummary\(pkg/);
 });
 

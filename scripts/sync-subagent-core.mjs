@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
 const source = fileURLToPath(new URL("../lib/subagent-core/", import.meta.url));
-const target = fileURLToPath(new URL("../local-plugins/pi-subagents/src/core/", import.meta.url));
+const target = fileURLToPath(new URL("../builtin/pi-subagents/plugin/src/core/", import.meta.url));
 const check = process.argv.includes("--check");
 const files = (await readdir(source)).filter(name => name.endsWith(".ts") || name === "LICENSE").sort();
 let different = false;

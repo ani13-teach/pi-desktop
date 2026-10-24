@@ -7,9 +7,9 @@ import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-codin
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { interopDefault: true });
-const { default: rpivTodo } = await jiti.import("../local-plugins/pi-shared-extensions/src/rpiv-todo/index.ts");
+const { default: rpivTodo } = await jiti.import("../builtin/pi-rpiv-todo/src/index.ts");
 
-const { t } = await jiti.import("../local-plugins/pi-shared-extensions/src/rpiv-todo/state/i18n-bridge.ts");
+const { t } = await jiti.import("../builtin/pi-rpiv-todo/src/state/i18n-bridge.ts");
 
 function session(id, branch = []) {
   const handlers = new Map();
@@ -50,7 +50,7 @@ test("ordinary disk Todo reloads without an inline factory or host duplicate pre
   const loader = new DefaultResourceLoader({
     cwd, agentDir, settingsManager: SettingsManager.inMemory({}),
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-    additionalExtensionPaths: [resolve("local-plugins/pi-shared-extensions/entries/rpiv-todo.ts")],
+    additionalExtensionPaths: [resolve("builtin/pi-rpiv-todo/extension.ts")],
   });
   for (let i = 0; i < 2; i++) {
     await loader.reload();

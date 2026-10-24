@@ -1,0 +1,27 @@
+{
+  "name": "@pi-desktop/model-thinking-memory",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./extension.ts"
+    ],
+    "desktop": {
+      "displayName": "模型思考强度记忆",
+      "defaultEnabled": true,
+      "official": true,
+      "aliases": ["pi-model-thinking-memory","model-thinking-memory.ts","model-thinking-memory.js"]
+    }
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  }
+}

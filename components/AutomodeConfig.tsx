@@ -23,6 +23,7 @@ import {
 } from "./automode-model-options";
 import { ModelSelector } from "./ModelSelector";
 import { ConfigButton, ConfigSwitch } from "./SettingsUi";
+import { automodePluginStatus, type AutomodePlugin, type AutomodeRuntime } from "./automode-plugin-status";
 
 /**
  * The auto-mode settings page.
@@ -32,6 +33,8 @@ import { ConfigButton, ConfigSwitch } from "./SettingsUi";
  */
 
 interface AutomodeResponse {
+  builtin: { version: null; basedOn: null };
+  plugin: AutomodePlugin;
   trusted: boolean;
   global: { values: Record<string, unknown>; error: string | null };
   project: { values: Record<string, unknown>; error: string | null };
@@ -56,6 +59,9 @@ interface Props {
 export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSavingChange }: Props) {
   const { t } = useI18n();
   const [state, setState] = useState<AutomodeResponse | null>(null);
+  const [plugin, setPlugin] = useState<AutomodePlugin | null>(null);
+  const [runtime, setRuntime] = useState<AutomodeRuntime | null>(null);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [scope, setScope] = useState<Scope>("global");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -75,6 +81,10 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
   const generation = useRef(0);
   const contextRef = useRef(cwd);
   contextRef.current = cwd;
+  const runtimeContext = useRef({ cwd, sessionId, generation: 0 });
+  if (runtimeContext.current.cwd !== cwd || runtimeContext.current.sessionId !== sessionId) {
+    runtimeContext.current = { cwd, sessionId, generation: runtimeContext.current.generation + 1 };
+  }
   const [loadedCwd, setLoadedCwd] = useState<string | null | undefined>(undefined);
   const savingRef = useRef(false);
 
@@ -89,7 +99,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
     const current = () => requestGeneration === generation.current && contextRef.current === cwd;
-    setLoadError(null); setState(null); setDraft(null); setBaseline(null);
+    setLoadError(null); setState(null); setPlugin(null); setDraft(null); setBaseline(null);
     rowsRef.current = []; setModelRows([]); setResults({}); setTesting(null);
     setSaved(false); setSaveError(null); setSaving(false); savingRef.current = false;
     try {
@@ -97,7 +107,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
       const body = await response.json() as AutomodeResponse & { error?: string };
       if (!response.ok || body.error) throw new Error(body.error ?? `HTTP ${response.status}`);
       if (!current()) return null;
-      setLoadedCwd(cwd); setState(body);
+      setLoadedCwd(cwd); setState(body); setPlugin(body.plugin);
       return body;
     } catch (error) {
       if (current()) setLoadError(error instanceof Error ? error.message : String(error));
@@ -109,6 +119,25 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
     void load();
     return () => { generation.current++; rowsRef.current = []; };
   }, [load]);
+
+  const readRuntime = useCallback(async (signal?: AbortSignal) => {
+    if (!sessionId) return;
+    const requestGeneration = runtimeContext.current.generation;
+    const current = () => !signal?.aborted && requestGeneration === runtimeContext.current.generation;
+    try {
+      const next = await sendAgentCommand<AutomodeRuntime>(sessionId, { type: "get_state" }, { signal });
+      if (current()) { setRuntime(next); setRuntimeError(null); }
+    } catch (error) {
+      if (current()) { setRuntime(null); setRuntimeError(error instanceof Error ? error.message : String(error)); }
+    }
+  }, [sessionId, cwd]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setRuntime(null); setRuntimeError(null); setReloading(false);
+    void readRuntime(controller.signal);
+    return () => controller.abort();
+  }, [readRuntime, cwd]);
 
   useEffect(() => {
     let cancelled = false;
@@ -210,21 +239,31 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
   };
 
   const reloadSession = async () => {
-    if (!sessionId || savingRef.current) return;
+    if (!sessionId || reloading || savingRef.current || !plugin?.installed || !plugin.enabled || plugin.error) return;
+    const requestGeneration = runtimeContext.current.generation;
+    const current = () => requestGeneration === runtimeContext.current.generation;
     setReloading(true);
     try {
       await sendAgentCommand(sessionId, { type: "reload" });
+      if (!current()) return;
+      await readRuntime();
+      if (!current()) return;
+      const response = await fetch(`/api/automode?cwd=${encodeURIComponent(cwd ?? "")}`);
+      const body = await response.json() as AutomodeResponse & { error?: string };
+      if (!current()) return;
+      if (!response.ok || body.error) throw new Error(body.error ?? `HTTP ${response.status}`);
+      setPlugin(body.plugin);
       onReloaded();
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : String(error));
+      if (current()) setSaveError(error instanceof Error ? error.message : String(error));
     } finally {
-      setReloading(false);
+      if (current()) setReloading(false);
     }
   };
 
   const runTest = async (row: ModelRow) => {
     const model = row.spec.trim();
-    if (!model) return;
+    if (!model || !plugin?.installed || !plugin.enabled || plugin.error || pluginStatus.kind === "error") return;
     setTesting(row);
     setResults((current) => {
       const next = { ...current };
@@ -275,6 +314,15 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
   };
 
   const effective = loadedCwd === cwd ? state?.effective : undefined;
+  const pluginStatus = automodePluginStatus(plugin, runtime, runtimeError, sessionId);
+  const runtimeUnavailable = !plugin?.installed || !plugin.enabled || Boolean(plugin.error) || pluginStatus.kind === "error";
+  const pluginMessage = pluginStatus.kind === "error"
+    ? t("automode.pluginLoadFailed", { error: pluginStatus.error })
+    : pluginStatus.kind === "missing" ? t("automode.pluginAbsent")
+    : pluginStatus.kind === "disabled" ? t("automode.pluginDisabled")
+    : pluginStatus.kind === "loaded" ? t("automode.pluginLoaded")
+    : pluginStatus.kind === "pending" ? t("automode.pluginInstalled")
+    : t("i18n.loading");
   const placeholder = (value: string | number | null) => value === null || value === "" ? t("automode.inherited") : String(value);
 
   return (
@@ -289,6 +337,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
               <div>
                 <h2 className="settings-general-title">{t("common.autoMode")}</h2>
                 <p className="settings-general-description">{t("automode.description")}</p>
+                {state && <p role="status" className="settings-general-description">{pluginMessage}</p>}
               </div>
             </div>
             {state && (
@@ -349,7 +398,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
                         <div className="automode-row-actions">
                           <ConfigButton className="automode-icon-button" variant="ghost" size="small" title={t("automode.moveUp")} aria-label={t("automode.moveUp")} disabled={index === 0} onClick={() => moveModel(index, -1)}>↑</ConfigButton>
                           <ConfigButton className="automode-icon-button" variant="ghost" size="small" title={t("automode.moveDown")} aria-label={t("automode.moveDown")} disabled={index === modelRows.length - 1} onClick={() => moveModel(index, 1)}>↓</ConfigButton>
-                          <ConfigButton variant="secondary" size="small" disabled={!row.spec.trim() || testing !== null} onClick={() => void runTest(row)}>
+                          <ConfigButton variant="secondary" size="small" disabled={runtimeUnavailable || !row.spec.trim() || testing !== null} onClick={() => void runTest(row)}>
                             {testing?.id === row.id && testing.revision === row.revision ? t("automode.testing") : t("automode.test")}
                           </ConfigButton>
                           <ConfigButton variant="ghost" size="small" className="automode-icon-button" title={t("automode.remove")} aria-label={t("automode.remove")} onClick={() => updateRows(rowsRef.current.filter((item) => item.id !== row.id))}>✕</ConfigButton>
@@ -490,7 +539,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
               </ConfigButton>
               <ConfigButton
                 variant="secondary"
-                disabled={!sessionId || reloading || saving}
+                disabled={!plugin?.installed || !plugin.enabled || Boolean(plugin.error) || !sessionId || reloading || saving}
                 title={sessionId ? t("i18n.reloadSession") : t("automode.noSession")}
                 onClick={() => void reloadSession()}
               >

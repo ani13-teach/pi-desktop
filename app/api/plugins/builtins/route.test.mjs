@@ -8,6 +8,8 @@ test("retired builtin settings have no persistence or enable channel", async () 
   for (const handler of [GET, PUT]) {
     const response = await handler();
     assert.equal(response.status, 410);
-    assert.match((await response.json()).error, /plugins\/local/);
+    const { error } = await response.json();
+    assert.match(error, /\/api\/plugins(?:\s|$)/);
+    assert.doesNotMatch(error, /\/plugins\/local/);
   }
 });

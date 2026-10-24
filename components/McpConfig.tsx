@@ -73,7 +73,7 @@ export function buildMcpConfig(draft: McpDraft, original?: McpConfigEntry):
 }
 
 export function mcpReady(server: McpServerState, session: McpSessionView | null): boolean {
-  if (!session?.runtimeActive || session.provider !== "builtin" || !server.enabled || server.state !== "connected") return false;
+  if (!session?.runtimeActive || session.provider !== "plugin" || !server.enabled || server.state !== "connected") return false;
   const active = new Set(session.activeTools);
   const indirect = active.has("codemode") || active.has("tool_search");
   return server.tools.some(tool => tool.callable !== false && (tool.exposure === "direct" ? active.has(tool.registeredName ?? tool.name)
@@ -376,9 +376,9 @@ function McpScopeEditor({ cwd, sessionId, onReloaded, active = true, scope, onDi
     if (next !== null) update({ advanced: next });
   };
   const connectionLabel = server ? t(`mcp.state.${server.state}`) : t("mcp.unknownConnection");
-  const checkDisabled = !active || working || !session?.runtimeActive || session.provider !== "builtin";
+  const checkDisabled = !active || working || !session?.runtimeActive || session.provider !== "plugin";
   const applyReason = !session ? t("mcp.noSession") : !canApply ? t(`mcp.provider.${session.provider}`) : t("mcp.applyConfirm");
-  const configLabel = dirty ? t("mcp.unsaved") : !overview ? t("mcp.loading") : !session || session.provider !== "builtin" ? t("mcp.configStored") : session.pending ? t("mcp.pending") : t("mcp.applied");
+  const configLabel = dirty ? t("mcp.unsaved") : !overview ? t("mcp.loading") : !session || session.provider !== "plugin" ? t("mcp.configStored") : session.pending ? t("mcp.pending") : t("mcp.applied");
   const runtimePanel = <>
     <p className="mcp-hint">{session ? t(`mcp.provider.${session.provider}`) : t("mcp.noSession")}</p>
     {server ? <section className="mcp-server-status" aria-label={t("mcp.connection")}>
@@ -392,7 +392,7 @@ function McpScopeEditor({ cwd, sessionId, onReloaded, active = true, scope, onDi
       </div>
       {server.error && <p className="mcp-warning">{t("mcp.runtimeError")}</p>}
       {server.state === "needs-auth" && <p className="mcp-hint">{t("mcp.loginHint")}</p>}
-      <ConfigButton disabled={!active || working || !session?.runtimeActive || session.provider !== "builtin" || !server.enabled || server.state === "disabled"} onClick={() => setConfirmation({ kind: "retry", sessionId: session?.id, name: server.name })}>{t("mcp.retry")}</ConfigButton>
+      <ConfigButton disabled={!active || working || !session?.runtimeActive || session.provider !== "plugin" || !server.enabled || server.state === "disabled"} onClick={() => setConfirmation({ kind: "retry", sessionId: session?.id, name: server.name })}>{t("mcp.retry")}</ConfigButton>
     </section> : <p className="mcp-hint">{t("mcp.notLoaded")}</p>}
     <p className="mcp-hint">{t("mcp.checkHint")}</p>
     {session && <p className="mcp-hint">{t(`mcp.applyState.${session.applyState}`)}</p>}

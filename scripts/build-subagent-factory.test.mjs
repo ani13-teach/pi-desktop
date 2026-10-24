@@ -10,7 +10,7 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 
 initTheme();
 const dir = await mkdtemp(new URL("../.tmp-subagent-factory-", import.meta.url));
-const src = fileURLToPath(new URL("../local-plugins/pi-subagents/src/", import.meta.url));
+const src = fileURLToPath(new URL("../builtin/pi-subagents/plugin/src/", import.meta.url));
 const entryPoint = join(dir, "fixture.ts");
 await writeFile(entryPoint, [
   `export { default } from ${JSON.stringify(join(src, "index.ts"))};`,

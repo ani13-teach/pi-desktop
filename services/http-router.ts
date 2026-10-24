@@ -1,5 +1,5 @@
 /**
- * Serves the ported pi-web App Router handlers inside the backend process.
+ * Serves the ported pi-desktop App Router handlers inside the backend process.
  *
  * There is no HTTP listener: requests arrive over the process IPC channel
  * (see shared/contract.ts -> "http.request") carrying the original method,
@@ -27,7 +27,7 @@ export type RouteModule = {
 };
 
 /**
- * The base the renderer pretends to talk to. pi-web's request-security checks
+ * The base the renderer pretends to talk to. pi-desktop's request-security checks
  * the Host header against loopback / configured hosts, so requests must arrive
  * addressed to a loopback origin even though nothing is listening on it.
  */

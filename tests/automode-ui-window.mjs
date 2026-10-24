@@ -1,6 +1,6 @@
 /**
  * Isolated UI checks + screenshots, no real config, model calls or session.
- * Run: npm run build:ui && node tests/automode-ui-window.mjs
+ * Run: node tests/automode-ui-window.mjs (uses existing renderer CSS only)
  */
 import { build } from "esbuild";
 import { mkdtemp, readFile, readdir, writeFile, mkdir, rm } from "node:fs/promises";
@@ -203,6 +203,86 @@ const checks = async function () {
   setInput(rows()[0].querySelector('input'), "mock/custom");
   await settle();
   assert(!button("保存").disabled, "Text fallback editable when model list unavailable");
+  const status = () => $('.automode-header [role="status"]')?.textContent;
+  const ready = () => rows().length === 5 && !$('.automode-form').disabled;
+  fixture.mount({ plugin: { installed: false, enabled: false, active: null, paths: [], error: null } });
+  await wait(() => ready() && status() === '当前缺失pi-automode插件，请安装后再使用');
+  assert(testButton(rows()[0]).disabled && button('重新加载会话').disabled, 'Missing plugin disables only runtime actions');
+  button('＋添加模型').click();
+  await wait(() => rows().length === 6);
+  assert(!button('保存').disabled, 'Missing plugin does not block editing settings');
+  fixture.mount({ plugin: { installed: null, enabled: false, paths: [], error: '模拟插件发现失败' } });
+  await wait(() => ready() && status()?.includes('模拟插件发现失败'));
+  assert(testButton(rows()[0]).disabled, 'Discovery failure is not reported as missing');
+  const failedRuntime = { extensionRuntime: { loaded: [], errors: [{ path: 'C:/mock-automode/extensions/auto-mode.ts', error: '模拟插件工厂失败' }] } };
+  fixture.mount({ runtime: failedRuntime });
+  await wait(() => ready() && status()?.includes('模拟插件工厂失败'));
+  assert(testButton(rows()[0]).disabled, 'Actual extension error disables model probes');
+  assert(!button('重新加载会话').disabled, 'Load failure can be retried with reload');
+  fixture.mount({ runtimeError: '模拟会话读取失败' });
+  await wait(() => ready() && status()?.includes('模拟会话读取失败'));
+  fixture.mount({ plugin: { installed: true, enabled: false, paths: ['C:/mock-automode/extensions/auto-mode.ts'], error: null } });
+  await wait(() => ready() && status() === '已安装，未启用');
+  assert(testButton(rows()[0]).disabled, 'Disabled plugin has no runtime actions');
+  fixture.mount({ sessionId: null });
+  await wait(() => ready() && status() === '已安装，待加载');
+  assert(button('重新加载会话').disabled, 'No active session cannot reload');
+  fixture.mount();
+  await wait(() => ready() && status() === '已加载');
+
+  // A late reload completion must not read or refresh the newly selected session.
+  fixture.deferReload = true;
+  const callbacksBeforeReload = fixture.reloads;
+  button('重新加载会话').click();
+  await wait(() => fixture.pending.some(item => item.kind === 'Reload'));
+  const oldReload = fixture.pending.find(item => item.kind === 'Reload');
+  fixture.render({ sessionId: 'next-session', deferReload: false });
+  await wait(() => !$('.automode-form').disabled && status() === '已加载');
+  const runtimeReads = fixture.requests.filter(item => item.body?.type === 'get_state').length;
+  oldReload.finish();
+  await settle();
+  assert(fixture.reloads === callbacksBeforeReload, 'Old session reload does not call onReloaded');
+  assert(fixture.requests.filter(item => item.body?.type === 'get_state').length === runtimeReads, 'Old reload cannot start a stale state read');
+  fixture.pending = [];
+
+  // A transport that ignores abort must still not backfill stale runtime/errors.
+  fixture.runtime = failedRuntime;
+  fixture.deferRuntime = true;
+  button('重新加载会话').click();
+  await wait(() => fixture.pending.some(item => item.kind === 'Runtime'));
+  const oldRuntime = fixture.pending.find(item => item.kind === 'Runtime');
+  fixture.render({ cwd: 'C:/next-project', deferRuntime: false, runtime: { extensionRuntime: { loaded: [{ path: 'C:/mock-automode/extensions/auto-mode.ts' }], errors: [] } } });
+  await wait(() => ready() && status() === '已加载');
+  oldRuntime.finish();
+  await settle();
+  assert(status() === '已加载' && fixture.reloads === callbacksBeforeReload, 'Old cwd runtime result is discarded after reload');
+  fixture.pending = [];
+  fixture.runtimeError = '旧会话读取错误';
+  fixture.deferRuntime = true;
+  fixture.render({ sessionId: 'error-session' });
+  await wait(() => fixture.pending.some(item => item.kind === 'Runtime'));
+  const oldError = fixture.pending.find(item => item.kind === 'Runtime');
+  fixture.render({ sessionId: 'fresh-session', deferRuntime: false, runtimeError: null });
+  await wait(() => status() === '已加载');
+  oldError.finish();
+  await settle();
+  assert(status() === '已加载', 'Stale runtime rejection cannot replace current loaded status');
+  fixture.pending = [];
+
+  // Hold the post-reload plugin refresh; switching session alone must invalidate it.
+  fixture.plugin = { installed: null, enabled: false, paths: [], error: '旧插件发现错误' };
+  fixture.deferPlugin = true;
+  button('重新加载会话').click();
+  await wait(() => fixture.pending.some(item => item.kind === 'Plugin'));
+  const oldPlugin = fixture.pending.find(item => item.kind === 'Plugin');
+  fixture.render({ sessionId: 'final-session', deferPlugin: false });
+  await wait(() => !$('.automode-form').disabled && status() === '已加载');
+  oldPlugin.finish();
+  await settle();
+  assert(status() === '已加载' && fixture.reloads === callbacksBeforeReload, 'Old session plugin refresh and callback are discarded');
+  assert(!button('重新加载会话').disabled, 'Context switch clears only the old reload busy state');
+  fixture.pending = [];
+
   fixture.mount({ loadFail: true });
   await wait(() => $('[role="alert"]')?.textContent.includes("模拟加载失败"));
   assert(!$(".automode-footer"), "Load failure shows no editable controls");
@@ -251,6 +331,32 @@ app.whenReady().then(async()=>{
     await win.webContents.executeJavaScript("document.documentElement.setAttribute('data-theme','dark'); document.querySelector('.automode-content').scrollTop = 0");
     await new Promise(r=>setTimeout(r,200));
     await fs.writeFile(${JSON.stringify(join(artifacts, "dark.png"))}, (await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript(\`(async()=>{
+      fixture.mount({plugin:{installed:false,enabled:false,active:null,paths:[],error:null}});
+      for(let i=0;i<100;i++){
+        if(document.querySelector('.automode-header [role="status"]')?.textContent==='当前缺失pi-automode插件，请安装后再使用')return;
+        await new Promise(r=>setTimeout(r,20));
+      }
+      throw new Error('Missing plugin screenshot did not become ready');
+    })()\`);
+    await fs.writeFile(${JSON.stringify(join(artifacts, "missing.png"))}, (await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript(\`(async()=>{
+      fixture.mount({runtime:{extensionRuntime:{loaded:[],errors:[{path:'C:/mock-automode/extensions/auto-mode.ts',error:'模拟插件工厂失败'}]}}});
+      for(let i=0;i<100;i++){
+        if(document.querySelector('.automode-header [role="status"]')?.textContent.includes('模拟插件工厂失败'))return;
+        await new Promise(r=>setTimeout(r,20));
+      }
+      throw new Error('Plugin error screenshot did not become ready');
+    })()\`);
+    await fs.writeFile(${JSON.stringify(join(artifacts, "load-error.png"))}, (await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript(\`(async()=>{
+      fixture.mount();
+      for(let i=0;i<100;i++){
+        if(document.querySelectorAll('.automode-model-row').length===5&&document.querySelector('.automode-header [role="status"]')?.textContent==='已加载')return;
+        await new Promise(r=>setTimeout(r,20));
+      }
+      throw new Error('Normal plugin screenshot did not become ready');
+    })()\`);
     win.setContentSize(390,844);
     await win.webContents.executeJavaScript("document.documentElement.setAttribute('data-theme','light')");
     await new Promise(r=>setTimeout(r,150));

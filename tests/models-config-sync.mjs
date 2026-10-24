@@ -31,7 +31,7 @@ function check(name, ok, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
 }
 
-const agentDir = mkdtempSync(join(tmpdir(), "pi-web-models-sync-"));
+const agentDir = mkdtempSync(join(tmpdir(), "pi-desktop-models-sync-"));
 const modelsPath = join(agentDir, "models.json");
 const settingsPath = join(agentDir, "settings.json");
 const keepModel = "e2e-provider/kept-model";

@@ -66,7 +66,7 @@ test("internal notices are hidden only in main chat, without changing the origin
 });
 
 test("persisted result provenance hides old native cards after reload, including failures", () => {
-  for (const kind of ["pi-subagents", "pi-web-subagent"]) {
+  for (const kind of ["pi-subagents", "pi-desktop-subagent"]) {
     const message = assistant([call("Agent", false)]);
     const result = { role: "toolResult", toolCallId: "child-call", toolName: "Agent", content: [{ type: "text", text: "CHILD_FAILED_MARK" }], isError: true, details: { kind } };
     const snapshot = JSON.parse(JSON.stringify([message, result]));

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import type { SubagentProfilesResponse, SubagentSettingsResponse } from "@/lib/api-types";
+import type { SubagentProfilesResponse } from "@/lib/api-types";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { formatModelSpecLabel } from "@/lib/model-label";
 import type { ModelsData } from "@/lib/models-cache";
@@ -196,10 +196,7 @@ export function AgentsConfig({
   const [savedOk, setSavedOk] = useState(false);
   const [toggling, setToggling] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [builtInEnabled, setBuiltInEnabled] = useState(true);
   const [runtimeSettingsOpen, setRuntimeSettingsOpen] = useState(false);
-  const [settingsLoading, setSettingsLoading] = useState(true);
-  const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [reloadNeeded, setReloadNeeded] = useState(false);
   const [reloading, setReloading] = useState(false);
@@ -252,31 +249,6 @@ export function AgentsConfig({
   useEffect(() => {
     void loadProfiles();
   }, [loadProfiles]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setSettingsLoading(true);
-    setSettingsError(null);
-    void (async () => {
-      try {
-        const response = await fetch("/api/subagents/settings", {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        const data = await response.json() as Partial<SubagentSettingsResponse> & { error?: string };
-        if (!response.ok || data.error || typeof data.enabled !== "boolean") {
-          throw new Error(data.error ?? `HTTP ${response.status}`);
-        }
-        setBuiltInEnabled(data.enabled);
-      } catch (cause) {
-        if (controller.signal.aborted) return;
-        setSettingsError(cause instanceof Error ? cause.message : String(cause));
-      } finally {
-        if (!controller.signal.aborted) setSettingsLoading(false);
-      }
-    })();
-    return () => controller.abort();
-  }, []);
 
   useEffect(() => {
     if (selectedKey) setLastSettingsSelection("agents", selectedKey, cwd);
@@ -455,28 +427,6 @@ export function AgentsConfig({
     }
   };
 
-  const toggleBuiltInSubagents = async (enabled: boolean) => {
-    setSettingsSaving(true);
-    setSettingsError(null);
-    try {
-      const response = await fetch("/api/subagents/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled }),
-      });
-      const data = await response.json() as Partial<SubagentSettingsResponse> & { error?: string };
-      if (!response.ok || data.error || typeof data.enabled !== "boolean") {
-        throw new Error(data.error ?? `HTTP ${response.status}`);
-      }
-      setBuiltInEnabled(data.enabled);
-      setReloadNeeded(Boolean(sessionId));
-    } catch (cause) {
-      setSettingsError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setSettingsSaving(false);
-    }
-  };
-
   const reloadSession = async () => {
     if (!sessionId) return;
     setReloading(true);
@@ -499,25 +449,17 @@ export function AgentsConfig({
     <ConfigPanelShell embedded={embedded} title={t("common.agents")} subtitle={shortenPath(cwd)} closeLabel={t("agents.close")} onClose={onClose}>
       <div className="agents-feature-setting">
         <div className="agents-feature-copy">
-          <strong>{t("agents.builtInTitle")}</strong>
-          <span>{t("agents.builtInDescription")}</span>
+          <strong>{t("common.agents")}</strong>
           {runtimeSettingsOpen && (settingsError || error) && <span role="alert" style={{ color: "var(--error, #ef4444)" }}>{settingsError || error}</span>}
           {reloadNeeded && <span role="status" className="agents-feature-reload-notice">{t("agents.reloadRequired")}</span>}
         </div>
         <div className="agents-feature-actions">
           {!profilesReady && !loading && <ConfigButton size="small" onClick={() => void loadProfiles(selectedKey ?? undefined)} disabled={saving || toggling || reloading}>{t("agents.refreshProfiles")}</ConfigButton>}
           {reloadNeeded && sessionId && (
-            <ConfigButton size="small" onClick={() => void reloadSession()} disabled={reloading || settingsSaving}>
+            <ConfigButton size="small" onClick={() => void reloadSession()} disabled={reloading}>
               {reloading ? t("agents.reloading") : t("agents.reloadSession")}
             </ConfigButton>
           )}
-          <ConfigSwitch
-            checked={builtInEnabled}
-            disabled={settingsLoading || reloading}
-            loading={settingsSaving}
-            label={t("agents.builtInTitle")}
-            onChange={(enabled) => void toggleBuiltInSubagents(enabled)}
-          />
         </div>
       </div>
       <ConfigSplitView>

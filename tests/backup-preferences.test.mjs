@@ -292,7 +292,7 @@ test("settings recovery preserves the backup host identity and removes hidden ol
   tree = render(h.debug, h.SettingsPanel, props);
   assert.ok(find(tree, n => n.type?.name === "GeneralSettings"));
   // No restore handler should persist a stale draft or rewrite navigation storage.
-  assert.equal(f.writes.filter(([key]) => key !== "pi-web:settings-navigation").length, 0);
+  assert.equal(f.writes.filter(([key]) => key !== "pi-desktop:settings-navigation").length, 0);
   // DOM focus restoration is not part of this synthetic renderer.
   f.doc.activeElement = null;
   globalThis.HTMLElement = class {};

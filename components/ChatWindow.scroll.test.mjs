@@ -65,7 +65,7 @@ const leaves = {
   useKeyboardShortcuts: `export function registerAbortHandler(){return ()=>{};}`,
 };
 
-async function checks() {
+async function checks(windowOnly = false) {
   const f=window.fixture;
   const assert=(ok,message)=>{if(!ok)throw Error(message);};
   const settle=(ms=100)=>new Promise(r=>setTimeout(r,ms));
@@ -89,7 +89,9 @@ async function checks() {
   const results=[];
   const run=async(name,fn)=>{try{const measurements=await fn();results.push({name,ok:true,measurements});}catch(e){results.push({name,ok:false,error:e.stack});}};
 
+  f.helpers={assert,settle,wait,scroller,node,offset,tail,scroll,anchor,stable,reset,begin};
   await wait(()=>node('initial-63')&&f.sources.length,'initial mount');
+  if(windowOnly){await reset(false);return [];}
   await run('delayed prepend follows latest viewport after bottom round trip and live messages',async()=>{
     await reset();
     f.emit(f.assistant('live-before',133));await wait(()=>node('live-before'),'live message before request');
@@ -242,7 +244,59 @@ async function checks() {
     await wait(()=>node('stream-follow\nstream-detached\nfixture line\nstream-reattach\nfixture line')?.getBoundingClientRect().height===1010,'reattached stream delta');await settle();
     await wait(()=>tail()<=2,'Reattached stream reaches tail; distance='+tail());return {detachedDelta,tailDistance:tail()};
   });
-  f.helpers={assert,settle,wait,scroller,node,offset,tail,scroll,anchor,stable,reset,begin};
+  await run('window return repairs a displaced tail without a new message',async()=>{
+    await reset(false);
+    const composer=document.querySelector('textarea');composer.focus();composer.value='keep selection';composer.setSelectionRange(2,6);
+    window.dispatchEvent(new Event('blur'));
+    await scroll(scroller().scrollTop-1200);
+    window.dispatchEvent(new Event('focus'));await settle(180);
+    assert(tail()<=2,'Return without messages left tail distance='+tail());
+    assert(document.activeElement===composer&&composer.selectionStart===2&&composer.selectionEnd===6,'Window return changed focus or text selection');
+    f.sources.at(-1).emit({type:'message_start',message:f.assistant('after-return',190)});await wait(()=>node('after-return'),'message after return');await settle();
+    assert(tail()<=2,'Window return did not retain live follow');return {tailDistance:tail()};
+  });
+  await run('background stream and resize preserve a historical reading anchor',async()=>{
+    await reset(false);await scroll(scroller().scrollTop-1800);const a=anchor();
+    window.dispatchEvent(new Event('blur'));
+    await scroll(scroller().scrollTop-750);
+    scroller().style.maxHeight='420px';
+    f.emit(f.assistant('background-history',460));await wait(()=>node('background-history'),'background history message');
+    window.dispatchEvent(new Event('focus'));await settle(180);
+    const delta=stable(a,'Window return reading');assert(tail()>500,'History reader reattached');
+    scroller().style.maxHeight='';await settle();
+    return {delta,tailDistance:tail()};
+  });
+  await run('background updates preserve following through repeated blur and focus',async()=>{
+    await reset(false);
+    window.dispatchEvent(new Event('blur'));await scroll(scroller().scrollTop-1100);
+    f.emit(f.assistant('background-follow',510));await wait(()=>node('background-follow'),'background following message');
+    window.dispatchEvent(new Event('focus'));window.dispatchEvent(new Event('blur'));
+    await scroll(scroller().scrollTop-950);await settle(100);
+    window.dispatchEvent(new Event('focus'));await settle(180);
+    assert(tail()<=2,'Repeated focus lost follow='+tail());return {tailDistance:tail()};
+  });
+  await run('explicit directory navigation supersedes window restoration',async()=>{
+    await reset(false);window.dispatchEvent(new Event('blur'));
+    document.querySelector('[data-fixture-directory]').click();await settle();
+    const target=node('initial-20').closest('[data-entry-id]');const wanted=offset(target);
+    window.dispatchEvent(new Event('focus'));await settle(180);
+    assert(Math.abs(offset(target)-wanted)<=2,'Window return overrode directory navigation');
+    assert(tail()>500,'Directory navigation unexpectedly followed latest');return {targetOffset:offset(target)};
+  });
+  await run('background directory navigation retains its target through delayed history prepend',async()=>{
+    await reset();const request=await begin();await scroll(scroller().scrollHeight);
+    window.dispatchEvent(new Event('blur'));
+    document.querySelector('[data-fixture-directory]').click();await settle();
+    const target=node('initial-20').closest('[data-entry-id]');const wanted=offset(target);
+    assert(Math.abs(wanted-16)<=2,'Background directory target offset='+wanted);
+    f.resolve(request,f.context('background-directory-older',18,true));
+    await wait(()=>node('background-directory-older-0'),'background directory prepend');await settle();
+    const prependDelta=offset(target)-wanted;
+    window.dispatchEvent(new Event('focus'));await settle(180);
+    const delta=offset(target)-wanted;
+    assert(Math.abs(prependDelta)<=2&&Math.abs(delta)<=2,'Background navigation target moved: prepend='+prependDelta+' return='+delta);
+    return {prependDelta,delta,targetOffset:offset(target)};
+  });
   f.results=results;
   return results;
 }
@@ -274,7 +328,7 @@ async function checkWheel() {
 
 const css = `*{box-sizing:border-box}html,body,#root{height:100%;margin:0}body{font:14px Arial;color:#222}button{font:inherit}.flex{display:flex}.flex-col{flex-direction:column}.h-full{height:100%}.min-h-0{min-height:0}.min-w-0{min-width:0}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.relative{position:relative}.overflow-hidden{overflow:hidden}.overflow-x-hidden{overflow-x:hidden}.overflow-y-auto{overflow-y:auto}.pt-4{padding-top:16px}.py-3{padding-top:12px;padding-bottom:12px}.text-center{text-align:center}`;
 
-test('isolated Electron: real ChatWindow history and viewport anchoring', {timeout:120000}, async()=>{
+test('isolated Electron: real ChatWindow history and viewport anchoring', {timeout:120000}, async(t)=>{
   const dir=await mkdtemp(join(tmpdir(),'pi-chat-scroll-test-'));
   let child;
   try {
@@ -290,7 +344,8 @@ test('isolated Electron: real ChatWindow history and viewport anchoring', {timeo
     await writeFile(join(dir,'index.html'),`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'unsafe-inline'; connect-src 'none'"><style>${css}</style><div id="root"></div><script src="./fixture.js"></script>`);
     const runner=`const {app,BrowserWindow}=require('electron');
 app.setPath('userData',${JSON.stringify(join(dir,'user-data'))});app.setPath('sessionData',${JSON.stringify(join(dir,'session-data'))});app.disableHardwareAcceleration();
-let win;app.whenReady().then(async()=>{try{
+app.on('window-all-closed',()=>{});
+let win,other;app.whenReady().then(async()=>{try{
 // Offscreen rendering keeps Chromium frame and intersection callbacks active while hidden.
 win=new BrowserWindow({width:1000,height:760,show:false,webPreferences:{contextIsolation:true,backgroundThrottling:false,offscreen:true}});
 win.webContents.setFrameRate(60);
@@ -298,10 +353,30 @@ const network=[];win.webContents.session.webRequest.onBeforeRequest({urls:['http
 await win.loadFile(${JSON.stringify(join(dir,'index.html'))});
 const results=await win.webContents.executeJavaScript('('+${JSON.stringify(checks.toString())}+')()');
 try{const point=await win.webContents.executeJavaScript('('+${JSON.stringify(prepareWheel.toString())}+')()');win.webContents.focus();win.webContents.sendInputEvent({type:'mouseMove',...point});win.webContents.sendInputEvent({type:'mouseWheel',...point,deltaX:0,deltaY:240,canScroll:true});const measurements=await win.webContents.executeJavaScript('('+${JSON.stringify(checkWheel.toString())}+')()');results.push({name:'trusted Electron mouseWheel detaches live follow and bottom reattaches',ok:true,measurements});}catch(e){results.push({name:'trusted Electron mouseWheel detaches live follow and bottom reattaches',ok:false,error:e.stack});}
+if(process.env.PI_CHAT_SCROLL_WINDOWS==='1')try{
+  win.destroy();
+  win=new BrowserWindow({width:1000,height:760,show:true,webPreferences:{contextIsolation:true,backgroundThrottling:false}});
+  await win.loadFile(${JSON.stringify(join(dir,'index.html'))});
+  await win.webContents.executeJavaScript('('+${JSON.stringify(checks.toString())}+')(true)');
+  win.focus();
+  await win.webContents.executeJavaScript("fixture.helpers.wait(()=>document.hasFocus(),'main window focused')");
+  other=new BrowserWindow({width:360,height:240,show:false,webPreferences:{contextIsolation:true,backgroundThrottling:false}});
+  await other.loadURL('about:blank');
+  for(const reading of [false,true]){
+    await win.webContents.executeJavaScript("(async()=>{const h=fixture.helpers;await h.reset(false);"+(reading?"await h.scroll(h.scroller().scrollTop-1600);":"")+"fixture.returnAnchor=h.anchor();const c=document.querySelector('textarea');c.focus();c.value='unchanged';c.setSelectionRange(1,4);})()");
+    other.show();other.focus();
+    await win.webContents.executeJavaScript("fixture.helpers.wait(()=>!document.hasFocus(),'main window blurred')");
+    await win.webContents.executeJavaScript("(async()=>{const h=fixture.helpers;await h.scroll(h.scroller().scrollTop-800);fixture.emit(fixture.assistant('two-window-update',380));await h.wait(()=>h.node('two-window-update'),'background append');})()");
+    win.focus();
+    const measurements=await win.webContents.executeJavaScript("(async()=>{const h=fixture.helpers;await h.wait(()=>document.hasFocus(),'main window returned');await h.settle(200);const c=document.querySelector('textarea');h.assert(document.activeElement===c&&c.selectionStart===1&&c.selectionEnd===4,'Window switch changed composer focus/selection');"+(reading?"const delta=h.stable(fixture.returnAnchor,'Two window reading');h.assert(h.tail()>500,'Reader attached');return {delta,tailDistance:h.tail()};":"h.assert(h.tail()<=2,'Two window follow tail='+h.tail());return {tailDistance:h.tail()};")+"})()");
+    results.push({name:'two visible Electron windows: '+(reading?'preserve history':'follow latest'),ok:true,measurements});
+  }
+}catch(e){results.push({name:'two visible Electron windows return',ok:false,error:e.stack});}
+else results.push({name:'two visible Electron windows return',skipped:true,reason:'Requires PI_CHAT_SCROLL_WINDOWS=1 and an interactive Windows desktop; automated foreground return was blocked in this environment.'});
 const isolation=await win.webContents.executeJavaScript('({unexpected:fixture.unexpected,errors:fixture.errors,requests:fixture.requests.length})');
 console.log('CHAT_SCROLL_RESULTS '+JSON.stringify({results,isolation,network,inputVersions:${JSON.stringify(inputVersions)}}));
-if(results.some(r=>!r.ok)||isolation.unexpected.length||isolation.errors.length||network.length)process.exitCode=1;
-}catch(e){console.error(e.stack);process.exitCode=1;}finally{win?.destroy();app.exit(process.exitCode||0);}});`;
+if(results.some(r=>!r.ok&&!r.skipped)||isolation.unexpected.length||isolation.errors.length||network.length)process.exitCode=1;
+}catch(e){console.error(e.stack);process.exitCode=1;}finally{other?.destroy();win?.destroy();app.exit(process.exitCode||0);}});`;
     await writeFile(join(dir,'runner.cjs'),runner);
     const require=createRequire(import.meta.url),env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
     const result=await new Promise((resolve,reject)=>{
@@ -312,5 +387,9 @@ if(results.some(r=>!r.ok)||isolation.unexpected.length||isolation.errors.length|
     });
     console.log(result.output);
     assert.equal(result.code,0,result.output);assert.match(result.output,/CHAT_SCROLL_RESULTS/);
+    const report=JSON.parse(result.output.match(/CHAT_SCROLL_RESULTS (.*)/)[1]);
+    for(const entry of report.results.filter(r=>r.skipped)){
+      await t.test(entry.name,{skip:entry.reason},()=>{});
+    }
   }finally{if(child&&child.exitCode===null)child.kill();await rm(dir,{recursive:true,force:true,maxRetries:8,retryDelay:150});}
 });

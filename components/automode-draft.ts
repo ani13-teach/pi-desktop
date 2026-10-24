@@ -21,7 +21,7 @@ export interface EffectiveValues {
   allowInsideWorkingDirectory: boolean;
   deniedPaths: string[];
   log: { enabled: boolean; classifierIo: boolean };
-  ruleCounts: Record<string, number>;
+  ruleCounts?: Record<string, number> | null;
 }
 
 export interface Draft {

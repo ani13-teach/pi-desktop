@@ -19,7 +19,7 @@ await writeFile(globalPath, JSON.stringify({ maxConcurrent: 4, defaultMaxTurns: 
 await writeFile(legacyPath, JSON.stringify({ builtInEnabled: true, maxConcurrent: 10 }));
 const child = fork(fileURLToPath(new URL("../dist/main/backend.mjs", import.meta.url)), [], {
   stdio: ["ignore", "pipe", "pipe", "ipc"],
-  env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_WEB_SKIP_VERSION_CHECK: "1" },
+  env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
 });
 const pending = new Map();
 let diagnostics = "";

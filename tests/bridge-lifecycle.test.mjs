@@ -238,7 +238,7 @@ test("shutdown waits for extension cleanup and closes live terminals once", asyn
   const closing = deferred();
   let calls = 0, finished = false;
   fixture.context.__piSessions = new Map([["session", { shutdown() { calls++; return closing.promise; } }]]);
-  fixture.context.__piWebTerminals = new Map([["terminal", {}]]);
+  fixture.context.__piDesktopTerminals = new Map([["terminal", {}]]);
   const first = fixture.handlers["backend.shutdown"]();
   first.then(() => { finished = true; });
   const second = fixture.handlers["backend.shutdown"]();
@@ -285,7 +285,7 @@ test("shutdown isolates synchronous PTY/session failures and reports unsafe clea
     console: { ...console, error: (...args) => errors.push(args) },
   });
   await fixture.handlers["http.request"]({ url: "/watch", method: "GET", streamId: "watch" });
-  fixture.context.__piWebTerminals = new Map([["broken", {}], ["healthy", {}]]);
+  fixture.context.__piDesktopTerminals = new Map([["broken", {}], ["healthy", {}]]);
   fixture.context.__piSessions = new Map([
     ["broken", { shutdown() { sessions.push("broken"); throw new Error("session cleanup failed"); } }],
     ["healthy", { shutdown() { sessions.push("healthy"); return Promise.resolve(); } }],

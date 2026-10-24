@@ -6,7 +6,6 @@ export interface SubagentProfilesResponse {
 }
 
 export interface SubagentSettingsResponse {
-  enabled: boolean;
   maxConcurrent: number;
 }
 
@@ -74,13 +73,6 @@ export interface ProjectTrustStatus {
   trusted: boolean;
 }
 
-export interface AppUpdateResponse {
-  currentVersion: string;
-  latestVersion: string;
-  updateAvailable: boolean;
-  releaseUrl: string;
-}
-
 export interface PushConfigResponse {
   publicKey: string;
 }
@@ -131,6 +123,9 @@ export interface PluginUpdateResult {
 }
 
 export interface PluginPackageInfo {
+  kind: "official" | "local" | "npm";
+  officialId?: string;
+  displayName?: string;
   source: string;
   scope: PluginScope;
   canCheckForUpdates: boolean;
@@ -146,6 +141,8 @@ export interface PluginPackageInfo {
 }
 
 export interface PluginsResponse {
+  migrationNotice?: string;
+  npmRoots?: string[];
   packages: PluginPackageInfo[];
   standaloneExtensions: PluginStandaloneExtensionInfo[];
   totals: PluginResourceCounts;

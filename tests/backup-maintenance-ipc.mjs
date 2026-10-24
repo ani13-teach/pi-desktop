@@ -81,7 +81,7 @@ async function startBackend({ delayShutdown = false } = {}) {
   }`);
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (/(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|CLIENT_KEY|NPM_CONFIG_USERCONFIG|^(?:PI_|XDG_|OPENAI|ANTHROPIC|GOOGLE|GEMINI|AWS_|AZURE_|GCP_|CLOUDSDK_|VERTEX_))/i.test(key)) delete env[key];
-  Object.assign(env, { HOME: home, USERPROFILE: home, APPDATA: join(home, "roaming"), LOCALAPPDATA: join(home, "local"), PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", PI_TELEMETRY: "0", PI_WEB_IDLE_TIMEOUT_MS: "0", FIXTURE_LEDGER: ledger, FIXTURE_DELAY_SHUTDOWN: delayShutdown ? "1" : "0" });
+  Object.assign(env, { HOME: home, USERPROFILE: home, APPDATA: join(home, "roaming"), LOCALAPPDATA: join(home, "local"), PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", PI_TELEMETRY: "0", PI_DESKTOP_IDLE_TIMEOUT_MS: "0", FIXTURE_LEDGER: ledger, FIXTURE_DELAY_SHUTDOWN: delayShutdown ? "1" : "0" });
   const child = fork(join(output, "backend.mjs"), [], { cwd: project, env, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   const pending = new Map(), events = new Map(), waiters = new Map(); let stderr = "", exit;
   child.stdout.on("data", () => {}); child.stderr.on("data", data => { stderr = (stderr + String(data)).slice(-12000); });

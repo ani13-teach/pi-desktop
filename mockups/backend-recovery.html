@@ -3,7 +3,7 @@
   Design mockup: what the window looks like when the backend process stops.
 
   Two constraints shaped this:
-    1. The UI is pi-web's, byte for byte, so the bar is an overlay the desktop
+    1. The UI is pi-desktop's, byte for byte, so the bar is an overlay the desktop
        entry point renders above <AppShell /> — no upstream component changes.
     2. Every button here has to work with a dead backend, so they all talk to
        the main process through the preload bridge (restartBackend), never

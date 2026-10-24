@@ -3,20 +3,20 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { dump as stringifyYaml } from "js-yaml";
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "fs";
 import { dirname, join, resolve } from "path";
-import { builtinAgentDirectory, builtinDeletionPath, loadBuiltinAgents } from "../builtin/pi-subagents/src/builtin-agents";
-import { loadCustomAgents, parseAgentFrontmatter, readAgentConfigFile } from "../builtin/pi-subagents/src/custom-agents";
-import { BUILTIN_TOOL_NAMES, buildAgentRegistry, resolveEnabledTypeIn } from "../builtin/pi-subagents/src/agent-types";
-import { loadSettings } from "../builtin/pi-subagents/src/settings";
-import type { AgentConfig } from "../builtin/pi-subagents/src/types";
-import type { AgentResourcePolicy } from "../builtin/pi-subagents/src/desktop-host";
+import { builtinAgentDirectory, builtinDeletionPath, loadBuiltinAgents } from "./subagent-core/builtin-agents";
+import { loadCustomAgents, parseAgentFrontmatter, readAgentConfigFile } from "./subagent-core/custom-agents";
+import { BUILTIN_TOOL_NAMES, buildAgentRegistry, resolveEnabledTypeIn } from "./subagent-core/agent-types";
+import { loadSettings } from "./subagent-core/settings";
+import type { AgentConfig } from "./subagent-core/types";
+import type { AgentResourcePolicy } from "./subagent-core/desktop-host";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { isExistingPathWithinRoots } from "./path-security";
 import { sessionPathKey } from "./session-path";
 import type { SessionEntry, SubagentSessionStatus } from "./types";
 
-export const SUBAGENT_META_TYPE = "pi-web:subagent";
-export const SUBAGENT_STATUS_TYPE = "pi-web:subagent-status";
-export const SUBAGENT_RESULT_TYPE = "pi-web:subagent-result";
+export const SUBAGENT_META_TYPE = "pi-desktop:subagent";
+export const SUBAGENT_STATUS_TYPE = "pi-desktop:subagent-status";
+export const SUBAGENT_RESULT_TYPE = "pi-desktop:subagent-result";
 export const SUBAGENT_CONTROL_TOOL_NAMES = ["Agent", "get_subagent_result", "steer_subagent", "subagent_tasks"] as const;
 
 export type SubagentStatus = SubagentSessionStatus;
@@ -221,7 +221,7 @@ function unmanagedFrontmatter(stored: Record<string, unknown>): Record<string, u
 }
 
 /**
- * pi-web filters `tools` down to the built-ins it can dispatch, which would drop
+ * pi-desktop filters `tools` down to the built-ins it can dispatch, which would drop
  * another runtime's `ext:<name>` selectors on every save — carry them through.
  */
 function composeToolsField(tools: string[], storedTools: unknown): string {

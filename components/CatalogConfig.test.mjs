@@ -13,10 +13,10 @@ import { build } from "esbuild";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
-const { PackageDetail, StandaloneExtensionDetail, pluginSourceKind, filterPluginPackages } = await jiti.import("./PluginsConfig.tsx");
+const { PackageDetail, StandaloneExtensionDetail, pluginSourceKind, filterPluginPackages, packageRuntime } = await jiti.import("./PluginsConfig.tsx");
 const { I18nProvider } = jiti("@/hooks/useI18n");
 const render = (element) => renderToStaticMarkup(createElement(I18nProvider, null, element));
-const pkg = (overrides = {}) => ({ source: "npm:@fixture/plugin", scope: "global", packageName: "@fixture/plugin", canCheckForUpdates: true, filtered: false, disabled: false, installedPath: "/fixture/plugin", version: "1.0.0", counts: { extensions: 1, skills: 0, prompts: 0, themes: 0 }, resources: [{ kind: "extension", name: "fixture-extension", path: "/fixture/plugin/extension.js", relativePath: "extension.js" }], status: "loaded", ...overrides });
+const pkg = (overrides = {}) => ({ kind: "npm", source: "npm:@fixture/plugin", scope: "global", packageName: "@fixture/plugin", canCheckForUpdates: true, filtered: false, disabled: false, installedPath: "/fixture/plugin", version: "1.0.0", counts: { extensions: 1, skills: 0, prompts: 0, themes: 0 }, resources: [{ kind: "extension", name: "fixture-extension", path: "/fixture/plugin/extension.js", relativePath: "extension.js" }], status: "loaded", ...overrides });
 
 test("plugin filtering and source badges use actual API fields", () => {
   const list = [pkg(), pkg({ source: "git:fixture/repo", packageName: "other", installedPath: "/other/location" })];
@@ -49,20 +49,49 @@ test("standalone extensions do not invent package actions or an enable endpoint"
   assert.match(html, /standalone/);
   assert.match(html, /Disabled/);
   assert.match(html, /title="\/fixture\/extension\.ts"/);
-  assert.doesNotMatch(html, /role="switch"|>Remove<|>Update<|>Save</);
+  assert.doesNotMatch(html, /role="switch"|>Update<|>Save</);
+  assert.match(html, />Remove</);
+});
+
+test("server classified kinds control actions even with misleading source strings", () => {
+  const props = { cwd: "/fixture", busyKey: null, sessionId: "session", checkingUpdate: false, onAction() {}, onCheckUpdate() {}, onReloadSession() {} };
+  const htmlFor = overrides => render(createElement(PackageDetail, { ...props, pkg: pkg(overrides) }));
+  const official = htmlFor({ kind: "official", source: "builtin:future", displayName: "Future official", canCheckForUpdates: false });
+  assert.match(official, /Future official|Official plugins/);
+  assert.match(official, /role="switch"/);
+  assert.doesNotMatch(official, />Remove<|>Update<|>Check</);
+  const local = htmlFor({ kind: "local", source: "npm:misleading", canCheckForUpdates: true });
+  assert.match(local, />Remove</);
+  assert.doesNotMatch(local, />Update<|>Check</);
+  const npm = htmlFor({ kind: "npm", source: "C:/agent/npm/node_modules/tools" });
+  assert.match(npm, />Check</);
+  assert.match(npm, />Remove</);
+});
+
+test("runtime labels reflect loaded paths and errors rather than configured status", () => {
+  const p = pkg();
+  assert.equal(packageRuntime(p, null), "unknown");
+  assert.equal(packageRuntime(p, { loaded: [], errors: [] }), "pending");
+  assert.equal(packageRuntime(p, { loaded: [{ path: p.resources[0].path }], errors: [] }), "loaded");
+  assert.equal(packageRuntime(p, { loaded: [], errors: [{ path: p.resources[0].path, error: "fixture" }] }), "error");
 });
 
 function syntheticRenderer() {
   const longPath = `C:/fixture-only/${"long-directory/".repeat(12)}`;
   const skill = { name: "Fixture skill", description: "Actual fixture description.\nSecond line.", filePath: `${longPath}SKILL.md`, baseDir: longPath, disableModelInvocation: false, sourceInfo: { source: "user", scope: "user" } };
-  const plugin = { source: "npm:@fixture/plugin", scope: "global", packageName: "@fixture/plugin", canCheckForUpdates: true, filtered: false, disabled: false, installedPath: longPath, version: "1.0.0", counts: { extensions: 18, skills: 0, prompts: 0, themes: 0 }, resources: Array.from({ length: 18 }, (_, index) => ({ kind: "extension", name: `extension-${index}`, path: `${longPath}extension-${index}.ts`, relativePath: `extension-${index}.ts` })), status: "loaded" };
-  const state = { skill, plugin, calls: [], copied: [], trusted: true, confirmRemoval: false, failure: false };
+  const plugin = { kind: "npm", source: "npm:@fixture/plugin", scope: "global", packageName: "@fixture/plugin", canCheckForUpdates: true, filtered: false, disabled: false, installedPath: longPath, version: "1.0.0", counts: { extensions: 18, skills: 0, prompts: 0, themes: 0 }, resources: Array.from({ length: 18 }, (_, index) => ({ kind: "extension", name: `extension-${index}`, path: `${longPath}extension-${index}.ts`, relativePath: `extension-${index}.ts` })), status: "loaded" };
+  const official = { ...plugin, kind: "official", source: "builtin:future-official", officialId: "future-official", displayName: "Future official", packageName: "@official/future", canCheckForUpdates: false };
+  const state = { skill, plugin, official, calls: [], copied: [], trusted: true, confirmRemoval: false, failure: false, removedStandalone: false, includeOfficial: false };
   window.__fixture = state;
   localStorage.clear();
   localStorage.setItem("pi-locale", "en");
   Object.defineProperty(navigator, "clipboard", { value: { async writeText(value) { state.copied.push(value); } }, configurable: true });
   window.confirm = () => state.confirmRemoval;
-  const plugins = () => ({ packages: [state.plugin], standaloneExtensions: [], totals: state.plugin.counts, diagnostics: [], projectResourcesLoaded: state.trusted });
+  const plugins = () => ({
+    packages: [...(state.includeOfficial ? [state.official] : []), state.plugin, ...(state.additionalPackages ? [{ ...state.plugin, kind: "local", source: "C:/fixture/local-plugins/responses", installedPath: "C:/fixture/local-plugins/responses", packageName: "Responses", canCheckForUpdates: false }] : [])],
+    standaloneExtensions: state.additionalPackages && !state.removedStandalone ? [{ kind: "extension", name: "Ordinary extension", path: "C:/fixture/local-plugins/responses/extension.ts", relativePath: "extension.ts", scope: "global", enabled: true }] : [],
+    totals: state.plugin.counts, diagnostics: [], projectResourcesLoaded: state.trusted,
+  });
   window.fetch = async (url, options = {}) => {
     const body = options.body ? JSON.parse(options.body) : undefined;
     const method = options.method ?? "GET";
@@ -78,11 +107,12 @@ function syntheticRenderer() {
     if (url === "/api/plugins/check") return response({ updates: [{ source: state.plugin.source, scope: state.plugin.scope, displayName: state.plugin.packageName, type: "npm", state: "update-available" }] });
     if (url === "/api/plugins" && method === "POST") {
       if (body.action === "install") state.plugin.source = body.source;
-      if (body.action === "disable" || body.action === "enable") { state.plugin.disabled = body.action === "disable"; state.plugin.status = state.plugin.disabled ? "disabled" : "loaded"; }
+      if (body.action === "disable" || body.action === "enable") { const item = body.source === state.official.source ? state.official : state.plugin; item.disabled = body.action === "disable"; item.status = item.disabled ? "disabled" : "loaded"; }
+      if (body.action === "remove-extension") { state.removedStandalone = true; return response(plugins()); }
       if (body.action === "remove") return response({ ...plugins(), packages: [] });
       return response(plugins());
     }
-    if (url === "/api/agent/fixture-session") return response({ success: true });
+    if (url === "/api/agent/fixture-session") return response({ success: true, data: { extensionRuntime: { loaded: [], errors: state.runtimeErrors ?? [] } } });
     throw new Error(`Unexpected fixture request: ${method} ${url}`);
   };
   window.XMLHttpRequest = class { constructor() { throw new Error("XHR disabled in fixture"); } };
@@ -154,7 +184,7 @@ async function electronChecks(config) {
     await act("window.__fixture.trusted = true; window.showCatalog('plugins')");
     await wait("document.querySelector('.config-detail-title')?.textContent === '@fixture/plugin'");
     await geometry("plugins wide layout has no horizontal overflow");
-    await check("plugin source grouping and real resource grid", "document.querySelector('.config-sidebar-group-label').textContent.includes('global / npm') && document.querySelectorAll('.catalog-resource').length === 18 && getComputedStyle(document.querySelector('.catalog-resource strong')).fontSize === '14px'");
+    await check("plugin source grouping and real resource grid", "document.querySelector('.config-sidebar-group[data-plugin-kind=npm] .config-sidebar-group-label').textContent.includes('npm plugins (1)') && document.querySelectorAll('.catalog-resource').length === 18 && getComputedStyle(document.querySelector('.catalog-resource strong')).fontSize === '14px'");
     await check("details scroll independently and there is no save button", "document.querySelector('.config-detail').scrollHeight > document.querySelector('.config-detail').clientHeight && ![...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Save')");
     await shot("plugins-wide");
     await act("document.querySelector('.catalog-resource-groups').scrollIntoView()");
@@ -192,7 +222,39 @@ async function electronChecks(config) {
     await wait("document.querySelector('.config-detail-title')?.textContent === 'Fixture skill' && document.documentElement.lang === 'zh-CN'");
     await geometry("Chinese skills minimum-width layout has no horizontal overflow");
     await shot("skills-chinese-dark-minimum-width");
-    await act("localStorage.setItem('pi-locale', 'en'); window.__fixture.trusted = false; window.showCatalog('plugins')");
+    await act("localStorage.setItem('pi-locale', 'en'); window.__fixture.additionalPackages = true; window.__fixture.runtimeErrors = [{path:'C:/fixture/extension.ts',error:'Fixture extension load failed'}]; window.showCatalog('plugins')");
+    await wait("document.querySelectorAll('.config-sidebar-item').length === 3");
+    await check("ordinary packages and standalone files are never hidden by local directory names", "[...document.querySelectorAll('.config-sidebar-item')].some(item => item.textContent.includes('Responses')) && [...document.querySelectorAll('.config-sidebar-item')].some(item => item.textContent.includes('Ordinary extension'))");
+    await check("actual extension loader failures remain visible", "[...document.querySelectorAll('[role=alert]')].some(item => item.textContent.includes('Fixture extension load failed'))");
+    await act("[...document.querySelectorAll('.config-sidebar-item')].find(item => item.textContent.includes('Responses')).click()");
+    await wait("document.querySelector('.config-detail-title')?.textContent === 'Responses'");
+    await check("Responses is an ordinary package without a dedicated options form", "document.querySelector('.config-detail [role=switch]') !== null && !document.querySelector('textarea') && ![...document.querySelectorAll('button')].some(item => item.textContent.trim() === 'Save')");
+    await check("local selection hides detail and footer update controls", "![...document.querySelectorAll('.config-detail button,.config-footer button')].some(item => ['Check','Update','Check updates'].includes(item.textContent.trim()))");
+    await act("[...document.querySelectorAll('.config-sidebar-item')].find(item => item.textContent.includes('Ordinary extension')).click()");
+    await wait("document.querySelector('.config-detail-title')?.textContent === 'Ordinary extension'");
+    await check("standalone local files support removal without npm update or invented toggle", "!document.querySelector('.config-detail [role=switch]') && [...document.querySelectorAll('.config-detail button')].some(item => item.textContent.trim() === 'Remove') && ![...document.querySelectorAll('.config-detail button')].some(item => item.textContent.trim() === 'Update')");
+    await check("catalog never requests dedicated local or options endpoints", "!window.__fixture.calls.some(call => /\\/api\\/plugins\\/(local|options)(?:\\?|$)/.test(call.url))");
+    await shot("plugins-ordinary-extension");
+    await act("window.__fixture.confirmRemoval = true"); await click('Remove');
+    await wait("!Array.from(document.querySelectorAll('.config-sidebar-item')).some(item => item.textContent.includes('Ordinary extension'))");
+    await check("standalone removal sends real path action", "window.__fixture.calls.some(call => call.body?.action === 'remove-extension' && call.body.source === 'C:/fixture/local-plugins/responses/extension.ts')");
+    win.setContentSize(1000, 720); await pause();
+    await act("window.__fixture.includeOfficial = true; window.showCatalog('plugins')");
+    await wait("[...document.querySelectorAll('.config-sidebar-item')].some(item => item.textContent.includes('Future official'))");
+    await act("[...document.querySelectorAll('.config-sidebar-item')].find(item => item.textContent.includes('Future official')).click()");
+    await wait("document.querySelector('.config-detail-title')?.textContent === 'Future official'");
+    await check("manifest supplied new official item needs no UI code", "[...document.querySelectorAll('[data-plugin-kind]')].map(item => item.dataset.pluginKind).join(',') === 'official,local,npm'");
+    await check("official detail exposes switch but no update or remove", "!!document.querySelector('.config-detail [role=switch]') && ![...document.querySelectorAll('.config-detail button')].some(button => ['Remove','Update','Check'].includes(button.textContent.trim()))");
+    await check("official selection hides footer update controls", "![...document.querySelectorAll('.config-footer button')].some(item => ['Update','Check updates'].includes(item.textContent.trim()))");
+    await act("document.querySelector('.config-detail [role=switch]').click()");
+    await wait("document.querySelector('.config-detail [role=switch]').getAttribute('aria-checked') === 'false'");
+    await check("official toggle retains builtin identity", "window.__fixture.calls.some(call => call.body?.action === 'disable' && call.body.source === 'builtin:future-official')");
+    await geometry("three category official wide layout has no horizontal overflow");
+    await shot("plugins-official-three-groups");
+    win.setContentSize(420, 720); await pause();
+    await geometry("three category official narrow layout has no horizontal overflow");
+    await shot("plugins-official-narrow");
+    await act("window.__fixture.additionalPackages = false; window.__fixture.runtimeErrors = []; window.__fixture.trusted = false; window.showCatalog('plugins')");
     await wait("document.querySelector('.config-trust-notice') !== null");
     await click('Add plugin');
     await check("untrusted project plugin installs remain disabled", "[...document.querySelectorAll('.catalog-segmented button')].find(button => button.textContent === 'project').disabled");

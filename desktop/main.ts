@@ -260,10 +260,6 @@ class BackendHost {
       env: {
         ...process.env,
         ELECTRON_RUN_AS_NODE: "1",
-        // pi-web's update banner asks npm about the @agegr/pi-web package. That
-        // package is not what is running here, so the check is switched off
-        // with pi-web's own flag (no code change to the ported UI).
-        PI_WEB_SKIP_VERSION_CHECK: "1",
       },
       execPath: process.execPath,
       cwd: app.getPath("home"),
@@ -888,7 +884,7 @@ async function runSmokeChecks(window: BrowserWindow): Promise<void> {
         { type: "toolCall", id: "smoke-main-read", name: "read", arguments: { path: subagentFixture.ordinaryTool } },
       ] } },
     { type: "custom", id: "smoke-native-origin", parentId: "smoke-controls", timestamp,
-      customType: "pi-web:subagent-display", data: { version: 1, assistantEntryId: "smoke-controls", toolCallId: "smoke-native-agent", toolName: "Agent" } },
+      customType: "pi-desktop:subagent-display", data: { version: 1, assistantEntryId: "smoke-controls", toolCallId: "smoke-native-agent", toolName: "Agent" } },
     { type: "message", id: "smoke-legacy-result", parentId: "smoke-native-origin", timestamp,
       message: { role: "toolResult", toolCallId: "smoke-legacy-agent", toolName: "Agent", timestamp: Date.now(),
         content: [{ type: "text", text: subagentFixture.legacyControl }], isError: false,
@@ -906,7 +902,7 @@ async function runSmokeChecks(window: BrowserWindow): Promise<void> {
   ];
   const childFixture = [
     { type: "session", version: 3, id: childId, timestamp, cwd: scenarioWorkspace(), parentSession: fixtureFile },
-    { type: "custom", id: "smoke-child-meta", parentId: null, timestamp, customType: "pi-web:subagent",
+    { type: "custom", id: "smoke-child-meta", parentId: null, timestamp, customType: "pi-desktop:subagent",
       data: { version: 1, parentSessionId: fixtureId, parentSessionPath: fixtureFile, parentToolCallId: "smoke-legacy-agent",
         profile: "work", description: subagentFixture.description, task: subagentFixture.childTitle,
         runInBackground: true, createdAt: timestamp,
@@ -921,7 +917,7 @@ async function runSmokeChecks(window: BrowserWindow): Promise<void> {
         { type: "toolCall", id: "smoke-child-read", name: "read", arguments: { path: subagentFixture.childTool } },
       ] } },
     { type: "custom", id: "smoke-child-origin", parentId: "smoke-child-process", timestamp,
-      customType: "pi-web:subagent-display", data: { version: 1, assistantEntryId: "smoke-child-process", toolCallId: "smoke-child-agent", toolName: "Agent" } },
+      customType: "pi-desktop:subagent-display", data: { version: 1, assistantEntryId: "smoke-child-process", toolCallId: "smoke-child-agent", toolName: "Agent" } },
     { type: "message", id: "smoke-child-control-result", parentId: "smoke-child-origin", timestamp,
       message: { role: "toolResult", toolCallId: "smoke-child-agent", toolName: "Agent", timestamp: Date.now(),
         content: [{ type: "text", text: subagentFixture.childControlResult }], isError: false, details: { kind: "pi-subagents" } } },
@@ -933,7 +929,7 @@ async function runSmokeChecks(window: BrowserWindow): Promise<void> {
     { type: "message", id: "smoke-child-answer", parentId: "smoke-child-notification", timestamp,
       message: { ...assistantFields, role: "assistant", content: [{ type: "text", text: subagentFixture.childAnswer }] } },
     { type: "custom", id: "smoke-child-completed", parentId: "smoke-child-answer", timestamp,
-      customType: "pi-web:subagent-result", data: { version: 1, status: "completed", completedAt: timestamp, result: subagentFixture.childAnswer } },
+      customType: "pi-desktop:subagent-result", data: { version: 1, status: "completed", completedAt: timestamp, result: subagentFixture.childAnswer } },
   ];
   try {
     mkdirSync(fixtureDir, { recursive: true });

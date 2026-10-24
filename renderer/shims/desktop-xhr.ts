@@ -1,6 +1,6 @@
 /**
  * Minimal XMLHttpRequest, only for the one upload path in FileExplorer.tsx that
- * needs upload progress. Everything else in pi-web uses fetch.
+ * needs upload progress. Everything else in pi-desktop uses fetch.
  */
 import { bridgeRequest } from "./desktop-http";
 

@@ -1,21 +1,6 @@
 /** Renderer-safe MCP contracts. Never include resolved credentials or tool results. */
 export type McpScope = "global" | "project";
 export type McpExposure = "codemode" | "deferred" | "direct" | "hidden";
-export const MCP_REDACTED = "__PI_DESKTOP_REDACTED__";
-export interface McpConfigEntry {
-  name: string;
-  config: Record<string, unknown>;
-  overrideOnly: boolean;
-}
-export interface McpConfigView {
-  scope: McpScope;
-  path: string;
-  revision: string;
-  exists: boolean;
-  editable: boolean;
-  error?: string;
-  servers: McpConfigEntry[];
-}
 export interface McpServerState {
   name: string;
   source: string;
@@ -37,11 +22,26 @@ export interface McpRuntimeSnapshot {
   errors: string[];
   autoEnableCodemode: boolean;
 }
+export const MCP_REDACTED = "__PI_DESKTOP_REDACTED__";
+export interface McpConfigEntry {
+  name: string;
+  config: Record<string, unknown>;
+  overrideOnly: boolean;
+}
+export interface McpConfigView {
+  scope: McpScope;
+  path: string;
+  revision: string;
+  exists: boolean;
+  editable: boolean;
+  error?: string;
+  servers: McpConfigEntry[];
+}
 export interface McpSessionView {
   id: string;
   runtimeActive: boolean;
   busy: boolean;
-  provider: "builtin" | "external" | "disabled" | "unloaded";
+  provider: "plugin" | "external" | "disabled" | "unloaded";
   providerPath?: string;
   generation: number;
   appliedRevision: string | null;

@@ -6,7 +6,7 @@ import test, { after, afterEach } from "node:test";
 import { createJiti } from "jiti";
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
-const testAgentDir = await mkdtemp(join(tmpdir(), "pi-web-subagent-route-global-"));
+const testAgentDir = await mkdtemp(join(tmpdir(), "pi-desktop-subagent-route-global-"));
 process.env.PI_CODING_AGENT_DIR = testAgentDir;
 
 const jiti = createJiti(import.meta.url, {
@@ -17,11 +17,11 @@ const jiti = createJiti(import.meta.url, {
 });
 const { GET, PUT, PATCH, DELETE } = await jiti.import("./route.ts");
 const { allowFileRoot } = await jiti.import("../../../../lib/file-access.ts");
-const { loadCustomAgents } = await jiti.import("../../../../builtin/pi-subagents/src/custom-agents.ts");
-const { builtinDeletionPath } = await jiti.import("../../../../builtin/pi-subagents/src/builtin-agents.ts");
+const { loadCustomAgents } = await jiti.import("../../../../lib/subagent-core/custom-agents.ts");
+const { builtinDeletionPath } = await jiti.import("../../../../lib/subagent-core/builtin-agents.ts");
 const { resolveSubagentProfile } = await jiti.import("../../../../lib/subagents.ts");
-const { buildAgentRegistry } = await jiti.import("../../../../builtin/pi-subagents/src/agent-types.ts");
-const { loadBuiltinAgents } = await jiti.import("../../../../builtin/pi-subagents/src/builtin-agents.ts");
+const { buildAgentRegistry } = await jiti.import("../../../../lib/subagent-core/agent-types.ts");
+const { loadBuiltinAgents } = await jiti.import("../../../../lib/subagent-core/builtin-agents.ts");
 
 after(async () => {
   if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -59,7 +59,7 @@ function jsonRequest(method, body) {
 }
 
 test("profiles route creates, lists, and deletes a project profile", async (t) => {
-  const cwd = await mkdtemp(join(tmpdir(), "pi-web-subagent-route-"));
+  const cwd = await mkdtemp(join(tmpdir(), "pi-desktop-subagent-route-"));
   allowFileRoot(cwd);
   t.after(() => rm(cwd, { recursive: true, force: true }));
 
@@ -93,7 +93,7 @@ test("profiles route creates, lists, and deletes a project profile", async (t) =
 });
 
 test("profiles route keeps same-name global and project profiles independently editable", async (t) => {
-  const cwd = await mkdtemp(join(tmpdir(), "pi-web-subagent-route-"));
+  const cwd = await mkdtemp(join(tmpdir(), "pi-desktop-subagent-route-"));
   allowFileRoot(cwd);
   t.after(() => rm(cwd, { recursive: true, force: true }));
 
@@ -257,7 +257,7 @@ test("all five built-in agents use writable CRUD files with native precedence in
 });
 
 test("profiles route rejects missing paths, malformed profiles, and unsafe names", async (t) => {
-  const cwd = await mkdtemp(join(tmpdir(), "pi-web-subagent-route-"));
+  const cwd = await mkdtemp(join(tmpdir(), "pi-desktop-subagent-route-"));
   allowFileRoot(cwd);
   t.after(() => rm(cwd, { recursive: true, force: true }));
 

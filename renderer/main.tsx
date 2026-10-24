@@ -1,9 +1,8 @@
 /**
  * Desktop renderer entry.
  *
- * The UI itself is pi-web's, unmodified: the shims below only replace the
- * browser↔server plumbing (fetch, EventSource, XMLHttpRequest, next/navigation)
- * with the Electron IPC bridge.
+ * The shims connect the pi-desktop UI APIs (fetch, EventSource,
+ * XMLHttpRequest, next/navigation) to the Electron IPC bridge.
  */
 import { StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
@@ -72,8 +71,8 @@ async function startRenderer(): Promise<void> {
     <StrictMode>
       <Suspense fallback={null}>
         {/*
-          The bar sits above the ported UI, which itself is untouched. #root is
-          full height, so the column has to hand it the rest of the space.
+          The recovery bar shares the full-height root with the application.
+          Let the content column use the remaining space.
         */}
         <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
           <BackendRecoveryBar />

@@ -13,7 +13,7 @@ const builtins = new Set(builtinModules.flatMap(name => [name, `node:${name}`]))
  */
 export async function buildSubagentFactory({
   outfile,
-  entryPoint = resolve(root, "builtin/pi-subagents/src/index.ts"),
+  entryPoint = resolve(root, "builtin/pi-subagents/plugin/src/index.ts"),
   sdkImportSpecifier = name => name,
 } = {}) {
   if (!outfile) throw new Error("Subagent factory outfile is required");
@@ -28,13 +28,13 @@ export async function buildSubagentFactory({
     write: false,
     splitting: false,
     metafile: true,
-    external: ["@earendil-works/*"],
+    external: ["@earendil-works/*", "typebox", "typebox/*"],
     define: { "import.meta.url": "__piSubagentModuleUrl" },
     logLevel: "silent",
   });
   const externals = [...new Set(Object.values(result.metafile.outputs)
     .flatMap(output => output.imports.filter(item => item.external).map(item => item.path)))].sort();
-  const sdk = externals.filter(name => name.startsWith("@earendil-works/"));
+  const sdk = externals.filter(name => name.startsWith("@earendil-works/") || name === "typebox" || name.startsWith("typebox/"));
   for (const name of externals) {
     if (!sdk.includes(name) && !builtins.has(name)) throw new Error(`Unexpected subagent external: ${name}`);
   }

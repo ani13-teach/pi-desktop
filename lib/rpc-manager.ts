@@ -5,9 +5,9 @@ import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@e
 import { randomUUID } from "crypto";
 import { existsSync, realpathSync, writeFileSync } from "fs";
 import { resolve } from "path";
-import { createDesktopSessionExtensions, applyDesktopSessionExtensionPolicy, createAgentExtensionPolicy } from "./desktop-session-extensions";
-import { createToolScopeGuard, installExtensionToolScope, isToolInSessionScope, parseExtSelectors, parseExtensionsSpec } from "../builtin/pi-subagents/src/resource-policy";
-import { BUILTIN_TOOL_NAMES } from "../builtin/pi-subagents/src/agent-types";
+import { applyDesktopSessionExtensionPolicy, createAgentExtensionPolicy } from "./desktop-session-extensions";
+import { createToolScopeGuard, installExtensionToolScope, isToolInSessionScope, parseExtSelectors, parseExtensionsSpec } from "./subagent-core/resource-policy";
+import { BUILTIN_TOOL_NAMES } from "./subagent-core/agent-types";
 import { validateAgentImages } from "./image-attachments";
 import { invalidateModelsCache } from "./models-cache";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
@@ -34,6 +34,7 @@ import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCust
 import { nativeSubagentToolNames, SUBAGENT_DISPLAY_META_TYPE } from "./subagent-display";
 import {
   createSubagentExtension,
+  registerSubagentPluginHost,
   filteredSubagentLoaderOptions,
   getNativeSubagentRun,
   steerNativeSubagent,
@@ -140,7 +141,7 @@ const IDLE_RESET_EVENT_TYPES = new Set([
 const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
- * Resolves the PI_WEB_IDLE_TIMEOUT_MS environment variable into a session idle
+ * Resolves the PI_DESKTOP_IDLE_TIMEOUT_MS environment variable into a session idle
  * timeout in milliseconds. An unset/blank value returns the 10-minute default,
  * `0` disables idle shutdown, and positive values up to Node's timer limit
  * (2147483647 ms) are used as-is. Invalid or out-of-range values fall back to
@@ -148,12 +149,12 @@ const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
  * @param rawValue Value to parse; defaults to the environment variable.
  */
 export function resolveSessionIdleTimeoutMs(
-  rawValue: string | undefined = process.env.PI_WEB_IDLE_TIMEOUT_MS,
+  rawValue: string | undefined = process.env.PI_DESKTOP_IDLE_TIMEOUT_MS,
 ): number {
   if (rawValue !== undefined && rawValue.trim() !== "") {
     const parsed = Number(rawValue);
     if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 2_147_483_647) return parsed;
-    console.warn(`[pi-web] invalid PI_WEB_IDLE_TIMEOUT_MS "${rawValue}", falling back to 10 minutes`);
+    console.warn(`[pi-desktop] invalid PI_DESKTOP_IDLE_TIMEOUT_MS "${rawValue}", falling back to 10 minutes`);
   }
   return DEFAULT_SESSION_IDLE_TIMEOUT_MS;
 }
@@ -377,13 +378,13 @@ export class AgentSessionWrapper {
     try {
       this.onAgentRunComplete?.(this.sessionId);
     } catch (error) {
-      console.error("[pi-web] completion listener failed:", error instanceof Error ? error.message : error);
+      console.error("[pi-desktop] completion listener failed:", error instanceof Error ? error.message : error);
     }
   }
 
   beginExtensionBinding(): void {
     void this.ensureExtensionsBound().catch((err) => {
-      console.error("[pi-web] failed to dispatch session_start to extensions:", err instanceof Error ? err.message : err);
+      console.error("[pi-desktop] failed to dispatch session_start to extensions:", err instanceof Error ? err.message : err);
     });
   }
 
@@ -434,7 +435,7 @@ export class AgentSessionWrapper {
             id: randomUUID(),
             method: "notify",
             notifyType: "warning",
-            message: "Extension requested shutdown, but shutdown is not supported in Pi Web.",
+            message: "Extension requested shutdown, but shutdown is not supported in pi-desktop.",
           } as ExtensionUiRequest as AgentEvent),
           onError: (error) => this.emit({
             type: "extension_error",
@@ -450,7 +451,7 @@ export class AgentSessionWrapper {
       if (!this._alive) throw new Error("Session is closing");
       this.extensionsBound = true;
       this.ensureMcpConfigWatcher();
-      console.log(`[pi-web] session_start dispatched to extensions for session ${this.inner.sessionId}`);
+      console.log(`[pi-desktop] session_start dispatched to extensions for session ${this.inner.sessionId}`);
     })().catch((err) => {
       if (this._alive) this.extensionBindingError = err;
       throw err;
@@ -533,7 +534,7 @@ export class AgentSessionWrapper {
         listener(event);
       } catch (error) {
         console.error(
-          `[pi-web] failed to deliver ${event.type} event:`,
+          `[pi-desktop] failed to deliver ${event.type} event:`,
           error instanceof Error ? error.message : error,
         );
       }
@@ -565,7 +566,7 @@ export class AgentSessionWrapper {
         return;
       }
       void this.shutdown().catch((error) => {
-        console.error("[pi-web] failed to shut down idle session:", error instanceof Error ? error.message : error);
+        console.error("[pi-desktop] failed to shut down idle session:", error instanceof Error ? error.message : error);
       });
     }, SESSION_IDLE_TIMEOUT_MS);
   }
@@ -646,7 +647,7 @@ export class AgentSessionWrapper {
       await this.shutdown();
     } catch (error) {
       console.error(
-        `[pi-web] ${replacement} succeeded, but source session shutdown failed:`,
+        `[pi-desktop] ${replacement} succeeded, but source session shutdown failed:`,
         error instanceof Error ? error.message : error,
       );
     }
@@ -773,7 +774,7 @@ export class AgentSessionWrapper {
             }
           }).catch((error) => {
             console.error(
-              "[pi-web] prompt completion handler failed:",
+              "[pi-desktop] prompt completion handler failed:",
               error instanceof Error ? error.message : error,
             );
           });
@@ -799,6 +800,7 @@ export class AgentSessionWrapper {
       case "get_state": {
         const model = this.inner.model;
         const contextUsage = this.inner.getContextUsage();
+        const extensions = this.inner.resourceLoader.getExtensions?.();
         return {
           sessionId: this.inner.sessionId,
           sessionFile: this.inner.sessionFile ?? "",
@@ -820,6 +822,10 @@ export class AgentSessionWrapper {
             : null,
           systemPrompt: this.exactSystemPrompt?.() ?? this.inner.agent.state?.systemPrompt ?? "",
           thinkingLevel: this.inner.agent.state?.thinkingLevel ?? "off",
+          extensionRuntime: extensions ? {
+            loaded: extensions.extensions.map(extension => ({ path: extension.path, resolvedPath: extension.resolvedPath })),
+            errors: extensions.errors.map(error => ({ path: error.path, error: error.error })),
+          } : undefined,
           extensionStatuses: this.getExtensionStatuses(),
           extensionWidgets: this.getExtensionWidgets(),
         };
@@ -1187,7 +1193,7 @@ export class AgentSessionWrapper {
     ))()
       .catch((error) => {
         console.error(
-          "[pi-web] session_shutdown before dispose failed:",
+          "[pi-desktop] session_shutdown before dispose failed:",
           error instanceof Error ? error.message : error,
         );
       })
@@ -1204,7 +1210,7 @@ export class AgentSessionWrapper {
           await this.boundedSubagentShutdown(this.waitForExtensionsBound());
         } catch (error) {
           console.error(
-            "[pi-web] extension binding failed before session shutdown:",
+            "[pi-desktop] extension binding failed before session shutdown:",
             error instanceof Error ? error.message : error,
           );
         }
@@ -1750,7 +1756,7 @@ export class AgentSessionWrapper {
       get theme() { return PLAIN_TEXT_THEME; },
       getAllThemes: () => [],
       getTheme: () => undefined,
-      setTheme: () => ({ success: false, error: "Theme switching is not supported in Pi Web extension UI yet" }),
+      setTheme: () => ({ success: false, error: "Theme switching is not supported in pi-desktop extension UI yet" }),
       getToolsExpanded: () => false,
       setToolsExpanded: () => {},
     };
@@ -1802,8 +1808,7 @@ export class AgentSessionWrapper {
       }
     }
     const command = this.inner.extensionRunner.getRegisteredCommands().find(item => item.invocationName === "mcp");
-    const explicitlyDisabled = this.inner.settingsManager.getSettings().extensions?.includes("-builtin:mcp");
-    const provider = runtime ? "builtin" : command ? "external" : this.chatOnly || explicitlyDisabled ? "disabled" : "unloaded";
+    const provider = runtime ? "plugin" : command ? "external" : this.chatOnly ? "disabled" : "unloaded";
     const roots = getMcpSettingsRoots(this.configurationRoot, this.inner.settingsManager);
     // Trust changes outside this session make it pending too; do not apply them here.
     const trusted = getProjectTrustStatus(roots.cwd, roots.agentDir).trusted;
@@ -2287,7 +2292,7 @@ export async function startRpcSession(
       // Otherwise DO NOT pass a builtin-only allow-list: passing CODING_TOOL_NAMES
       // set allowedToolNames to coding builtins only, which filtered every
       // extension/package-provided tool (e.g. subagents, web access) out of the
-      // tool registry — so they were unavailable in Pi Web sessions even though the
+      // tool registry — so they were unavailable in pi-desktop sessions even though the
       // `pi` CLI keeps them. Leaving the allow-list unset lets the SDK register all
       // tools (and activate extension tools); we narrow the ACTIVE set below.
       toolsOption = selectedToolNames.length === 0 ? [] : undefined;
@@ -2305,11 +2310,18 @@ export async function startRpcSession(
         ? undefined
         : projectTrustReloadOptions(configCwd, agentDir);
     const settingsManager = SettingsManager.create(configCwd, agentDir);
+    const eventBus = createEventBus();
+    eventBus.on("pi-desktop:session-context", data => {
+      if (data && typeof data === "object") Object.assign(data, { cwd: sessionCwd });
+    });
+    if (!chatOnly || (policy && policy.allowedSubagents !== false && policy.depth < policy.maxSubagentDepth)) {
+      registerSubagentPluginHost(eventBus, sessionCwd, SUBAGENT_HOST_DEPENDENCIES, policy);
+    }
     const resourceLoaderOptions: ConstructorParameters<typeof FilteredResourceLoader>[0] = {
         cwd: configCwd,
         agentDir,
         settingsManager,
-        eventBus: createEventBus(),
+        eventBus,
         ...(subagentResources
         ? {
             noExtensions: !subagentResources.loadExtensions,
@@ -2325,7 +2337,6 @@ export async function startRpcSession(
               : {}),
             appendSystemPrompt: subagentResources.appendSystemPrompt,
             extensionFactories: [
-              ...createDesktopSessionExtensions(sessionCwd, settingsManager, subagentResources.loadExtensions),
               ...(toolScopeGuard ? [toolScopeGuard.extension] : []),
               ...(policy && policy.allowedSubagents !== false && policy.depth < policy.maxSubagentDepth
                 ? [createSubagentExtension(sessionCwd, SUBAGENT_HOST_DEPENDENCIES, policy)] : []),
@@ -2339,7 +2350,6 @@ export async function startRpcSession(
           ? CHAT_ONLY_RESOURCE_LOADER_OPTIONS
         : {
             extensionFactories: [
-              ...createDesktopSessionExtensions(sessionCwd, settingsManager),
               createSubagentExtension(sessionCwd, SUBAGENT_HOST_DEPENDENCIES),
             ],
             extensionsOverride: (base) => applyDesktopSessionExtensionPolicy(base),
@@ -2428,7 +2438,7 @@ export async function startRpcSession(
 
     // If specific tool names were requested (non-empty), set the active tools to the
     // requested builtin coding tools PLUS all extension/package tools, so installed
-    // extensions stay usable in Pi Web just like in the `pi` CLI.
+    // extensions stay usable in pi-desktop just like in the `pi` CLI.
     if (!subagentResources && !chatOnly) {
       inner.setActiveToolsByName(withExtensionTools(inner, selectedToolNames ?? inner.getActiveToolNames()));
     }
@@ -2447,7 +2457,7 @@ export async function startRpcSession(
       chatOnly,
       onAgentRunComplete: (completedSessionId) => {
         void notifySessionComplete(completedSessionId).catch((error) => {
-          console.error("[pi-web] failed to send completion push:", error instanceof Error ? error.message : error);
+          console.error("[pi-desktop] failed to send completion push:", error instanceof Error ? error.message : error);
         });
       },
       onExtensionBindingComplete: policy && toolScopeGuard ? () => {

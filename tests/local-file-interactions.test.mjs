@@ -47,7 +47,7 @@ const path = "C:/Users/WJZN/Desktop/Pi Desktop 添加 GPT-6.1 Sol 模型教程.m
 const href = "C:/Users/WJZN/Desktop/Pi%20Desktop%20添加%20GPT-6.1%20Sol%20模型教程.md";
 
 function links(onOpenFile, ...destinations) {
-  const tree = MarkdownBody({ children: "", cwd: "C:/Users/WJZN/pi-desktop/pi-web", onOpenFile });
+  const tree = MarkdownBody({ children: "", cwd: "C:/Projects/pi-desktop", onOpenFile });
   const markdown = tree.props.children;
   return destinations.map((destination) => markdown.props.components.a({
     href: markdown.props.urlTransform(destination), children: "tutorial",

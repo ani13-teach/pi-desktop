@@ -5,7 +5,7 @@
  * Everything crosses process boundaries as plain JSON. There is intentionally
  * no HTTP server, no listening port and no SSE endpoint: the renderer sends
  * HTTP-shaped requests through Electron IPC, the backend runs the original
- * pi-web route handler, and streaming responses are pulled chunk by chunk.
+ * pi-desktop route handler, and streaming responses are pulled chunk by chunk.
  */
 
 import type { BackupBridge } from "./backup";

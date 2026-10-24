@@ -161,7 +161,7 @@ test("renders subagents as standard tool calls with only an extra session button
     toolCallId: block.toolCallId,
     content: [{ type: "text", text: "Parser is in lib/parser.ts" }],
     details: {
-      kind: "pi-web-subagent",
+      kind: "pi-desktop-subagent",
       sessionId: "child-session",
       profile: "Explore",
       description: "Find parser",

@@ -1,7 +1,7 @@
 /**
  * The single place where renderer code talks to the backend.
  *
- * pi-web's components were written against `fetch("/api/…")` and `EventSource`.
+ * pi-desktop's components were written against `fetch("/api/…")` and `EventSource`.
  * Instead of rewriting 87 call sites, those two globals are re-pointed here, so
  * the original components keep working while the transport underneath becomes
  * Electron IPC with no HTTP listener anywhere.
@@ -32,7 +32,7 @@ const BROWSER_ONLY_HEADERS = new Set([
 ]);
 
 export function bridge(): DesktopBridge {
-  // pi-web declares its own narrow `window.piDesktop` shape (SessionSidebar.tsx),
+  // pi-desktop declares its own narrow `window.piDesktop` shape (SessionSidebar.tsx),
   // so the full bridge is reached through a cast.
   const api = (window as { piDesktop?: unknown }).piDesktop as DesktopBridge | undefined;
   if (!api) throw new Error("the desktop bridge is not available");
@@ -246,7 +246,7 @@ function responseBody(
 }
 
 /**
- * One request through the ported pi-web router.
+ * One request through the ported pi-desktop router.
  *
  * Response bodies with a streaming content type (server-sent events, and the
  * file watcher) come back as a live stream: the backend only reads a chunk when

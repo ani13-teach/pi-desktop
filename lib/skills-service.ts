@@ -5,7 +5,8 @@ import { getProjectTrustStatus, projectTrustReloadOptions } from "@/lib/project-
 
 export async function loadSkillsWithInstallInfo(cwd: string): Promise<SkillsResponse> {
   const agentDir = getAgentDir();
-  const loader = new DefaultResourceLoader({ cwd, agentDir });
+  const loader = new DefaultResourceLoader({ cwd, agentDir, noExtensions: true,
+    noPromptTemplates: true, noThemes: true, noContextFiles: true });
   await loader.reload(projectTrustReloadOptions(cwd, agentDir));
   const { skills, diagnostics } = loader.getSkills();
   return {

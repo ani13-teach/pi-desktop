@@ -89,7 +89,7 @@
   - `src/monitor.ts`、`monitor-lifecycle.ts`：只有合法 `/usage` 触发扫描，其他命令/面板只提示；无自动扫描或后台刷新 timer，关闭后不发布迟到 UI。
   - `src/monitor-store.ts`：同一 store single-flight、失败可重试、统计时刻固定。
   - `src/session-history.ts`：先 stat 筛 mtime，单次解析完整候选记录，保持完整候选缓存，归属/父子/分叉去重后按消息 `[since,until)` 过滤。
-- 桌面目录：`C:/Users/WJZN/pi-desktop/pi-web`。
+- 桌面目录：pi-desktop 项目源码目录。
   - agent/events/state routes、`hooks/useAgentSession.ts`、event connection/stream、`lib/rpc-manager.ts`：历史休眠访问不初始化，显式准备有总截止；SSE 观察者不保温，实际任务仍受保护。
   - `scripts/build-subagent-factory.mjs`、build-desktop、`lib/subagent-extension.ts`、builtin 子代理 index/manager：稳定 ESM URL，共享代码但完整可变模块图实例隔离，结束后释放注册/监听/timer/子会话；排队 signal 不再累积。
   - 新的 callback/deadline/queue 行为测试与 `tests/resource-lifecycle-ipc.mjs`、`tests/resource-lifecycle-window.mjs` 覆盖故障和实际构建产物。

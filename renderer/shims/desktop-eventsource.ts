@@ -1,7 +1,7 @@
 /**
  * EventSource on top of IPC.
  *
- * pi-web's live views (agent events, terminal output, file watching, login
+ * pi-desktop's live views (agent events, terminal output, file watching, login
  * flows) all use EventSource. This implementation speaks the same wire format
  * — `data:` frames, optional `event:` names, comment heartbeats — so those
  * components stay untouched.

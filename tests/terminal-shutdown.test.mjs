@@ -9,7 +9,7 @@ function fixture(platform) {
   const record={pty:{kill:signal=>{if(platform==='win32'&&signal)throw new Error('Signals not supported on windows.');signals.push(signal);}},exited:false,cleanupTimer:null,listeners:new Set()};
   const map=new Map([['terminal',record]]);
   const context={require:createRequire(import.meta.url),module:{exports:{}},exports:{},process:{platform,env:{},once(){}},
-    __piWebTerminals:map,setTimeout:callback=>{timers.push(callback);return {unref(){}};},clearTimeout(){}};
+    __piDesktopTerminals:map,setTimeout:callback=>{timers.push(callback);return {unref(){}};},clearTimeout(){}};
   vm.runInNewContext(outputFiles[0].text,context);
   return {kill:context.module.exports.killTerminal,map,signals,timers};
 }

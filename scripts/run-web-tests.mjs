@@ -1,10 +1,8 @@
 /**
- * Runs the vendored pi-web test suite inside this project.
+ * Runs the pi-desktop UI and business-logic tests.
  *
- * The selected upstream suite includes source-shape checks and logic tests.
- * Nine files depend on web entry points absent from this build. Some also
+ * Eight files depend on entry points absent from this build. Some also
  * contain shared settings checks, so skipping them loses that coverage too.
- * They remain unchanged on disk to preserve byte-for-byte upstream parity.
  */
 import { spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
@@ -16,7 +14,6 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const SKIP = [
   "lib/next-config.test.mjs",
   "lib/next-config-esm.test.mjs",
-  "lib/pi-web-options.test.mjs",
   "lib/process-lifecycle.test.mjs",
   "lib/node-version.test.mjs",
   "lib/web-auth-proxy.test.mjs",
@@ -28,11 +25,10 @@ const SKIP = [
 const skip = new Set(SKIP.map((entry) => entry.replace(/\//g, "\\")));
 
 /**
- * Single upstream tests that cannot pass on this Windows host. Keeping whole files in SKIP
- * would drop far more coverage, so these are filtered by exact test name instead and the
- * vendored files stay byte-for-byte identical.
+ * Individual tests that cannot pass on this Windows host are filtered by exact
+ * name, avoiding the loss of coverage from excluding their entire files.
  *
- * Names are matched verbatim: if upstream renames one, the filter simply stops applying and
+ * Names are matched verbatim: if a test is renamed, the filter stops applying and
  * the failure shows up again rather than the pattern silently swallowing another test.
  */
 const SKIP_TESTS = [
@@ -46,7 +42,7 @@ const SKIP_TESTS = [
   },
   {
     name: "direct bash updates the platform PATH key",
-    reason: "upstream test builds the expected PATH with the host's path.delimiter while simulating platform: 'linux'; the implementation correctly uses ':' for that platform, so the expectation only holds on POSIX hosts.",
+    reason: "test builds the expected PATH with the host's path.delimiter while simulating platform: 'linux'; the implementation correctly uses ':' for that platform, so the expectation only holds on POSIX hosts.",
   },
   {
     name: "native PTY starts after install and repeated creation reuses the same workspace process",
@@ -75,10 +71,10 @@ function collect(dir) {
 }
 
 const files = [...collect("lib"), ...collect("components"), ...collect("hooks")].sort();
-console.log(`running ${files.length} upstream test files (${SKIP.length} files excluded; includes mixed web/shared tests)`);
+console.log(`running ${files.length} test files (${SKIP.length} files excluded; includes mixed web/shared tests)`);
 console.log("app/api tests are not collected: their direct Next imports need a separate test adapter.");
 if (SKIP_TESTS.length > 0) {
-  console.log(`filtering ${SKIP_TESTS.length} upstream tests that cannot pass on this host (see SKIP_TESTS for the reason each one is environment-bound)`);
+  console.log(`filtering ${SKIP_TESTS.length} tests that cannot pass on this host (see SKIP_TESTS for the reason each one is environment-bound)`);
 }
 if (process.argv.includes("--list")) {
   console.log(files.join("\n"));

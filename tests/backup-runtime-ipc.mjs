@@ -39,7 +39,7 @@ await writeFile(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: {
 } }));
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|CLIENT_KEY|NPM_CONFIG_USERCONFIG|^(?:PI_|XDG_|OPENAI|ANTHROPIC|GOOGLE|GEMINI|AWS_|AZURE_|GCP_|CLOUDSDK_|VERTEX_))/i.test(key)) delete env[key];
-Object.assign(env, { HOME: sandbox, USERPROFILE: sandbox, APPDATA: join(sandbox, "roaming"), LOCALAPPDATA: join(sandbox, "local"), PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_TELEMETRY: "0", PI_WEB_IDLE_TIMEOUT_MS: "0" });
+Object.assign(env, { HOME: sandbox, USERPROFILE: sandbox, APPDATA: join(sandbox, "roaming"), LOCALAPPDATA: join(sandbox, "local"), PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_TELEMETRY: "0", PI_DESKTOP_IDLE_TIMEOUT_MS: "0" });
 let backend, passed = 0;
 function check(name, condition, detail) { assert.ok(condition, detail ? `${name}: ${detail}` : name); passed++; console.log("PASS " + name); }
 function startBackend() {
@@ -87,7 +87,7 @@ try {
   await build({ absWorkingDir: root, entryPoints: [join(root, "desktop/backend.ts")], outfile: join(output, "backend.mjs"), bundle: true,
     platform: "node", target: "node24", format: "esm", logLevel: "silent", external: ["electron", "node-pty", "@earendil-works/*"],
     alias: { "next/server": join(root, "desktop/shims/next-server.ts") },
-    plugins: [{ name: "pi-web-aliases", setup(builder) { builder.onResolve({ filter: /^@\// }, async args => {
+    plugins: [{ name: "pi-desktop-aliases", setup(builder) { builder.onResolve({ filter: /^@\// }, async args => {
       const result = await builder.resolve("./" + args.path.slice(2), { resolveDir: root, kind: args.kind, importer: args.importer });
       return result.errors.length ? { errors: result.errors } : { path: result.path, sideEffects: result.sideEffects };
     }); } }], banner: { js: 'import { createRequire as __fixtureRequire } from "node:module"; globalThis.require = __fixtureRequire(import.meta.url);' } });

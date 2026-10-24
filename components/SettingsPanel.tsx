@@ -217,7 +217,10 @@ export function SettingsPanel({ cwd, sessionId, initialSection, onClose, onSessi
           {sectionHost("models", <ModelsConfig embedded onClose={closeSettings} />)}
           {cwd && sectionHost("skills", <SkillsConfig embedded key={cwd} cwd={cwd} onClose={closeSettings} />)}
           {cwd && sectionHost("agents", <AgentsConfig embedded key={cwd} cwd={cwd} sessionId={sessionId} onClose={closeSettings} onReloaded={onSessionReloaded} />)}
-          {cwd && sectionHost("plugins", <PluginsConfig embedded key={cwd} cwd={cwd} sessionId={sessionId} onClose={closeSettings} onReloaded={onSessionReloaded} />)}
+          {cwd && sectionHost("plugins", <PluginsConfig embedded key={cwd} cwd={cwd} sessionId={sessionId} onClose={closeSettings} onReloaded={onSessionReloaded} onOpenSettings={(page) => {
+            const target = page === "subagents" ? "agents" : page === "tools" || page === "todo" ? "general" : page;
+            if (sections.some(item => item.id === target && (!item.requiresProject || cwd))) activateSection(target as SettingsSection);
+          }} />)}
           {sectionHost("mcp", <McpConfig cwd={cwd} sessionId={sessionId} onReloaded={onSessionReloaded} active={section === "mcp"} />)}
           {sectionHost("automode", <AutomodeConfig cwd={cwd} sessionId={sessionId} onReloaded={onSessionReloaded} onDirtyChange={setAutomodeDirty} onSavingChange={setAutomodeSaving} />)}
           {sectionHost("backup", <BackupSettings />)}

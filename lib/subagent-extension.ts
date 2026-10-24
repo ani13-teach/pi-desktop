@@ -1,25 +1,20 @@
-import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { getAgentDir, type AgentSession, type InlineExtension } from "@earendil-works/pi-coding-agent";
-import type { AgentManager } from "../builtin/pi-subagents/src/agent-manager";
-import type { AgentRecord } from "../builtin/pi-subagents/src/types";
-import type { AgentResourcePolicy, DesktopChildInfo, DesktopHost } from "../builtin/pi-subagents/src/desktop-host";
-import { createDesktopSessionExtensions, applyDesktopSessionExtensionPolicy } from "./desktop-session-extensions";
+import { getAgentDir, type AgentSession, type InlineExtension, type ExtensionAPI, createEventBus } from "@earendil-works/pi-coding-agent";
+import { SUBAGENT_PLUGIN_REGISTER_EVENT, SUBAGENT_PLUGIN_SELECT_EVENT, SUBAGENT_PLUGIN_QUERY_EVENT } from "./subagent-plugin-manifest";
+import type { AgentManagerPort as AgentManager, AgentRecordView as AgentRecord, AgentResourcePolicy, DesktopChildInfo, DesktopHost, SubagentExecutorModule as SubagentModule } from "./subagent-core/desktop-host";
+import { applyDesktopSessionExtensionPolicy } from "./desktop-session-extensions";
 import { projectTrustReloadOptions } from "./project-trust";
 import { filteredSubagentLoaderOptions } from "./extension-loader-options";
 import { FilteredResourceLoader } from "./filtered-resource-loader";
 export { filteredSubagentLoaderOptions, isSubagentsSource } from "./extension-loader-options";
-import { isBuiltInSubagentsEnabled } from "./subagent-settings";
 import { resolveSubagentRuntimeMaxConcurrent } from "./subagent-runtime-settings";
 import { registerSessionLivenessProvider } from "./session-liveness";
 import { readSubagentRun, SUBAGENT_META_TYPE, SUBAGENT_RESULT_TYPE, SUBAGENT_STATUS_TYPE, type SubagentRunInfo } from "./subagents";
 import type { SessionEntry } from "./types";
-import { SUBAGENT_DISPLAY_TOOLS, nativeSubagentToolNames } from "./subagent-display";
+import { SUBAGENT_DISPLAY_TOOLS, nativeSubagentToolNames, registerSubagentToolSource } from "./subagent-display";
 
 export const HOST_SUBAGENT_EXTENSION_NAME = "pi-subagents";
 export interface SubagentToolDetails {
-  kind: "pi-web-subagent" | "pi-subagents";
+  kind: "pi-desktop-subagent" | "pi-subagents";
   sessionId: string;
   agentId?: string;
   profile: string;
@@ -83,12 +78,51 @@ export function abortNativeSubagent(ref: string): void {
   if (!found || !found.activation.manager?.abort(found.record.id)) throw new Error(`Running subagent not found: ${ref}`);
 }
 
-function bundleUrl(): URL {
-  const dir = dirname(fileURLToPath(import.meta.url));
-  const candidates = [join(dir, "pi-subagents.mjs"), resolve(dir, "../dist/main/pi-subagents.mjs")];
-  const file = candidates.find(existsSync);
-  if (!file) throw new Error("Built-in pi-subagents bundle missing. Run npm run build:desktop.");
-  return pathToFileURL(file);
+/** Registered before file-based extensions load; retained by the session loader across reloads. */
+export function registerSubagentPluginHost(
+  eventBus: ReturnType<typeof createEventBus>,
+  cwd: string,
+  dependencies: SubagentHostDependencies,
+  restoredPolicy?: AgentResourcePolicy,
+): () => void {
+  let selectedPath: string | undefined;
+  let registered = false;
+  let generation = 0;
+  const releases = [
+    eventBus.on(SUBAGENT_PLUGIN_SELECT_EVENT, (data) => {
+      const selection = data as { path?: string };
+      selectedPath = selection.path;
+      registered = false;
+      generation++;
+    }),
+    eventBus.on(SUBAGENT_PLUGIN_QUERY_EVENT, (data) => {
+      const query = data as { selected: boolean; registered?: boolean };
+      query.selected = Boolean(selectedPath);
+      query.registered = registered;
+    }),
+    eventBus.on(SUBAGENT_PLUGIN_REGISTER_EVENT, (data) => {
+      const request = data as {
+        protocolVersion: number; pluginId: string; pi: ExtensionAPI; module: SubagentModule;
+        handled: boolean; ready?: Promise<void>;
+      };
+      request.handled = true;
+      if (!selectedPath) {
+        request.ready = Promise.reject(new Error("Subagent plugin is not selected for this session"));
+      } else if (request.protocolVersion !== 1 || request.pluginId !== "pi-desktop-subagents") {
+        request.ready = Promise.reject(new Error("Unsupported subagent plugin protocol"));
+      } else if (registered) {
+        request.ready = Promise.reject(new Error("A subagent execution plugin is already registered"));
+      } else {
+        registered = true;
+        const ownerGeneration = generation;
+        request.ready = activateSubagentModule(request.pi, cwd, dependencies, request.module, restoredPolicy, selectedPath,
+          () => { if (ownerGeneration === generation) registered = false; });
+      }
+      // The plugin awaits this promise; also handle malformed clients that do not.
+      void request.ready.catch(() => {});
+    }),
+  ];
+  return () => releases.splice(0).forEach(release => release());
 }
 
 export function createSubagentExtension(cwd: string, dependencies: SubagentHostDependencies, restoredPolicy?: AgentResourcePolicy): InlineExtension {
@@ -96,14 +130,31 @@ export function createSubagentExtension(cwd: string, dependencies: SubagentHostD
     name: HOST_SUBAGENT_EXTENSION_NAME,
     hidden: true,
     async factory(pi) {
-      if (!isBuiltInSubagentsEnabled()) return;
-      // Stable namespace, collectible per-activation module graph.
-      const namespace = await import(/* @vite-ignore */ bundleUrl().href);
-      const native = namespace.createSubagentModule();
+      const selection = { selected: false, registered: false };
+      pi.events.emit(SUBAGENT_PLUGIN_QUERY_EVENT, selection);
+      if (selection.selected && !selection.registered) {
+        throw new Error("Selected subagent plugin did not register; fallback is disabled");
+      }
+    },
+  };
+}
+
+async function activateSubagentModule(
+  pi: ExtensionAPI,
+  cwd: string,
+  dependencies: SubagentHostDependencies,
+  native: SubagentModule,
+  restoredPolicy?: AgentResourcePolicy,
+  pluginPath?: string,
+  releaseRegistration?: () => void,
+): Promise<void> {
       const activation: Activation = { closed: false, children: new Map() };
       activations.add(activation);
       let releaseLiveness: (() => void) | undefined;
-      const releases: (() => void)[] = [];
+      const releases: (() => void)[] = [
+        ...(pluginPath ? [registerSubagentToolSource(pluginPath)] : []),
+        ...(releaseRegistration ? [releaseRegistration] : []),
+      ];
       const gateAbort = new AbortController();
       let gateInstalled = false;
       let shutdownPromise: Promise<void> | undefined;
@@ -211,15 +262,18 @@ export function createSubagentExtension(cwd: string, dependencies: SubagentHostD
         },
         async resourceLoaderOptions(configCwd, options, effectiveCwd) {
           const policy = options.extensionsOverride;
+          const eventBus = options.eventBus ?? createEventBus();
+          eventBus.on("pi-desktop:session-context", data => {
+            if (data && typeof data === "object") Object.assign(data, { cwd: effectiveCwd ?? configCwd });
+          });
           const shared = {
             ...options,
+            eventBus,
             extensionFactories: [
-              ...createDesktopSessionExtensions(effectiveCwd ?? configCwd, options.settingsManager!, !options.noExtensions),
               ...(options.extensionFactories ?? []),
             ],
             extensionsOverride: (loaded: Parameters<typeof applyDesktopSessionExtensionPolicy>[0]) => applyDesktopSessionExtensionPolicy(loaded, policy),
           };
-          // Supply built-in providers BEFORE discovery so builtin:codemode resolves.
           return shared;
         },
         createResourceLoader(options) { return new FilteredResourceLoader(options); },
@@ -340,6 +394,4 @@ export function createSubagentExtension(cwd: string, dependencies: SubagentHostD
         catch (shutdownError) { throw new AggregateError([error, shutdownError], "Subagent activation and shutdown failed"); }
         throw error;
       }
-    },
-  };
 }

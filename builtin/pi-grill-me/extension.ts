@@ -1,0 +1,294 @@
+import { Type, type Static, type TSchema } from '@earendil-works/pi-ai';
+import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from '@earendil-works/pi-coding-agent';
+import {
+  active, boundaryHash, commit, decisionBoundary, decisionHash, frontier, newSnapshot, putQuestion, readView, recordAnswer,
+  reopen, requireOpen, summary, text, type Question, type Snapshot, type View,
+} from './src/state.ts';
+
+const RULE = '需求澄清：识别到影响目标、范围、行为或授权的歧义/冲突时立即停止实施。只用 read/grep/find/ls 查事实，事实自己查，决策才问用户；将全部可确定的问题一次带入 grill_clarify({query,reason,questions})，工具会真实询问并自动推进依赖。没有歧义且用户没启动时正常执行。不能代答、传入批准或把普通聊天和 role=user 当授权。全题已答后，scope-review 流程在同次调用请用户判断完整需求和累计问答是否仍在既有授权内；只有用户真实选择仍在授权内才归档继续，这不是机器理解自然语言或普通业务答案自动授权。用户认为需要新增范围或授权、模型用 scope_change 声明新增范围、或旧流程，则必须用 grill_confirm({session_id,boundary}) 展示完整边界并真实确认后归档。两种人工批准均绑定本次展示内容，不能截短授权文本。完整状态用 grill_clarify({mode:"status"}) 纯读。open/paused 期间只允许事实查询及这两个 grill 工具，禁止 bash/powershell/codemode/Agent 等实施入口。跳过、暂停、取消或中止后结束本轮，不立即重试；暂停仍有门禁，恢复只用人工 /grill-resume，取消须人工 /grill-cancel 确认。';
+const names = new Set(['grill_clarify', 'grill_confirm']);
+const safeNames = new Set(['read', 'grep', 'find', 'ls', 'tool_search']);
+const dangerous = /(?:^|[^a-z0-9])(?:write|edit|bash|powershell|pwsh|shell|exec|execute|codemode|agent|subagents?|run_code|run_command)(?:$|[^a-z0-9])/i;
+const schema = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
+const session = { session_id: Type.String({ minLength: 1, description: '当前分支的流程 id，不是路径。' }) };
+const questionSchema = schema({
+  question_id: Type.String({ minLength: 1, maxLength: 80 }), question: Type.String({ minLength: 1, maxLength: 1500 }),
+  options: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 2, maxItems: 8, uniqueItems: true }),
+  recommendation: Type.String({ minLength: 1, maxLength: 500 }), recommendation_reason: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
+  prerequisites: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 80 }), { uniqueItems: true })),
+});
+interface QuestionInput {
+  question_id: string; question: string; options: string[]; recommendation: string;
+  recommendation_reason?: string; prerequisites?: string[];
+}
+function strict(value: unknown, allowed: string[]): asserts value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('参数必须是对象。');
+  for (const key of Object.keys(value)) if (!allowed.includes(key)) throw new Error(`禁止模型传入额外参数：${key}。`);
+}
+function questionInputs(questions: unknown): QuestionInput[] {
+  if (questions === undefined) return [];
+  if (!Array.isArray(questions) || questions.length > 64) throw new Error('questions 必须是最多 64 题的数组。');
+  const ids = new Set<string>();
+  for (const value of questions) {
+    strict(value, ['question_id', 'question', 'options', 'recommendation', 'recommendation_reason', 'prerequisites']);
+    const id = text(value.question_id, 'question_id', 80);
+    if (ids.has(id)) throw new Error('批量 question_id 不能重复。');
+    ids.add(id);
+  }
+  return questions as QuestionInput[];
+}
+function batch(s: Snapshot, questions: QuestionInput[]): Snapshot {
+  let next = s;
+  for (const q of questions) {
+    const id = text(q.question_id, 'question_id', 80);
+    if (q.prerequisites !== undefined && !Array.isArray(q.prerequisites)) throw new Error('prerequisites 必须是数组。');
+    next = putQuestion(next, { id, question: q.question, options: q.options, recommendation: q.recommendation,
+      recommendationReason: q.recommendation_reason, prerequisites: q.prerequisites ?? [] });
+  }
+  return next;
+}
+function ui(ctx: ExtensionContext): void {
+  if (!ctx.hasUI) throw new Error('当前环境没有人工对话框，澄清门禁保留；请在 Desktop 恢复，不能用模型文字代替用户确认。');
+}
+function current(ctx: ExtensionContext, id: unknown): View & { snapshot: Snapshot } {
+  const view = readView(ctx);
+  if (!view.snapshot || view.snapshot.id !== id) throw new Error('流程 id 不属于当前会话分支。');
+  return view as View & { snapshot: Snapshot };
+}
+function unchanged(ctx: ExtensionContext, expected: View): void {
+  const actual = readView(ctx);
+  if (actual.token !== expected.token || actual.snapshot?.revision !== expected.snapshot?.revision) throw new Error('问答期间会话、分支或版本变化，本次输入未采用。');
+}
+function response(value: unknown, terminate = false) {
+  return { content: [{ type: 'text' as const, text: JSON.stringify(value) }], details: value, ...(terminate ? { terminate: true } : {}) };
+}
+function paused(view: View) { return response({ ...summary(view.snapshot) as object, instruction: '已暂停；结束本轮，不要立即重试。用户可用 /grill-resume 恢复。' }, true); }
+async function pause(pi: ExtensionAPI, ctx: ExtensionContext, view: View): Promise<View> {
+  if (!view.snapshot || !active(view.snapshot) || view.snapshot.status === 'paused') return view;
+  return commit(pi, ctx, view, { ...view.snapshot, status: 'paused' });
+}
+async function dialog<T>(ctx: ExtensionContext, view: View, signal: AbortSignal | undefined, show: () => Promise<T>): Promise<T | undefined> {
+  ui(ctx);
+  if (signal?.aborted) { unchanged(ctx, view); return undefined; }
+  let result: T;
+  try { result = await show(); }
+  catch (error) { unchanged(ctx, view); if (signal?.aborted) return undefined; throw error; }
+  unchanged(ctx, view);
+  return signal?.aborted ? undefined : result;
+}
+async function begin(pi: ExtensionAPI, ctx: ExtensionContext, query: string, reason: string, signal?: AbortSignal): Promise<View> {
+  let view = readView(ctx);
+  query = text(query, 'query'); reason = text(reason, 'reason', 2000);
+  if (active(view.snapshot)) {
+    if (view.snapshot!.query === query) return view;
+    const confirmed = await dialog(ctx, view, signal, () => ctx.ui.confirm(`${decisionBoundary(view.snapshot!)}\n\n本次动作：更换澄清需求`, `放弃当前需求及其问答？\n\n新需求：${query}`, { signal }));
+    if (!confirmed) return pause(pi, ctx, view);
+    view = await commit(pi, ctx, view, { ...view.snapshot!, status: 'cancelled' });
+  }
+  return commit(pi, ctx, view, newSnapshot(view, query, reason));
+}
+async function choose(pi: ExtensionAPI, ctx: ExtensionContext, view: View & { snapshot: Snapshot }, q: Question, signal: AbortSignal | undefined, inputOnly = false): Promise<{ view: View; stopped: boolean }> {
+  requireOpen(view.snapshot);
+  if (!frontier(view.snapshot).some(item => item.id === q.id)) throw new Error('前置问题未答或本题已冻结，不能提前询问。');
+  const number = view.snapshot.questions.findIndex(item => item.id === q.id) + 1;
+  const title = `${decisionBoundary(view.snapshot)}\n\n本次动作：第 ${number} 题 · ${q.question}${q.recommendationReason ? `\n推荐理由：${q.recommendationReason}` : ''}`;
+  const labels = q.options.map((option, index) => `${index + 1}. ${option}${index === 0 ? '（推荐）' : ''}`);
+  const custom = `${labels.length + 1}. 自定义填写`;
+  const skip = `${labels.length + 2}. 本轮跳过`;
+  const stop = `${labels.length + 3}. 暂停澄清`;
+  let answer: string | undefined;
+  const selected = inputOnly ? custom : await dialog(ctx, view, signal, () => ctx.ui.select(title, [...labels, custom, skip, stop], { signal }));
+  if (selected === skip) return { view, stopped: false };
+  if (selected === custom) answer = await dialog(ctx, view, signal, () => ctx.ui.input(title, '填写你的决定', { signal }));
+  else if (selected !== undefined && selected !== stop) {
+    const index = labels.indexOf(selected);
+    if (index < 0) throw new Error('对话框返回了未知选项。');
+    answer = q.options[index];
+  }
+  if (answer === undefined || !answer.trim()) return { view: await pause(pi, ctx, view), stopped: true };
+  return { view: await commit(pi, ctx, view, recordAnswer(view.snapshot, q.id, answer)), stopped: false };
+}
+async function approve(pi: ExtensionAPI, ctx: ExtensionContext, view: View & { snapshot: Snapshot }, boundary: string, kind: 'scope-review' | 'boundary-confirm'): Promise<View> {
+  return commit(pi, ctx, view, { ...view.snapshot, status: 'archived', boundary, boundaryHash: boundaryHash(boundary),
+    approvedAt: Date.now(), approvalKind: kind, decisionHash: decisionHash(view.snapshot) });
+}
+
+export default function grillMe(pi: ExtensionAPI): void {
+  function tool<P extends TSchema>(name: string, description: string, parameters: P,
+    execute: (params: Static<P>, signal: AbortSignal | undefined, ctx: ExtensionToolContext) => Promise<ReturnType<typeof response>>) {
+    pi.registerTool({ name, label: name, description, parameters, exposure: 'model-only', defaultActive: true,
+      executionMode: 'sequential',
+      async execute(_id, params, signal, _onUpdate, ctx) {
+        readView(ctx);
+        return execute(params, signal, ctx);
+      },
+    });
+  }
+  tool('grill_clarify', '发现影响目标、范围、行为或授权的歧义时停止实施，事实先 read，再一次传入全部可确定 questions。可启动、原子批量更新未答题、真实询问并自动推进依赖。全题已答在同次调用请用户判断是否仍在既有授权内；只有人工选择才归档，不凭业务答案自动批准。scope_change 非空文本只能提升为必须 grill_confirm。mode:status 纯读，不能混用变更参数。暂停只由人工 /grill-resume 恢复；不接受 answer/approved。', schema({
+    session_id: Type.Optional(session.session_id), query: Type.Optional(Type.String({ minLength: 1, maxLength: 8000 })),
+    reason: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })), mode: Type.Optional(Type.Literal('status')),
+    questions: Type.Optional(Type.Array(questionSchema, { maxItems: 64 })), question_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+    input_only: Type.Optional(Type.Boolean()), scope_change: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
+  }), async (p, signal, ctx) => {
+    strict(p, ['session_id', 'query', 'reason', 'mode', 'questions', 'question_id', 'input_only', 'scope_change']);
+    if (p.session_id !== undefined) text(p.session_id, 'session_id');
+    if (p.mode !== undefined && p.mode !== 'status') throw new Error('mode 只能是 status。');
+    if (p.mode === 'status') {
+      if (Object.keys(p).some(key => !['mode', 'session_id'].includes(key))) throw new Error('status 纯读，不能混用变更参数。');
+      return response(summary((p.session_id === undefined ? readView(ctx) : current(ctx, p.session_id)).snapshot));
+    }
+    if (p.query !== undefined) text(p.query, 'query');
+    if (p.reason !== undefined) { text(p.reason, 'reason', 2000); if (p.query === undefined) throw new Error('reason 须与 query 一起使用。'); }
+    if (p.scope_change !== undefined) text(p.scope_change, 'scope_change', 2000);
+    if (p.question_id !== undefined) text(p.question_id, 'question_id', 80);
+    if (p.input_only !== undefined && (typeof p.input_only !== 'boolean' || p.question_id === undefined)) throw new Error('input_only 须为布尔值并指定 question_id。');
+    const questions = questionInputs(p.questions);
+    let view: View = p.session_id === undefined ? readView(ctx) : current(ctx, p.session_id);
+    const query = p.query?.trim();
+    if (p.session_id !== undefined && query !== undefined && query !== view.snapshot!.query) throw new Error('session_id 与 query 不匹配。');
+    if (view.snapshot?.status === 'paused') return paused(view);
+    const starting = query !== undefined && query !== view.snapshot?.query;
+    if (starting && p.reason === undefined) throw new Error('启动新需求必须提供 reason。');
+    if (!starting && !view.snapshot) throw new Error('请提供 query/reason 启动澄清。');
+    let candidate = starting ? newSnapshot(view, query!, p.reason!) : view.snapshot!;
+    if (!starting && (candidate.status === 'settled' || candidate.status === 'archived')) {
+      if (p.questions !== undefined || p.question_id !== undefined) throw new Error('已批准问答已冻结；新需求请提供新的 query/reason。');
+      if (p.scope_change !== undefined) candidate = reopen(candidate);
+      else {
+        if (candidate.status === 'settled') view = await commit(pi, ctx, view, { ...candidate, status: 'archived' });
+        return response(summary(view.snapshot));
+      }
+    }
+    requireOpen(candidate);
+    candidate = batch(candidate, questions);
+    if (p.scope_change !== undefined) candidate = { ...candidate, confirmation: 'required' };
+    if (p.question_id !== undefined && !frontier(candidate).some(q => q.id === p.question_id)) throw new Error('前置问题未答、本题已冻结或问题不存在。');
+    // Validate the entire batch before any write, including before replacing an active query.
+    if (starting && active(view.snapshot)) {
+      const confirmed = await dialog(ctx, view, signal, () => ctx.ui.confirm(`${decisionBoundary(view.snapshot!)}\n\n本次动作：更换澄清需求`, `放弃当前需求及其问答？\n\n新需求：${query}`, { signal }));
+      if (!confirmed) return paused(await pause(pi, ctx, view));
+      view = await commit(pi, ctx, view, { ...view.snapshot!, status: 'cancelled' });
+    }
+    if (candidate !== view.snapshot) view = await commit(pi, ctx, view, candidate);
+    if (signal?.aborted) return paused(await pause(pi, ctx, view));
+    const skipped = new Set<string>();
+    let first = p.question_id;
+    while (true) {
+      const s = requireOpen(view.snapshot);
+      const q = first ? s.questions.find(q => q.id === first) : frontier(s).find(q => !skipped.has(q.id));
+      first = undefined;
+      if (!q) break;
+      const result = await choose(pi, ctx, view as View & { snapshot: Snapshot }, q, signal, p.input_only === true && p.question_id === q.id);
+      view = result.view;
+      if (result.stopped) return paused(view);
+      if (view.snapshot!.questions.find(item => item.id === q.id)!.answer === undefined) skipped.add(q.id);
+    }
+    if (view.snapshot!.questions.some(q => q.answer === undefined)) return paused(await pause(pi, ctx, view));
+    if ((view.snapshot!.confirmation ?? 'required') === 'required') return response({ ...summary(view.snapshot) as object, instruction: '全部已答；请调用 grill_confirm 展示完整边界并取得人工确认。' });
+    const boundary = decisionBoundary(view.snapshot!);
+    if (boundary.length > 12000) {
+      view = await commit(pi, ctx, view, { ...view.snapshot!, confirmation: 'required' });
+      return response({ ...summary(view.snapshot) as object, instruction: '完整问答超过 12000 字符，未截断或批准；请用 grill_confirm 提供完整边界并人工确认。' });
+    }
+    const within = '全部仍在既有授权内，按这些决定继续';
+    const expand = '需要新增范围或授权，先确认完整边界';
+    const stop = '暂停';
+    const selected = await dialog(ctx, view, signal, () => ctx.ui.select(`${boundary}\n\n本次动作：请判断以上完整需求及问答是否仍在既有授权内`, [within, expand, stop], { signal }));
+    if (selected === within) return response(summary((await approve(pi, ctx, view as View & { snapshot: Snapshot }, boundary, 'scope-review')).snapshot));
+    if (selected === expand) return response({ ...summary((await commit(pi, ctx, view, { ...view.snapshot!, confirmation: 'required' })).snapshot) as object, instruction: '用户要求新增范围或授权；请调用 grill_confirm 确认完整边界，不再重复范围判断。' });
+    if (selected !== undefined && selected !== stop) throw new Error('对话框返回了未知选项。');
+    return paused(await pause(pi, ctx, view));
+  });
+  tool('grill_confirm', '全题已答后，显示完整 query、boundary 和累计答案，由真实人工确认。批准即归档；拒绝/取消/中止暂停并结束本轮。相同有效批准可直接重用；已归档后不同 boundary 会先重开门禁再确认。不接受 approved/answer。', schema({ ...session, boundary: Type.String({ minLength: 1, maxLength: 12000 }) }), async (p, signal, ctx) => {
+    strict(p, ['session_id', 'boundary']);
+    text(p.session_id, 'session_id');
+    text(p.boundary, 'boundary', 12000);
+    const boundary = p.boundary;
+    let view = current(ctx, p.session_id);
+    if (view.snapshot.status === 'paused') return paused(view);
+    if (view.snapshot.status === 'settled' || view.snapshot.status === 'archived') {
+      if (view.snapshot.boundary === boundary) return response(summary(view.snapshot));
+      view = await commit(pi, ctx, view, reopen(view.snapshot)) as View & { snapshot: Snapshot };
+    }
+    const s = requireOpen(view.snapshot);
+    if (s.questions.some(q => q.answer === undefined)) throw new Error('所有问题均须回答，不能只检查前沿是否为空。');
+    if (signal?.aborted) return paused(await pause(pi, ctx, view));
+    const approved = await dialog(ctx, view, signal, () => ctx.ui.confirm(`${decisionBoundary(s)}\n\n本次动作：确认完整边界并继续实施`, `完整边界：\n${boundary}`, { signal }));
+    if (!approved) return paused(await pause(pi, ctx, view));
+    return response(summary((await approve(pi, ctx, view, boundary, 'boundary-confirm')).snapshot));
+  });
+
+  pi.on('before_agent_start', (event, ctx) => {
+    const view = readView(ctx);
+    const s = view.snapshot;
+    const state = active(s) ? `当前分支：${JSON.stringify({
+      session_id: s!.id, status: s!.status, query: s!.query, confirmation: s!.confirmation ?? 'required',
+      questions: s!.questions.map(q => ({ id: q.id, question: q.question.slice(0, 160),
+        prerequisites: q.prerequisites, answer: q.answer?.slice(0, 200) })),
+      frontier: frontier(s!).map(q => q.id),
+      detail_tool: '完整内容请用 grill_clarify({mode:"status"})；批量提问并自动推进用 grill_clarify，新增范围用 grill_confirm 人工确认完整边界。摘要截短不能当作用户新增决定。',
+    })}` : '';
+    const sections = event.systemPromptOptions.sections;
+    sections.grill_rules = `以下是后台行为规则，不是用户的新消息；直接遵守，无需确认或复述。\n${RULE}`;
+    if (state) sections.grill_state = state;
+    else delete sections.grill_state;
+  });
+  pi.on('tool_call', (event, ctx) => {
+    if (!active(readView(ctx).snapshot)) return;
+    const name = event.toolName;
+    const hints = pi.getAllTools().find(t => t.name === name)?.annotations;
+    const allowed = names.has(name) || (!name.startsWith('grill_') && !dangerous.test(name) && hints?.destructiveHint !== true
+      && (safeNames.has(name) || hints?.readOnlyHint === true));
+    if (!allowed) return { block: true, reason: '需求尚未人工确认：停止实施。先用 read/grep/find/ls 查事实，再通过 grill_clarify 或 grill_confirm 澄清。暂停仍受门禁约束。', terminate: true };
+  });
+  pi.on('user_bash', (_event, ctx) => {
+    if (active(readView(ctx).snapshot)) return { result: { output: '需求澄清期间暂停命令执行；请先完成人工确认或使用 /grill-cancel。', exitCode: 1, cancelled: false, truncated: false } };
+  });
+  pi.on('session_start', (_event, ctx) => { readView(ctx); });
+  pi.on('session_tree', (_event, ctx) => { readView(ctx); });
+
+  pi.registerCommand('grill-me', {
+    description: '开始澄清：/grill-me <需求>；裸命令恢复当前分支，或使用最近用户需求。',
+    handler: async (args, ctx) => {
+      await ctx.waitForIdle();
+      let view = readView(ctx);
+      const query = args.trim();
+      if (!query && active(view.snapshot)) {
+        if (view.snapshot!.status === 'paused') view = await commit(pi, ctx, view, { ...view.snapshot!, status: 'open' });
+      } else {
+        const latest = [...ctx.sessionManager.getBranch()].reverse().find(entry => entry.type === 'message' && entry.message.role === 'user');
+        let fallback = '';
+        if (latest?.type === 'message' && latest.message.role === 'user') {
+          const content = latest.message.content;
+          fallback = typeof content === 'string' ? content : content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+        }
+        let requested = query || fallback;
+        if (!requested.trim()) { ui(ctx); requested = await ctx.ui.input('要澄清什么需求？', '输入需求', { signal: ctx.signal }) ?? ''; }
+        if (!requested.trim() || ctx.signal?.aborted) return;
+        view = await begin(pi, ctx, requested, '用户主动启动澄清', ctx.signal);
+        if (view.snapshot?.query !== requested.trim() || view.snapshot.status === 'paused') return;
+      }
+      pi.sendUserMessage(`继续当前需求澄清，先查事实再向我提问。当前流程：${view.snapshot!.id}`);
+    },
+  });
+  for (const action of ['status', 'pause', 'resume', 'cancel'] as const) {
+    pi.registerCommand(`grill-${action}`, {
+      description: { status: '查看当前分支澄清状态。', pause: '暂停问答并保留执行门禁。', resume: '恢复当前分支问答。', cancel: '人工确认后取消澄清并解除门禁。' }[action],
+      handler: async (_args, ctx) => {
+        await ctx.waitForIdle();
+        let view = readView(ctx);
+        if (action === 'status') { ctx.ui.notify(JSON.stringify(summary(view.snapshot)), 'info'); return; }
+        if (!active(view.snapshot)) { ctx.ui.notify('当前分支没有未完成的澄清。', 'info'); return; }
+        if (action === 'pause') view = await pause(pi, ctx, view);
+        if (action === 'resume' && view.snapshot!.status === 'paused') view = await commit(pi, ctx, view, { ...view.snapshot!, status: 'open' });
+        if (action === 'cancel') {
+          const confirmed = await dialog(ctx, view, ctx.signal, () => ctx.ui.confirm(`${decisionBoundary(view.snapshot!)}\n\n本次动作：取消需求澄清`, '放弃当前需求及其未完成问答，解除当前澄清门禁？', { signal: ctx.signal }));
+          if (!confirmed) return;
+          view = await commit(pi, ctx, view, { ...view.snapshot!, status: 'cancelled' });
+        }
+        if (action === 'resume') pi.sendUserMessage(`恢复需求澄清。当前流程：${view.snapshot!.id}`);
+        else ctx.ui.notify(action === 'pause' ? '问答已暂停，实施仍暂停。' : '澄清已取消。', 'info');
+      },
+    });
+  }
+}

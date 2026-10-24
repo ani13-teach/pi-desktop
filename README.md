@@ -1,6 +1,6 @@
 # Pi Desktop
 
-Windows 桌面版的 pi coding agent。界面和服务端基于 pi-web 移植，并有本地功能修改。
+pi-desktop 是基于 Pi coding agent 内核的独立 Windows 桌面应用。
 **桌面内部通信不监听本地端口**：窗口和后台之间走 Electron 的进程间通信（IPC），
 后台进程承载会话、模型、文件、终端等服务。
 
@@ -17,7 +17,7 @@ Windows 桌面版的 pi coding agent。界面和服务端基于 pi-web 移植，
 ```
 ┌────────────────────────────────────────────────────────┐
 │ 窗口（渲染进程）                                          │
-│   基于 pi-web 的 React 界面，含本地修改                   │
+│   pi-desktop React 界面                                  │
 │   fetch / EventSource / XMLHttpRequest / next-navigation │
 │        ↓ 垫片：把 /api/… 转成 IPC                         │
 │  preload（白名单桥）                                      │
@@ -28,7 +28,7 @@ Windows 桌面版的 pi coding agent。界面和服务端基于 pi-web 移植，
 └────────────────────────────────────────────────────────┘
         ↓ 子进程通道（请求/响应 + 流式分块拉取）
 ┌────────────────────────────────────────────────────────┐
-│ 后台进程：移植 pi-web 服务端路由                          │
+│ 后台进程：pi-desktop 业务路由                              │
 │   会话 / Agent / 终端 / 文件 / Git / 模型 / 技能 / 插件      │
 │        ↓ 出网请求（模型、技能和插件等）                    │
 │ 外部服务                                                 │
@@ -49,8 +49,7 @@ Windows 下点击主窗口的关闭按钮会将窗口隐藏到系统托盘，应
   防火墙和代理软件盯着监听端口；睡眠唤醒、网络抖动时本地连接反而最先出问题。
 - **不重写 agent**。pi 的核心是 Node 库，任何非 Node 外壳（C#/Rust/Python）都得再带一个 Node 进程。
   所以外壳也是 TypeScript，用 Electron 自带的 Node 跑后台（`ELECTRON_RUN_AS_NODE=1`），不需要额外打包运行时。
-- **以本地实现为准**。`lib/`、`components/`、`hooks/`、`app/api/` 来自上游 pi-web，但搬迁阶段的逐字节一致要求已经结束；
-  本地功能需要时可直接修改，不必为上游差异暂停或反复提示。同步上游时再核对并保留本地改动（见「上游同步」）。
+- **独立维护源码**。界面、业务路由和桌面适配均以本仓库为准，不再镜像或同步其他界面项目。
 
 ## 垫片做了什么
 
@@ -64,11 +63,11 @@ Windows 下点击主窗口的关闭按钮会将窗口隐藏到系统托盘，应
 | `XMLHttpRequest` | `renderer/shims/desktop-xhr.ts`（只为文件上传的进度回调） |
 | `next/navigation` | `renderer/shims/next-navigation.ts`（URL 参数状态 + 订阅重渲染） |
 
-后台把 pi-web 的 App Router 路由当成普通模块调用：`services/http-router.ts` 自己做路径匹配
+后台把本项目的 App Router 路由当成普通模块调用：`services/http-router.ts` 自己做路径匹配
 （支持 `[id]`、`[...path]`），`app/api/*/route.ts` 里的 `NextResponse` 由
 `desktop/shims/next-server.ts` 顶上，路由表由 `scripts/gen-routes.mjs` 扫描生成。
 
-请求必须带一个**环回地址的来源**（`http://127.0.0.1:30141`），因为 pi-web 自带的
+请求必须带一个**环回地址的来源**（`http://127.0.0.1:30141`），因为 pi-desktop 自带的
 host/origin 校验只接受环回或显式配置的主机名。浏览器自己加的 `origin`、`sec-fetch-*`
 等头部会被剥掉——它们描述的是一个这里并不存在的网络跳转。
 
@@ -249,9 +248,6 @@ Desktop 普通顶层后台 Agent 现在登记任务归属，默认在下一次�
 
 ### 0.2.13
 
-- [Windows x64 安装包](https://github.com/ani13-teach/pi-web/releases/download/v0.2.13/Pi-Desktop-Setup-0.2.13.exe)
-- [SHA-256 校验文件](https://github.com/ani13-teach/pi-web/releases/download/v0.2.13/Pi-Desktop-Setup-0.2.13.exe.sha256)
-- [发布页](https://github.com/ani13-teach/pi-web/releases/tag/v0.2.13)
 - Windows x64，141380584 字节（约 134.8 MiB）；本地包保留在 `release/latest-0.2.13-backup-speed/Pi Desktop Setup 0.2.13.exe`。
 - SHA-256：`3bb8d5a3832980395eac816dc720a533bd8a58cfee5d45823f5e524644acdee9`。
 - 备份恢复目标检查减少重复内容和权限读取；档案验证后进入独立的“检查恢复目标”阶段；导出及恢复结果明细默认折叠。
@@ -268,9 +264,6 @@ Desktop 普通顶层后台 Agent 现在登记任务归属，默认在下一次�
 
 ### 历史已发布版本：0.2.11
 
-- [Windows x64 安装包](https://github.com/ani13-teach/pi-web/releases/download/v0.2.11/Pi-Desktop-Setup-0.2.11.exe)
-- [SHA-256 校验文件](https://github.com/ani13-teach/pi-web/releases/download/v0.2.11/Pi-Desktop-Setup-0.2.11.exe.sha256)
-- [发布页](https://github.com/ani13-teach/pi-web/releases/tag/v0.2.11)
 - 授权登录模型支持白名单与上下文管理，新增 MCP 服务设置，改进自动模式及备份界面。
 - 修复手动删除本地扩展目录后移除操作留下配置声明的问题，保留正常 npm/git 卸载步骤与范围隔离。
 - Pi 内核保持 `1.1.0`。
@@ -306,7 +299,7 @@ Desktop 普通顶层后台 Agent 现在登记任务归属，默认在下一次�
 ### 已发布版本：0.2.6
 
 - 版本：`0.2.6`，四个 Pi 内核包保持 `1.1.0`。包含完整加密备份重构、退出进程清理、历史会话按需激活及子 Agent 资源回收改进。
-- 下载：[GitHub Release v0.2.6](https://github.com/ani13-teach/pi-web/releases/tag/v0.2.6)。本地安装包：`release/latest-0.2.6/Pi Desktop Setup 0.2.6.exe`，Windows x64，141302754 字节。
+- 本地安装包：`release/latest-0.2.6/Pi Desktop Setup 0.2.6.exe`，Windows x64，141302754 字节。
 - SHA-256：`f71df1a8fae7bbaf07793da7fdbacd7f7acf964cb5ed53dd673c7d2a83497f97`。
 - 发布前类型检查通过；隔离 Web 回归 1272 通过、0 失败、5 跳过（另排除 9 个文件），桌面回归 123/123、备份回归 88/88、子 Agent 工厂及 API 定向回归 27/27，均退出 0。
 - 发布前使用仓库外、无真实凭据的离线配置重跑最新打包版窗口验收：27/27，退出 0；端口采样无监听，采样的 7 个进程退出后全部消失。包内版本为 `0.2.6`，192 个打包构建文件与当前 `dist/` 一致。旧窗口记录中自动模式模型选择器失败已在此次隔离配置下通过；未执行真实模型聊天或安装器安装测试，未自动安装。
@@ -326,7 +319,7 @@ npm run test:desktop             # 桌面桥接、取消、重连、导航和npm
 npm run test:backup              # 备份格式、范围、恢复事务、控制器和界面定向回归
 node scripts/test-backup-ui.mjs  # 独立合成桥的真实备份界面交互与宽窄屏检查
 npm run test:gate                # 测试统计门槛的反例检查
-npm run test:web                 # 选取的上游测试，不代表整个上游套件
+npm run test:web                 # 界面和业务逻辑测试，具体收集范围见测试脚本
 npm run test:window              # 窗口检查 + 运行时端口采样 + 采样进程退出检查
 npm run test:window:packaged     # 同一套检查，对安装包产物跑（见下）
 node scripts/verify-packaged-codemode.mjs  # 包内 Code Mode 专项；仓库外隔离、本地模拟模型
@@ -436,21 +429,9 @@ Pi 1.1 新增的系统提示词/工具声明消息是上下文记录，不插入
 升级专项回归：`node --test lib/rpc-manager*.test.mjs lib/mention-clone.test.mjs tests/automode-classifier-sdk.test.mjs`。
 这些测试使用本地模拟 provider，不调用真实模型或读取用户凭据。
 
-### 升级 pi-web 界面
+### 应用更新
 
-按文末「上游同步」镜像指定目录，核对依赖、路由与桌面适配后重建。
-
-### 应用自身不自动更新
-
-自己用，不做自更新。安装数据里带了 blockmap（具备差分更新的条件），但没有接更新源。
-pi-web 界面上那个「有新版本」的提示指的是 npm 上的 `@agegr/pi-web` 包，
-在这里是误导信息，所以后端启动时用上游自带的开关关掉了它：
-
-```ts
-PI_WEB_SKIP_VERSION_CHECK: "1"   // desktop/main.ts，没改任何界面代码
-```
-
-实测 `GET /api/app-update` 返回 `{"updateAvailable":false}`，界面不再出现那个提示。
+pi-desktop 不自动更新，也不查询其他界面项目的版本。源码更新后重新构建；安装版通过新的本地安装包升级。
 
 ## 本轮修复范围
 
@@ -497,8 +478,8 @@ Vite 以 `renderer/` 为源码根目录，默认没有收集旁边 `components/`
 Tailwind 类。生成的 CSS 缺少 `flex-col`、`min-w-0` 等布局规则，导致聊天输入框
 挤到右侧、内容超出窗口，搜索按钮样式也不完整。
 
-桌面入口现在通过 `renderer/desktop.css` 导入上游样式，并显式声明源码收集目录。
-上游组件和 CSS 保持原样。默认的 Electron 英文菜单栏已移除。
+桌面入口通过 `renderer/desktop.css` 导入应用样式，并显式声明源码收集目录。
+默认的 Electron 英文菜单栏已移除。
 
 本轮开发态和仓库外打包态各通过 19/19 项窗口检查，其中新增三个实际视口尺寸：
 1080×600、900×560、760×500。检查会核对实际尺寸、输入框位于正文下方且没有出界、
@@ -529,7 +510,7 @@ Tailwind 类。生成的 CSS 缺少 `flex-col`、`min-w-0` 等布局规则，导
 本轮改为核对本次采样进程的 PID 和创建时间；查询出错会失败。
 子进程树的遍历也只跟随创建时间不早于根的进程：Windows 保留的是创建时的父 PID，
 PID 被复用后，别人的进程树会被当成我们的（用户自己那份 `next start -p 30141` 的
-pi-web 服务就这样被误报成“应用在监听 30141”）。
+pi-desktop 服务就这样被误报成“应用在监听 30141”）。
 
 刷新检查现在只查看助手消息及聊天正文中的助手节点，
 不再用含有提示词的整页文本冒充助手回答。
@@ -593,8 +574,8 @@ pi-web 服务就这样被误报成“应用在监听 30141”）。
 - **没有自动更新**，这是刻意的（自己用）。安装包里已经带了 blockmap（支持差分更新），
   但没有接更新源；界面上那个误导的「有新版本」提示已经关掉（见「升级」一节）。
 - **系统通知**按浏览器 Notification API 走（Electron 窗口里可用），
-  但 pi-web 的后台推送（Service Worker + Web Push）在桌面端不适用，需要时改成原生通知。
-- **原生目录选择器**没接到界面上：pi-web 用的是自带的网页目录浏览器（能用）；
+  但 pi-desktop 的后台推送（Service Worker + Web Push）在桌面端不适用，需要时改成原生通知。
+- **原生目录选择器**没接到界面上：pi-desktop 用的是自带的网页目录浏览器（能用）；
   原生对话框已在 preload 里备好（`pickDirectory`）。`SessionSidebar.tsx` 中的
   `window.piDesktop.selectDirectory` 未接线；此项暂缓不是因为禁止修改上游来源文件。
   备份选择项目目录已使用原生对话框，不代表工作区选择器也已接通。
@@ -609,7 +590,7 @@ pi-web 服务就这样被误报成“应用在监听 30141”）。
 模型请求从后台进程发出，走哪条路按这个顺序决定（`desktop/system-proxy.ts`）：
 
 1. **环境变量优先**：`HTTPS_PROXY` / `HTTP_PROXY`（大小写都认）只要有值，就完全按原来的方式走，
-   `NO_PROXY` 也照旧由 undici 处理。网页版启动器 `pi-web.vbs` 就是靠这条路工作的，行为没变。
+   `NO_PROXY` 也照旧由 undici 处理。网页版启动器 `pi-desktop.vbs` 就是靠这条路工作的，行为没变。
 2. **否则跟随系统代理**：每条请求单独问一次主进程「这个网址该走哪个代理」。
    Chromium 手里才有系统设置、绕过清单和 PAC 脚本，Electron 的 `session.resolveProxy(url)` 是唯一的读法。
    所以判定**按目标地址做**：`127.*`、`*zhihu.com` 这类绕过项返回 `DIRECT`，不会为了省事复用一个答案。
@@ -661,38 +642,14 @@ pi-web 服务就这样被误报成“应用在监听 30141”）。
 | `lib/terminal-manager` 的租约过期用例 | 测试用 mock 定时器，但 jiti 转译后模块里拿到的是真实 `setTimeout`，mock 不生效 |
 | `components/ChatInput` 的图片告警用例 | 被搬过来的源码与上游逐字节一致，且该测试不加载桌面端任何代码 |
 
-## 上游同步
+## 源码维护
 
-`lib/`、`components/`、`hooks/`、`app/api/`、`app/*.css`、`public/` 来源于 pi-web，
-**搬迁阶段的逐字节一致要求已经结束**。普通本地修改不要求运行来源差异检查。
-当前已有自动模式、备份、模型收藏/渠道/Adaptive、子代理、会话和 SDK 适配等本地改动；
-不能再按早期“五个修改文件”清单覆盖，也不能认为新增文件在完整镜像时一定会保留。
-
-同步只在专门的任务中进行：
-
-1. 先保存当前源码和未提交改动，并记录待同步的上游版本。上游参照目录只读。
-2. 对上述目录逐项生成差异清单，区分有意本地修改、本地新增文件与真正的上游删除。
-   如本机配置了维护 Skill，可按需运行其 `scripts/check-upstream-parity.mjs` 辅助比较；这不是仓库自带命令。
-3. 合并上游新增/修改/删除，并重新应用本地功能；不要无差别覆盖或删除本地专用实现。
-   只覆盖不处理上游删除也不行：旧路由会被 `scripts/gen-routes.mjs` 继续收集。
-4. 协调 `package.json` 与锁文件，检查新增 Next API 是否需要垫片；重建并跑定向回归与窗口检查。
-
-不能保证任意上游版本直接覆盖即可使用；历史上保持一致的结论不是当前差异清单。
-
-桌面端自己新增的东西都在这些目录里，不会被覆盖：
-
-```
-desktop/     主进程、preload、后台进程、next/server 垫片、窗口探针
-renderer/    Vite 入口、四个浏览器 API 垫片、界面挂载
-services/    App Router 路由表 + 路由器
-scripts/     构建、打包、测试脚本
-shared/      三个进程共用的类型契约
-tests/       后台端到端测试
-```
+界面、服务路由、样式和桌面适配在本仓库中独立维护。修改后重新构建并执行相关回归测试。
+Pi 内核与内置第三方组件分别管理版本和依赖，保留各自的许可证与必要版权声明。
 
 `node scripts/run-web-tests.mjs --list` 可列出当前实际收集的文件与数量。
 它只收集 `lib/`、`components/`、`hooks/`，不收集 `app/api` 和 `tests/`。
-当前排除9个完整文件，并按名称过滤5条环境相关用例，具体名单和理由在该脚本的
+当前排除8个完整文件，并按名称过滤5条环境相关用例，具体名单和理由在该脚本的
 `SKIP` / `SKIP_TESTS` 中；即使命令成功，也不能说整个项目测试全过。
 排除文件中有混合测试，包含桌面也使用的设置界面检查；不能全部称为“只测web入口”。
 上文失败表是历史记录，不等于当前脚本还会运行这些用例。源码正则测试也不等于真实界面操作检查。
@@ -704,4 +661,4 @@ tests/       后台端到端测试
 - **没有本地HTTP监听入口**，其他程序不能通过本地端口访问这些 API。
   这不防御拥有本机文件或调试权限的程序。
 - 代价是：渲染进程里若有 XSS，就能调本地 API（和网页版同源请求的处境一样）。
-  缓解手段是 pi-web 自带的 markdown 清洗 + 上面那条 CSP。
+  缓解手段是 pi-desktop 自带的 markdown 清洗 + 上面那条 CSP。

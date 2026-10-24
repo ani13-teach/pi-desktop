@@ -6,12 +6,12 @@
  * - backend is ESM because the pi SDK is ESM-only;
  * - native modules and the SDK stay external so they are loaded from
  *   node_modules at runtime instead of being inlined into the bundle;
- * - the ported pi-web code keeps its `@/…` imports, and `next/server` is
+ * - the ported pi-desktop code keeps its `@/…` imports, and `next/server` is
  *   redirected to the desktop shim.
  */
 import { build } from "esbuild";
-import { buildSubagentFactory } from "./build-subagent-factory.mjs";
-import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
+import { buildBuiltinPlugins } from "./build-builtin-plugins.mjs";
+import { copyFile, readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,8 +22,8 @@ await import("./gen-routes.mjs");
 const external = ["electron", "node-pty", "@earendil-works/*"];
 
 /** Resolves `@/lib/x` and `next/server` the way the web build did. */
-const piWebAliases = {
-  name: "pi-web-aliases",
+const piDesktopAliases = {
+  name: "pi-desktop-aliases",
   setup(build_) {
     build_.onResolve({ filter: /^@\// }, async (args) => {
       const result = await build_.resolve(`./${args.path.slice(2)}`, {
@@ -51,7 +51,7 @@ const common = {
   logLevel: "info",
   external,
   alias,
-  plugins: [piWebAliases],
+  plugins: [piDesktopAliases],
   absWorkingDir: root,
 };
 
@@ -94,27 +94,7 @@ await build({
   },
 });
 
-// The ESM URL is stable; each activation executes the bundled CJS graph in
-// its own collectible factory closure. Only read-only SDK namespaces are shared.
-await buildSubagentFactory({
-  outfile: join(root, "dist", "main", "pi-subagents.mjs"),
-});
-
-const subagentsOutput = join(root, "dist", "main", "pi-subagents");
-await mkdir(subagentsOutput, { recursive: true });
-for (const name of ["LICENSE", "LOCAL-CHANGES.md", "package.json", "SOURCE.md", "DESKTOP-PATCHES.md", "SOURCE-MANIFEST.json"]) {
-  await copyFile(join(root, "builtin", "pi-subagents", name), join(subagentsOutput, name));
-}
-
-// Retain the MIT notice for the embedded todo implementation in packaged apps.
-const todoOutput = join(root, "dist", "main", "rpiv-todo");
-await mkdir(todoOutput, { recursive: true });
-await copyFile(join(root, "builtin", "rpiv-todo", "LICENSE"), join(todoOutput, "LICENSE"));
-
-// Retain attribution for the locally observed core MCP factory.
-const mcpOutput = join(root, "dist", "main", "mcp");
-await mkdir(mcpOutput, { recursive: true });
-for (const name of ["LICENSE", "SOURCE.md"]) await copyFile(join(root, "builtin", "mcp", name), join(mcpOutput, name));
+await buildBuiltinPlugins();
 
 // The renderer smoke probe is executed as-is inside the window, so it is copied
 // rather than bundled.

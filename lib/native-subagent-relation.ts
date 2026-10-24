@@ -2,7 +2,7 @@ import type { SessionInfo } from "./types";
 
 // Pi's Agent tool stores the parent path in the session header and names the
 // child "profile#run-id-prefix"; unlike the built-in extension it has no
-// pi-web:subagent entry in the child file.
+// pi-desktop:subagent entry in the child file.
 export function nativeSubagentRelation(
   initialName: string | undefined,
   parentSessionId: string | undefined,

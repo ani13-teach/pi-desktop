@@ -2,7 +2,7 @@
  * End-to-end checks for the desktop backend.
  *
  * Every request goes through the real IPC channel, so this covers the ported
- * pi-web route handlers, the request/response envelope and the streaming pull
+ * pi-desktop route handlers, the request/response envelope and the streaming pull
  * protocol. Run with --prompt to also send a real model prompt.
  */
 import { fork } from "node:child_process";
@@ -156,7 +156,7 @@ try {
   const defaults = await request("/api/default-cwd", jsonInit({}));
   check("POST /api/default-cwd answers", defaults.status === 200, JSON.stringify(defaults.json).slice(0, 60));
 
-  // pi-web encodes an absolute file path as slash-separated, percent-encoded segments.
+  // pi-desktop encodes an absolute file path as slash-separated, percent-encoded segments.
   const filePath = join(cwd, "package.json").replace(/\\/g, "/");
   const encodedFilePath = filePath.split("/").filter(Boolean).map(encodeURIComponent).join("/");
   const fileList = await request(`/api/files/${encodedFilePath}?type=read`);
@@ -165,6 +165,8 @@ try {
 
   const missing = await request("/api/definitely-not-a-route");
   check("unknown paths return a 404 envelope", missing.status === 404, missing.json?.error ?? "");
+  const removedUpdate = await request("/api/app-update");
+  check("removed app update endpoint returns 404", removedUpdate.status === 404, removedUpdate.json?.error ?? "");
 
   const git = await request(`/api/git/status?cwd=${encodeURIComponent(cwd)}`);
   check("GET /api/git/status answers", git.status === 200, `status=${git.status}`);
@@ -186,7 +188,6 @@ try {
     [`/api/worktrees?cwd=${encodeURIComponent(cwd)}`, "the worktree list"],
     ["/api/auth/providers", "the provider list"],
     [`/api/project-trust?cwd=${encodeURIComponent(cwd)}`, "the project trust state"],
-    ["/api/push/config", "the notification settings"],
   ];
   const broken = [];
   for (const [path, label] of readOnlyRoutes) {
@@ -195,6 +196,12 @@ try {
   }
   check("the read-only routes behind the panels all answer", broken.length === 0,
     broken.length ? `failed: ${broken.join(", ")}` : `${readOnlyRoutes.length} routes answered`);
+
+  const pushConfig = await request("/api/push/config");
+  check("push configuration returns a public key or an explicit contact configuration error",
+    pushConfig.status === 200 && typeof pushConfig.json?.publicKey === "string"
+      || pushConfig.status === 503 && /PI_DESKTOP_PUSH_SUBJECT/.test(pushConfig.json?.error ?? ""),
+    `status=${pushConfig.status}`);
 
   // Update checks are POSTs; they must answer without npm being installed.
   const pluginCheck = await request("/api/plugins/check", jsonInit({ cwd }));

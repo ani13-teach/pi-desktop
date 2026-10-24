@@ -1,0 +1,41 @@
+{
+  "out": "release/rebuild-0.2.22-20261023-084050",
+  "version": "0.2.22",
+  "files": [
+    {
+      "path": "release\\latest-0.2.22-20261023\\Pi Desktop Setup 0.2.22.exe",
+      "size": 141718634,
+      "sha256": "8c6219cb3dfd11610f921d3cf598d83100965d3e822c95f3c349c4f84cd3d1fa"
+    },
+    {
+      "path": "release\\latest-0.2.22-20261023\\Pi Desktop Setup 0.2.22.exe.blockmap",
+      "size": 146480,
+      "sha256": "991d5be9fd1ebce9b318b0dd6709a5504e748e692650a09180565c6a6f48e3f5"
+    },
+    {
+      "path": "release\\Pi Desktop Setup 0.2.22.exe",
+      "size": 141928688,
+      "sha256": "cb35c4c861a7c2a56a61b92fdf4676c1551e6e936b02a7d3fe308cd01c6f1e32"
+    },
+    {
+      "path": "release\\Pi Desktop Setup 0.2.22.exe.blockmap",
+      "size": 146737,
+      "sha256": "f68ec9408b29752bc4e06c3935374484c80677bd40ded98d114882a105f644b6"
+    },
+    {
+      "path": "release\\Pi Desktop Setup 0.2.22.exe.sha256",
+      "size": 94,
+      "sha256": "534663f249b779134dac0ef143f9fc25df84a0b516cacd58b168786b653d3533"
+    },
+    {
+      "path": "release\\rollback-0.2.22-20261023-103303\\Pi Desktop Setup 0.2.22.exe",
+      "size": 141848820,
+      "sha256": "965c2ea1a60b2a2baa87e8ded321574ec588679746ab61d3413a19098daf1020"
+    },
+    {
+      "path": "release\\rollback-0.2.22-20261023-103303\\Pi Desktop Setup 0.2.22.exe.blockmap",
+      "size": 146586,
+      "sha256": "d710994136932548f70a0aae60615e40bd90df9924135069263dd1343600d327"
+    }
+  ]
+}

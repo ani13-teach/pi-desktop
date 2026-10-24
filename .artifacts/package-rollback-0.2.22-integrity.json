@@ -1,0 +1,12 @@
+{
+  "installer": "release/rollback-0.2.22-20261023-103303/Pi Desktop Setup 0.2.22.exe",
+  "version": "0.2.22",
+  "bytes": 141848820,
+  "sha256": "965c2ea1a60b2a2baa87e8ded321574ec588679746ab61d3413a19098daf1020",
+  "packagedPlugins": [
+    "pi-grill-me",
+    "pi-shared-extensions",
+    "pi-subagents"
+  ],
+  "sharedEntries": 8
+}

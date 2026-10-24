@@ -75,7 +75,7 @@ test("remaining local packages build independently from the official inventory",
   const names = await buildLocalPlugins({ output });
   assert.ok(!names.includes("pi-shared-extensions"));
   assert.ok(!names.includes("pi-subagents"));
-  assert.ok(names.includes("pi-grill-me"));
+  assert.ok(!names.includes("pi-grill-me"));
   for (const name of names) {
     const result = await json(join(output, name, "package.json"));
     for (const entry of result.pi.extensions ?? []) await readFile(resolve(output, name, entry));

@@ -1,5 +1,5 @@
 {
-  "name": "@local/pi-desktop-grill-me",
+  "name": "@pi-desktop/pi-grill-me",
   "version": "0.1.0",
   "description": "通过人工问答明确需求边界，在确认前暂停实施。",
   "type": "module",
@@ -9,7 +9,10 @@
   "pi": {
     "extensions": ["./extension.ts"],
     "desktop": {
-      "entries": [{ "path": "./extension.ts", "id": "pi-grill-me", "defaultEnabled": true }]
+      "displayName": "需求澄清",
+      "defaultEnabled": true,
+      "official": true,
+      "aliases": ["pi-desktop-grill-me", "grill-me", "pi-grill-me.ts"]
     }
   },
   "peerDependencies": {

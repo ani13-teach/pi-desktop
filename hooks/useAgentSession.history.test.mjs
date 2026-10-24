@@ -141,7 +141,8 @@ function fixture(t, extraOptions = {}) {
       };
       f.hook.scrollContainerRef.current = container;
       cleanups.push(f.effect('container.addEventListener("scroll"')());
-      return { container, emit: () => listeners.get("scroll")() };
+      return { container, emit: () => listeners.get("scroll")(),
+        wheel: event => listeners.get("wheel")(event), listeners };
     },
   };
   f.render();
@@ -618,7 +619,10 @@ test("compensation keeps follow intent, ignores its own scroll event, then recog
   assert.equal(f.hook.isFollowingTail(), false, "compensation must not reattach at the tail");
   container.scrollTop = 899;
   emit();
-  assert.equal(f.hook.isFollowingTail(), true, "different user coordinate still uses ordinary tail rules");
+  assert.equal(f.hook.isFollowingTail(), false, "upward motion detaches even within the tail tolerance");
+  container.scrollTop = 900;
+  emit();
+  assert.equal(f.hook.isFollowingTail(), true, "downward motion to the tail reattaches");
   f.hook.applyScrollCompensation(400);
   emit();
   assert.equal(f.hook.isFollowingTail(), true);
@@ -626,6 +630,26 @@ test("compensation keeps follow intent, ignores its own scroll event, then recog
   emit();
   assert.equal(f.hook.isFollowingTail(), false);
   assert.equal(f.hook.scrollNavigationRevisionRef.current, 0);
+});
+
+test("upward wheel detaches before scroll and only downward movement reattaches", t => {
+  const f = fixture(t);
+  const { container, emit, wheel } = f.scrollFixture();
+  f.hook.scrollToBottom("auto");
+  wheel({ deltaY: -1 });
+  assert.equal(f.hook.isFollowingTail(), false);
+  emit();
+  assert.equal(f.hook.isFollowingTail(), false, "an unchanged tail must not undo wheel intent");
+  container.scrollTop = 899;
+  emit();
+  assert.equal(f.hook.isFollowingTail(), false);
+  wheel({ deltaY: 1 });
+  assert.equal(f.hook.isFollowingTail(), false);
+  container.scrollTop = 900;
+  emit();
+  assert.equal(f.hook.isFollowingTail(), true);
+  wheel({ deltaY: -1, ctrlKey: true });
+  assert.equal(f.hook.isFollowingTail(), true, "zoom does not change follow intent");
 });
 
 test("a different user coordinate before the compensation event is not swallowed", t => {

@@ -2322,10 +2322,24 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
+    const handleWheel = (event: WheelEvent) => {
+      if (event.deltaY >= 0 || event.ctrlKey) return;
+      // Detach before the browser scrolls, so a streaming commit cannot erase
+      // upward input before the scroll event reports the new position.
+      isNearBottomRef.current = false;
+      scrollCompensationTopRef.current = null;
+      previousScrollTopRef.current = container.scrollTop;
+      if (liveFollowFrameRef.current !== null) {
+        cancelAnimationFrame(liveFollowFrameRef.current);
+        liveFollowFrameRef.current = null;
+      }
+    };
     previousScrollTopRef.current = container.scrollTop;
     container.addEventListener("scroll", handleScrollPositionChange, { passive: true });
+    container.addEventListener("wheel", handleWheel, { passive: true });
     return () => {
       container.removeEventListener("scroll", handleScrollPositionChange);
+      container.removeEventListener("wheel", handleWheel);
     };
   }, [messages.length, loading, handleScrollPositionChange]);
 

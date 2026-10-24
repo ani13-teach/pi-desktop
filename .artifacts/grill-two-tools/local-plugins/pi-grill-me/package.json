@@ -1,0 +1,32 @@
+{
+  "name": "@local/pi-desktop-grill-me",
+  "version": "0.1.0",
+  "description": "通过人工问答明确需求边界，在确认前暂停实施。",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "files": [
+    "extension.ts",
+    "src",
+    "LICENSE",
+    "package.json"
+  ],
+  "pi": {
+    "extensions": [
+      "./dist/extension.js"
+    ],
+    "desktop": {
+      "entries": [
+        {
+          "path": "./dist/extension.js",
+          "id": "pi-grill-me",
+          "defaultEnabled": true
+        }
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-ai": "*"
+  }
+}

@@ -97,12 +97,13 @@ test("failed builds preserve the previously published complete manifest", async 
 test("production official packages load through the SDK, retain licenses and isolate hashed subagent factories", async t => {
   const f = await fixture(t);
   const plugins = await buildBuiltinPlugins({ output: f.output });
-  const ids = ["automode", "codemode", "model-thinking-memory", "pi-mcp", "pi-rpiv-todo", "pi-subagents", "pi-tool-search", "project-command-bash", "responses-instructions"];
+  const ids = ["automode", "codemode", "model-thinking-memory", "pi-grill-me", "pi-mcp", "pi-rpiv-todo", "pi-subagents", "pi-tool-search", "project-command-bash", "responses-instructions"];
   assert.deepEqual(new Set(plugins.map(p => p.id)), new Set(ids));
   const aliases = Object.fromEntries(plugins.map(p => [p.id, p.aliases]));
   for (const alias of ["pi-automode", "auto-mode"]) assert.ok(aliases.automode.includes(alias));
   for (const alias of ["pi-model-thinking-memory", "model-thinking-memory.ts"]) assert.ok(aliases["model-thinking-memory"].includes(alias));
   assert.ok(aliases.codemode.includes("codemode-preference"));
+  assert.ok(aliases["pi-grill-me"].includes("pi-desktop-grill-me"));
   for (const alias of ["pi-subagent", "pi-subagents"]) assert.ok(aliases["pi-subagents"].includes(alias));
   initTheme();
   const cwd = join(f.path, "workspace"), agentDir = join(f.path, "agent");
@@ -127,7 +128,7 @@ test("production official packages load through the SDK, retain licenses and iso
       for (const handler of extension.handlers.get("session_shutdown") ?? []) await handler({ type: "session_shutdown" }, { cwd, hasUI: false, sessionManager: { getSessionId: () => `build-${p.id}` } });
     }
   }
-  for (const path of ["automode/src/LICENSE.md", "pi-mcp/src/LICENSE", "pi-rpiv-todo/src/LICENSE", "pi-subagents/LICENSE"]) await readFile(join(f.output, path));
+  for (const path of ["automode/src/LICENSE.md", "pi-mcp/src/LICENSE", "pi-rpiv-todo/src/LICENSE", "pi-subagents/LICENSE", "pi-grill-me/LICENSE"]) await readFile(join(f.output, path));
   const subagent = join(f.output, "pi-subagents");
   const revision = await json(join(subagent, "dist/runtime.json"));
   const runtime = await readFile(join(subagent, "dist/runtime.mjs"));

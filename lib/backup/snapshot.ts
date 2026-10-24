@@ -8,7 +8,7 @@ import os from "node:os";
 import { collectRestoreState, restoreStateDirectories, restoreStateFiles, restoreStatePreservedPaths, verifyRestoreState } from "./restore-state.ts";
 import { captureUndo, materializeUndo } from "./undo-checkpoint.ts";
 import { allowedRelative, buildRestorePlan, type InternalPlan } from "./restore-plan.ts";
-import { writeArchive } from "./archive.ts";
+import { validateManifest, writeArchive } from "./archive.ts";
 import { timeBackupPhase } from "./timing.ts";
 import { prepareSnapshot } from "./prepare-snapshot.ts";
 import { ensurePrivateDirectory, executeRestore, type DeleteEntry, type UiParticipant } from "./transaction.ts";
@@ -59,6 +59,7 @@ export async function restoreSnapshot(o: SnapshotRestoreOptions, original: Backu
   const preserveExtensionSettings = installed.length > 0 || Boolean(await fs.lstat(path.join(o.agentDir,"extensions")).catch(()=>undefined));
   const {manifest, unavailable} = await timeBackupPhase("restore.prepare", () => prepareSnapshot({...o,preserveExtensionSettings}, original, stage, current, roots));
   if (!o.ui && !Object.keys(manifest.uiState ?? {}).length) delete manifest.uiState;
+  validatePreparedSnapshot(manifest);
   const desired = new Set(manifest.entries.map(e => path.resolve(roots[e.rootId], e.relativePath).toLowerCase()));
   const deletions: DeleteEntry[] = [];
   const currentResources = new Map(current.manifest.resources.map(resource => [resource.id, resource]));
@@ -124,6 +125,7 @@ export async function restoreSnapshot(o: SnapshotRestoreOptions, original: Backu
   }
   const pruneDirs = [...prune.values()].sort((a,b) => b.path.length - a.path.length);
   coverDeletions(manifest, roots, deletions, current);
+  validatePreparedSnapshot(manifest);
   const plan = await buildRestorePlan({...o, manifest, currentUiState: uiState, entriesOnly: true});
   if (plan.preview.resources.some(r => r.blocked || !r.mapped)) throw new Error("Prepared snapshot failed preflight");
   const undoBytes = [...plan.entries, ...deletions].reduce((bytes, entry) => bytes + (entry.state?.size ?? 0), 0);
@@ -140,6 +142,10 @@ export async function restoreSnapshot(o: SnapshotRestoreOptions, original: Backu
   const result = await timeBackupPhase("restore.transaction", () => executeRestore({...o, bindResourceIdentities: true, manifest, stageDir: stage, deletions, pruneDirs, preparedPlan: plan, expectedUiState: uiState, entriesOnly: true, replaceUi: o.mode === "full", expectedFingerprint: plan.preview.fingerprint, decisions: manifest.resources.map(r => ({resourceId: r.id, conflict: "replace" as const, activation: "enable" as const})).concat(manifest.uiState ? [{resourceId: "ui-preferences", conflict: "replace" as const, activation: "enable" as const}] : []), configurationConsent: true}));
   const preservedWarnings = current.preview.warnings.filter(warning => warning.startsWith("Preserved generated command output: "));
   return {...result, warnings: [...result.warnings, ...preservedWarnings], rollbackId, unavailable};
+}
+
+function validatePreparedSnapshot(manifest: BackupManifest) {
+  try { validateManifest(manifest); } catch { throw new Error("PREPARED_SNAPSHOT_INVALID"); }
 }
 
 function coverDeletions(manifest: BackupManifest, roots: Record<string, string>, deletions: DeleteEntry[], current: Collection) {

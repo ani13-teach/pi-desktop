@@ -3,7 +3,8 @@ import { preserveExtensionConfig } from "../../shared/backup-extension-rules.ts"
 import path from "node:path";
 import {randomUUID} from "node:crypto";
 import type {BackupManifest, BackupResource, Collection} from "./types.ts";
-import {copyPrivate, digest, within} from "./platform.ts";
+import {checkParents, copyPrivate, digest, fileState, within} from "./platform.ts";
+import {restoreStateFiles} from "./restore-state.ts";
 import {resolveSource} from "./source-paths.ts";
 import {remapStagedPaths} from "./remap.ts";
 import {IDENTITY_FILE, UNAVAILABLE_DIR, combineConfig, isMixedConfig} from "./snapshot-rules.ts";
@@ -97,13 +98,84 @@ export async function prepareSnapshot(o:{agentDir:string;mode:"full"|"merge";pre
   const nextCatalog:IdentityCatalog={version:1,items:o.mode==="merge"?structuredClone(currentCatalog.items):[],entities:o.mode==="merge"?structuredClone(currentCatalog.entities??[]):[]};
   for(const [scope,mapping]of scopes){nextCatalog.entities=nextCatalog.entities!.filter(e=>e.scope!==scope);nextCatalog.entities!.push(...mapping.entities);}
   const originalCount=manifest.entries.length;
+  const occupiedIds=new Set([...manifest.resources.map(r=>r.stableId),...currentCatalog.items.map(i=>i.id),...source.items.map(i=>i.id)].filter((id):id is string=>!!id).map(id=>id.toLowerCase()));
+  const freshId=async()=>{for(;;){const id=randomUUID();if(occupiedIds.has(id))continue;const target=path.join(o.agentDir,UNAVAILABLE_DIR,id);if(await fs.lstat(target).then(()=>true,e=>{if(e.code==="ENOENT")return false;throw e;}))continue;occupiedIds.add(id);return id;}};
+  const resourceId=(id:string)=>{let value="resource-"+id;while(manifest.resources.some(r=>r.id===value))value="retained-"+randomUUID();return value;};
+  const signature=(resource:BackupResource)=>manifest.entries.filter(e=>e.resourceId===resource.id).map(e=>[e.relativePath.slice(resource.relativePath.length+1),e.size,e.sha256]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
+  const retainedLocals=new Map<string,BackupResource>();
+  const retainLocal=async(item:CatalogItem)=>{
+    if(retainedLocals.has(item.id))return retainedLocals.get(item.id)!;
+    let local=current.manifest.resources.find(r=>r.stableId===item.id&&path.resolve(currentRoots.get(r.rootId)!.originalPath,r.relativePath)===path.resolve(item.path));
+    const relative=path.relative(o.agentDir,item.path).split(path.sep).join("/");
+    if(item.rootKind!=="agent"||relative!==UNAVAILABLE_DIR+"/"+item.id)return;
+    let entries=restoreStateFiles(current).filter(e=>e.resourceId===local?.id).map(entry=>({...entry,sha256:current.entries.find(e=>e.path===entry.path)?.sha256}));
+    if(!local){
+      // Merge scans only incoming targets. A catalog candidate is limited to the
+      // single configuration document produced by preserveRaw, never a directory merge.
+      if(!await fs.lstat(item.path).then(()=>true,e=>{if(e.code==="ENOENT")return false;throw e;}))return;
+      await checkParents(item.path);
+      const names=await fs.readdir(item.path,{withFileTypes:true});
+      if(names.length!==1||!names[0].isFile()||names[0].isSymbolicLink()||names[0].name!==path.posix.basename(item.unavailable!.originalRelativePath))return;
+      const relativePath=relative+"/"+names[0].name,source=path.join(item.path,names[0].name),state=await fileState(source);if(!state)return;
+      local={id:"local-"+item.id,stableId:item.id,rootId:agentRoot!.id,relativePath:relative,label:names[0].name,kind:item.unavailable!.originalKind as BackupResource["kind"],executable:false,sensitive:true,availability:"offlineReady"};
+      entries=[{path:agentRoot!.id+"/"+relativePath,rootId:agentRoot!.id,resourceId:local.id,relativePath,kind:local.kind,source,size:state.size,dev:state.dev,ino:state.ino,mtimeMs:state.mtimeMs,ctimeMs:state.ctimeMs,sha256:state.hash}];
+    }
+    if(!entries.length)return;
+    const files=await Promise.all(entries.map(async entry=>{
+      if(!entry.source)throw new Error("Previous quarantine source unavailable");
+      const state=await fileState(entry.source);
+      if(!state||state.size!==entry.size||entry.sha256&&state.hash!==entry.sha256||["dev","ino","mtimeMs","ctimeMs"].some(key=>entry[key as keyof typeof entry]!==undefined&&entry[key as keyof typeof entry]!==state[key as keyof typeof state]))throw new Error("Previous quarantine source changed");
+      return {entry,state};
+    }));
+    const localSignature=files.map(({entry,state})=>[entry.relativePath.slice(local.relativePath.length+1),state.size,state.hash]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
+    const collision=manifest.resources.find(r=>r.stableId===item.id||path.resolve(roots[r.rootId],r.relativePath)===path.resolve(item.path));
+    if(collision){
+      const prior=priorUnavailable.get(collision.stableId??"");
+      if(prior?.sourceId&&prior.sourceId===item.unavailable?.sourceId&&JSON.stringify(signature(collision))===JSON.stringify(localSignature)){retainedLocals.set(item.id,collision);return collision;}
+      const archived=signature(collision);
+      let match:CatalogItem|undefined;
+      if(prior?.sourceId&&UUID.test(prior.sourceId)&&archived.length===1)for(const candidate of currentCatalog.items){
+        if(candidate.id===item.id||candidate.unavailable?.sourceId!==prior.sourceId||manifest.resources.some(r=>r.stableId===candidate.id)||path.resolve(candidate.path)!==path.resolve(o.agentDir,UNAVAILABLE_DIR,candidate.id))continue;
+        if(!await fs.lstat(candidate.path).then(()=>true,e=>{if(e.code==="ENOENT")return false;throw e;}))continue;
+        await checkParents(candidate.path);const names=await fs.readdir(candidate.path,{withFileTypes:true});
+        if(names.length!==1||!names[0].isFile()||names[0].isSymbolicLink()||names[0].name!==archived[0][0])continue;
+        const state=await fileState(path.join(candidate.path,names[0].name));
+        if(state&&state.size===archived[0][1]&&state.hash===archived[0][2]){match=candidate;break;}
+      }
+      const oldBase=collision.relativePath,id=match?.id??await freshId(),base=UNAVAILABLE_DIR+"/"+id;
+      for(const entry of manifest.entries)if(entry.resourceId===collision.id){entry.relativePath=base+entry.relativePath.slice(oldBase.length);entry.rootId=agentRoot!.id;entry.path=entry.rootId+"/"+entry.relativePath;}
+      collision.stableId=id;collision.rootId=agentRoot!.id;collision.relativePath=base;
+      if(prior)priorUnavailable.set(id,prior);
+      if(match)retainedLocals.set(match.id,collision);
+    }
+    const copy={...local,id:resourceId(item.id),rootId:agentRoot!.id};manifest.resources.push(copy);
+    for(const {entry,state}of files){manifest.entries.push({rootId:copy.rootId,resourceId:copy.id,path:copy.rootId+"/"+entry.relativePath,relativePath:entry.relativePath,kind:copy.kind,size:state.size,sha256:state.hash});await copyPrivate(entry.source!,path.join(stage,String(manifest.entries.length-1)),{hash:state.hash,size:state.size});}
+    quarantineRecords.set(item.id,item.unavailable);retainedLocals.set(item.id,copy);return copy;
+  };
+  const retainRelated=async(sourceId:string|undefined)=>{
+    if(!sourceId||!UUID.test(sourceId))return [];
+    const archiveCandidates=manifest.resources.filter(r=>r.relativePath.startsWith(UNAVAILABLE_DIR+"/")&&priorUnavailable.get(r.stableId??"")?.sourceId===sourceId);
+    const localCandidates=currentCatalog.items.filter(i=>i.unavailable?.sourceId===sourceId||archiveCandidates.some(r=>r.stableId===i.id)).sort((a,b)=>Number(archiveCandidates.some(r=>r.stableId===b.id))-Number(archiveCandidates.some(r=>r.stableId===a.id)));
+    const candidates=[...archiveCandidates];
+    for(const item of localCandidates){const candidate=await retainLocal(item);if(candidate&&!candidates.includes(candidate))candidates.push(candidate);}
+    return candidates;
+  };
   const preserveRaw=async(resource:BackupResource,indices:number[],reason:string)=>{
-    const prior=currentCatalog.items.find(i=>i.unavailable?.sourceId===resource.stableId),id=prior?.id??randomUUID();const base=UNAVAILABLE_DIR+"/"+id;
-    const copy:BackupResource={...resource,id:"resource-"+id,stableId:id,rootId:agentRoot!.id,relativePath:base,availability:"offlineReady",sensitive:true};manifest.resources.push(copy);
+    // Stage filenames are entry indices: retain/move descriptors in place, never remove entries.
+    const candidates=await retainRelated(resource.stableId);
+    const wanted=indices.map(index=>{const entry=manifest.entries[index];return [path.posix.basename(resource.relativePath)+entry.relativePath.slice(resource.relativePath.length),entry.size,entry.sha256];}).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
+    for(const candidate of candidates)if((quarantineRecords.get(candidate.stableId!)??priorUnavailable.get(candidate.stableId!))?.sourceId===resource.stableId&&JSON.stringify(signature(candidate))===JSON.stringify(wanted))return candidate;
+    const id=await freshId(),base=UNAVAILABLE_DIR+"/"+id;
+    const copy:BackupResource={...resource,id:resourceId(id),stableId:id,rootId:agentRoot!.id,relativePath:base,availability:"offlineReady",sensitive:true};manifest.resources.push(copy);
     for(const index of indices){const entry=manifest.entries[index],suffix=entry.relativePath.slice(resource.relativePath.length);const relativePath=base+"/"+path.posix.basename(resource.relativePath)+(suffix||"");manifest.entries.push({...entry,rootId:agentRoot!.id,resourceId:copy.id,relativePath,path:agentRoot!.id+"/"+relativePath});await copyPrivate(path.join(stage,String(index)),path.join(stage,String(manifest.entries.length-1)),{hash:entry.sha256,size:entry.size});}
     quarantineRecords.set(id,{reason,originalTarget:originalTargets.get(resource.id)??path.resolve(roots[resource.rootId],resource.relativePath),originalRelativePath:resource.relativePath,originalRootKind:manifest.roots.find(r=>r.id===resource.rootId)!.kind,originalKind:resource.kind,sourceId:resource.stableId});return copy;
   };
-  for(const resource of [...manifest.resources]){
+  const incomingResources=[...manifest.resources];
+  const quarantineSources=new Set(incomingResources.filter(resource=>resource.relativePath.startsWith(UNAVAILABLE_DIR+"/")).map(resource=>priorUnavailable.get(resource.stableId??"")?.sourceId));
+  // Existing quarantine versions need collision protection even when no active
+  // configuration is sanitized (or no active configuration was archived).
+  for(const sourceId of quarantineSources)await retainRelated(sourceId);
+  for(const resource of incomingResources){
     const indices=manifest.entries.map((entry,index)=>entry.resourceId===resource.id&&index<originalCount?index:-1).filter(i=>i>=0);
     const mapping=passthrough.has(resource.id)?undefined:scopes.get(entityScope(manifest,resource));
     if(resource.relativePath.startsWith(UNAVAILABLE_DIR+"/")){reasons.set(resource.id,reasons.get(resource.id)??"Content retained outside active discovery");continue;}

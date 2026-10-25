@@ -140,9 +140,8 @@ function fixture(t, extraOptions = {}) {
         removeEventListener: name => listeners.delete(name),
       };
       f.hook.scrollContainerRef.current = container;
-      cleanups.push(f.effect('container.addEventListener("scroll"')());
-      return { container, emit: () => listeners.get("scroll")(),
-        wheel: event => listeners.get("wheel")(event), listeners };
+      return { container, emit: () => listeners.get("scroll")?.(),
+        wheel: event => listeners.get("wheel")?.(event), listeners };
     },
   };
   f.render();
@@ -155,7 +154,7 @@ function fixture(t, extraOptions = {}) {
   return f;
 }
 
-test("valid prepend uses the latest callback synchronously before changing messages or IDs", async t => {
+test("valid prepend changes messages and IDs without invoking obsolete scroll callbacks", async t => {
   const calls = [];
   const f = fixture(t, { onBeforeHistoryPrepend: () => calls.push("old") });
   await f.seed();
@@ -169,22 +168,20 @@ test("valid prepend uses the latest callback synchronously before changing messa
   f.requests.at(-1).respond({ context: context("older") });
   assert.deepEqual(await pending, context("older"));
   f.render();
-  assert.deepEqual(calls, [{ messages: ["tail"], ids: ["tail"] }]);
+  assert.deepEqual(calls, []);
   assert.deepEqual(f.hook.messages.map(m => m.content), ["older", "tail"]);
   assert.deepEqual(f.hook.entryIds, ["older", "tail"]);
   assert.deepEqual(f.hook.data.context.entryIds, ["older", "tail"]);
   assert.equal(f.hook.historyCursor, "older");
 });
 
-test("a synchronous context replacement inside the prepend callback prevents the old apply", async t => {
+test("a context replacement prevents an older history response from applying", async t => {
   const f = fixture(t);
   await f.seed();
-  let replacement;
-  f.render({ onBeforeHistoryPrepend: () => {
-    replacement = f.hook.loadContext("session-a", "leaf-b");
-  } });
   const pending = f.hook.loadContext("session-a", "leaf-a", "tail");
-  f.requests.at(-1).respond({ context: context("stale-history") });
+  const stale = f.requests.at(-1);
+  const replacement = f.hook.loadContext("session-a", "leaf-b");
+  stale.respond({ context: context("stale-history") });
   assert.equal(await pending, undefined);
   f.render();
   assert.deepEqual(f.hook.entryIds, ["tail"]);
@@ -387,7 +384,7 @@ test("duplicates share one request and apply; mismatched cursors or leaves are r
   assert.deepEqual(first, context("older"));
   assert.equal(first, second);
   f.render();
-  assert.equal(prepends, 1);
+  assert.equal(prepends, 0, "no viewport compensation callback");
   assert.deepEqual(f.hook.entryIds, ["older", "tail"]);
   assert.deepEqual(f.hook.messages.map(m => m.content), ["older", "tail"]);
   assert.equal(await f.hook.loadContext("session-a", "leaf-a", "tail"), undefined);
@@ -404,7 +401,7 @@ test("a nonempty page with an unchanged cursor stops pagination and cannot apply
   assert.equal((await pending).hasMore, false);
   assert.equal(await f.hook.loadContext("session-a", "leaf-a", "tail"), undefined);
   f.render();
-  assert.equal(prepends, 1);
+  assert.equal(prepends, 0);
   assert.equal(f.hook.hasEarlierMessages, false);
   assert.equal(f.requests.length, count);
 });
@@ -429,7 +426,7 @@ test("one aborted history consumer does not cancel the shared page or its other 
         ? [undefined, context("older")] : [context("older"), undefined]);
       f.render();
       assert.equal(f.requests.length, count);
-      assert.equal(prepends, 1);
+      assert.equal(prepends, 0);
       assert.deepEqual(f.hook.entryIds, ["older", "tail"]);
     });
   }
@@ -490,7 +487,7 @@ test("an empty metadata page advances without a prepend commit, then older messa
   f.requests.at(-1).respond({ context: context("older", false) });
   assert.deepEqual(await older, context("older", false));
   f.render();
-  assert.equal(prepends, 1);
+  assert.equal(prepends, 0);
   assert.deepEqual(f.hook.entryIds, ["older", "tail"]);
   assert.equal(f.hook.hasEarlierMessages, false);
 });
@@ -606,76 +603,40 @@ test("session identity changes, synchronous session prop changes, and unmount re
   }
 });
 
-test("compensation keeps follow intent, ignores its own scroll event, then recognizes real user motion", t => {
+test("manual scrolling has no runtime listeners, compensation or reattachment API", t => {
   const f = fixture(t);
-  const { container, emit } = f.scrollFixture();
-  container.scrollTop = 200;
-  emit();
-  assert.equal(f.hook.isFollowingTail(), false);
-  f.hook.applyScrollCompensation(5000);
-  assert.equal(container.scrollTop, 900, "browser clamping is respected");
-  assert.equal(f.hook.isFollowingTail(), false);
-  emit();
-  assert.equal(f.hook.isFollowingTail(), false, "compensation must not reattach at the tail");
-  container.scrollTop = 899;
-  emit();
-  assert.equal(f.hook.isFollowingTail(), false, "upward motion detaches even within the tail tolerance");
-  container.scrollTop = 900;
-  emit();
-  assert.equal(f.hook.isFollowingTail(), true, "downward motion to the tail reattaches");
-  f.hook.applyScrollCompensation(400);
-  emit();
-  assert.equal(f.hook.isFollowingTail(), true);
-  container.scrollTop = 390;
-  emit();
-  assert.equal(f.hook.isFollowingTail(), false);
-  assert.equal(f.hook.scrollNavigationRevisionRef.current, 0);
+  const { container, emit, wheel, listeners } = f.scrollFixture();
+  for (const top of [200, 899, 900, 390]) {
+    container.scrollTop = top;
+    emit();
+    wheel({ deltaY: -1 });
+    assert.equal(container.scrollTop, top);
+  }
+  assert.equal(listeners.size, 0);
+  for (const name of ["isFollowingTail", "applyScrollCompensation", "restoreViewport", "scrollNavigationRevisionRef", "scrollViewportSuspendedRef", "promptAnchorActive"]) {
+    assert.equal(name in f.hook, false, name);
+  }
 });
 
-test("upward wheel detaches before scroll and only downward movement reattaches", t => {
+test("explicit message navigation only writes the chat container and cancels pending send positioning", t => {
   const f = fixture(t);
-  const { container, emit, wheel } = f.scrollFixture();
-  f.hook.scrollToBottom("auto");
-  wheel({ deltaY: -1 });
-  assert.equal(f.hook.isFollowingTail(), false);
-  emit();
-  assert.equal(f.hook.isFollowingTail(), false, "an unchanged tail must not undo wheel intent");
-  container.scrollTop = 899;
-  emit();
-  assert.equal(f.hook.isFollowingTail(), false);
-  wheel({ deltaY: 1 });
-  assert.equal(f.hook.isFollowingTail(), false);
-  container.scrollTop = 900;
-  emit();
-  assert.equal(f.hook.isFollowingTail(), true);
-  wheel({ deltaY: -1, ctrlKey: true });
-  assert.equal(f.hook.isFollowingTail(), true, "zoom does not change follow intent");
+  const { container } = f.scrollFixture();
+  f.hook.pendingScrollToUserRef.current = true;
+  f.hook.scrollToMessage({ getBoundingClientRect: () => ({ top: 100 }) });
+  assert.equal(container.scrollTop, 384);
+  assert.equal(f.hook.initialScrollDoneRef.current, true);
+  assert.equal(f.hook.pendingScrollToUserRef.current, false);
 });
 
-test("a different user coordinate before the compensation event is not swallowed", t => {
+test("send positioning waits for its spacer and excludes an existing spacer from measurement", t => {
   const f = fixture(t);
-  const { container, emit } = f.scrollFixture();
-  f.hook.applyScrollCompensation(500);
-  container.scrollTop = 490;
-  emit();
-  assert.equal(f.hook.isFollowingTail(), false);
-});
-
-test("explicit message navigation increments revision but compensation and tail scrolling do not", t => {
-  const f = fixture(t);
-  f.scrollFixture();
-  const revision = f.hook.scrollNavigationRevisionRef;
-  const element = { getBoundingClientRect: () => ({ top: 100 }) };
-  f.hook.scrollToMessage(element);
-  assert.equal(revision.current, 1);
-  f.hook.lastUserMsgRef.current = element;
-  f.hook.scrollUserMsgToTop();
-  assert.equal(revision.current, 2);
-  f.hook.scrollToBottom("auto");
-  f.hook.applyScrollCompensation(400);
-  f.render();
-  assert.equal(f.hook.scrollNavigationRevisionRef, revision);
-  assert.equal(revision.current, 2);
-  assert.equal(f.hook.promptAnchorActive, false);
-  assert.equal(f.hook.isFollowingTail(), true);
+  const { container } = f.scrollFixture();
+  f.hook.lastUserMsgRef.current = { getBoundingClientRect: () => ({ top: 100 }) };
+  assert.equal(f.hook.scrollUserMsgToTop(), false);
+  assert.equal(container.scrollTop, 300);
+  const style = { height: "600px" };
+  f.hook.promptAnchorSpacerRef.current = { style, getBoundingClientRect: () => ({ top: 120 }) };
+  assert.equal(f.hook.scrollUserMsgToTop(), true);
+  assert.equal(style.height, "64px");
+  assert.equal(container.scrollTop, 384);
 });

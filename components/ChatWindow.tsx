@@ -22,13 +22,9 @@ import { useDragDrop } from "@/hooks/useDragDrop";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import type { ToolEntry } from "@/lib/tool-presets";
-import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { createChatMessageKeys } from "@/lib/chat-viewport";
-import { useChatViewportAnchor } from "@/hooks/useChatViewportAnchor";
 import {
-  getPromptAnchorSpacerHeight,
   getVisibleRenderWindow,
-  isScrollAtTail,
   VISIBLE_PAGE_SIZE,
 } from "@/lib/chat-lazy-load";
 
@@ -36,8 +32,6 @@ interface Props {
   session: SessionInfo | null;
   searchTarget?: { sessionId: string; entryId: string; blockIndex?: number } | null;
   onSearchTargetHandled?: (target: { sessionId: string; entryId: string }) => void;
-  initialScrollPosition?: ChatScrollPosition | null;
-  onScrollPositionChange?: (sessionId: string, position: ChatScrollPosition) => void;
   sessionRunning?: boolean;
   newSessionCwd: string | null;
   newSessionDraftKey: string | null;
@@ -134,14 +128,8 @@ function withAssistantBlocks(
   return next;
 }
 
-function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = false, reveal = false, children, t, onBeforeResize, onAfterResize }: { messageCount: number; toolCallCount: number; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: (key: string, params?: Record<string, string | number>) => string; onBeforeResize: () => void; onAfterResize: () => void }) {
+function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = false, reveal = false, children, t }: { messageCount: number; toolCallCount: number; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: (key: string, params?: Record<string, string | number>) => string }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
-  const previousExpansionRef = useRef({ expanded, reveal });
-  useLayoutEffect(() => {
-    const previous = previousExpansionRef.current;
-    previousExpansionRef.current = { expanded, reveal };
-    if (previous.expanded !== expanded || previous.reveal !== reveal) onAfterResize();
-  }, [expanded, reveal, onAfterResize]);
   useLayoutEffect(() => {
     if (reveal) setExpanded(true);
   }, [reveal]);
@@ -153,7 +141,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = fa
       <button
         type="button"
         aria-expanded={expanded || reveal}
-        onClick={() => { onBeforeResize(); setExpanded((v) => !v); }}
+        onClick={() => setExpanded((v) => !v)}
         style={{
           display: "flex",
           alignItems: "center",
@@ -186,7 +174,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = fa
   );
 }
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onContextUsageChange, onOpenFile, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, sessionRunning, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onContextUsageChange, onOpenFile, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const completionNotificationsEnabled = session?.relation?.kind !== "subagent";
@@ -214,14 +202,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
 
   const messageContentRef = useRef<HTMLDivElement | null>(null);
   const messageKeyFor = useMemo(createChatMessageKeys, []);
-  const beforeHistoryPrependRef = useRef<() => void>(() => {});
-  const handleBeforeHistoryPrepend = useCallback(() => beforeHistoryPrependRef.current(), []);
-  const initialScrollPositionRef = useRef(searchTarget ? null : initialScrollPosition ?? null);
-  const [pendingScrollRestore, setPendingScrollRestore] = useState<Extract<ChatScrollPosition, { atBottom: false }> | null>(() => {
-    const position = initialScrollPositionRef.current;
-    return position && !position.atBottom ? position : null;
-  });
-  const [restoreAnchorReady, setRestoreAnchorReady] = useState(false);
 
   const {
     loading, error, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, streamState,
@@ -234,19 +214,16 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     agentPhase,
     isNew,
     sessionIdRef, scrollContainerRef,
-    lastUserMsgRef, promptAnchorActive,
+    lastUserMsgRef, promptAnchorSpacerRef,
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction,
     handleRecallQueue,
     handleBuiltinSlashCommand,
-    handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands, scrollUserMsgToTop,
-    loadContext, activeLeafId, scrollToBottom, scrollToMessage,
-    applyScrollCompensation, isFollowingTail, scrollNavigationRevisionRef, scrollViewportSuspendedRef, restoreViewport,
+    handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands,
+    loadContext, activeLeafId, scrollToMessage,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionDraftKey, onAgentEnd: wrappedOnAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked,
     modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
-    deferInitialScroll: Boolean(pendingScrollRestore),
-    onBeforeHistoryPrepend: handleBeforeHistoryPrepend,
   });
   const sessionBusy = agentRunning || bashRunning;
   const [quotedSelection, setQuotedSelection] = useState<{
@@ -415,7 +392,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
 
   // --- Lazy-load historical messages ---
   // Only render the last N messages initially. When the user scrolls to the
-  // top, load another page while keeping the scroll position stable.
+  // top, load another page.
   const [visibleCount, setVisibleCount] = useState(VISIBLE_PAGE_SIZE);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const loadingOlderRef = useRef(false);
@@ -427,9 +404,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     olderLoadGenerationRef.current += 1;
     loadingOlderRef.current = false;
   }
-  const restoreStartedRef = useRef(false);
-  const pendingScrollRestoreRef = useRef(pendingScrollRestore);
-  pendingScrollRestoreRef.current = pendingScrollRestore;
   const [pendingSearchScroll, setPendingSearchScroll] = useState<Props["searchTarget"]>(null);
   const searchMessage = messages[entryIds.indexOf(pendingSearchScroll?.entryId ?? "")];
   const searchBlock = searchMessage?.role === "assistant"
@@ -439,122 +413,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     : undefined;
   const searchHistoryRef = useRef({ entryIds, historyCursor, hasEarlierMessages });
   searchHistoryRef.current = { entryIds, historyCursor, hasEarlierMessages };
-  const viewportAnchor = useChatViewportAnchor({
-    containerRef: scrollContainerRef,
-    contentRef: messageContentRef,
-    scope: `${session?.id ?? sessionIdRef.current ?? ""}|${activeLeafId ?? ""}`,
-    enabled: !loading && !pendingScrollRestore && !searchTarget,
-    navigationRevisionRef: scrollNavigationRevisionRef,
-    suspendedRef: scrollViewportSuspendedRef,
-    isFollowingTail,
-    applyScrollCompensation,
-    restoreViewport,
-  });
-  beforeHistoryPrependRef.current = viewportAnchor.beforeHistoryPrepend;
-
-  useLayoutEffect(() => {
-    const sessionId = session?.id;
-    const container = scrollContainerRef.current;
-    const content = messageContentRef.current;
-    if (!sessionId || !onScrollPositionChange || !container || !content) return;
-    return () => {
-      if (pendingScrollRestoreRef.current) return;
-      if (isScrollAtTail(container.scrollTop, container.clientHeight, container.scrollHeight)) {
-        onScrollPositionChange(sessionId, { atBottom: true });
-        return;
-      }
-      const viewportTop = container.getBoundingClientRect().top;
-      const candidates = Array.from(content.children).flatMap((element) => {
-        if (!(element instanceof HTMLElement) || !element.dataset.entryId) return [];
-        const rect = element.getBoundingClientRect();
-        return [{ entryId: element.dataset.entryId, top: rect.top, bottom: rect.bottom }];
-      });
-      const anchor = findChatScrollAnchor(candidates, viewportTop);
-      if (!anchor) return;
-      onScrollPositionChange(sessionId, {
-        atBottom: false,
-        ...anchor,
-        oldestEntryId: searchHistoryRef.current.historyCursor,
-      });
-    };
-  }, [loading, onScrollPositionChange, scrollContainerRef, session?.id]);
-
-  useEffect(() => {
-    if (searchTarget) setPendingScrollRestore(null);
-  }, [searchTarget]);
-
-  useEffect(() => {
-    const position = pendingScrollRestore;
-    const sessionId = session?.id;
-    if (!position || !sessionId || loading || searchTarget || restoreStartedRef.current) return;
-    restoreStartedRef.current = true;
-    const controller = new AbortController();
-
-    const locate = async () => {
-      const initialHistory = searchHistoryRef.current;
-      if (initialHistory.entryIds.includes(position.anchorEntryId)) {
-        setVisibleCount((current) => Math.max(current, initialHistory.entryIds.length * 2));
-        setRestoreAnchorReady(true);
-        return;
-      }
-
-      const loadGeneration = ++olderLoadGenerationRef.current;
-      loadingOlderRef.current = true;
-      let before = initialHistory.historyCursor;
-      let hasMore = initialHistory.hasEarlierMessages;
-      try {
-        while (hasMore && before && !controller.signal.aborted) {
-          const context = await loadContext(sessionId, activeLeafId, before, { signal: controller.signal });
-          if (controller.signal.aborted) return;
-          if (!context) {
-            scrollToBottom("instant");
-            setPendingScrollRestore(null);
-            return;
-          }
-          setVisibleCount((current) => current + Math.max(VISIBLE_PAGE_SIZE, context.messages.length * 2));
-          if (context.entryIds.includes(position.anchorEntryId)) {
-            setRestoreAnchorReady(true);
-            return;
-          }
-          if (context.oldestEntryId === position.oldestEntryId) break;
-          before = context.oldestEntryId;
-          hasMore = context.hasMore;
-        }
-        if (!controller.signal.aborted) {
-          scrollToBottom("instant");
-          setPendingScrollRestore(null);
-        }
-      } finally {
-        if (olderLoadGenerationRef.current === loadGeneration) loadingOlderRef.current = false;
-      }
-    };
-
-    void locate();
-    return () => {
-      controller.abort();
-      // A branch change cancels restoration and must reveal the new context.
-      setPendingScrollRestore(null);
-    };
-  }, [activeLeafId, loadContext, loading, pendingScrollRestore, scrollToBottom, searchTarget, session?.id]);
-
-  useLayoutEffect(() => {
-    const position = pendingScrollRestore;
-    const content = messageContentRef.current;
-    if (!position || !content || searchTarget) return;
-    const element = Array.from(content.children).find((candidate) => (
-      candidate instanceof HTMLElement && candidate.dataset.entryId === position.anchorEntryId
-    ));
-    if (element instanceof HTMLElement) {
-      scrollToMessage(element, position.anchorOffset);
-      setPendingScrollRestore(null);
-      return;
-    }
-    if (restoreAnchorReady) {
-      scrollToBottom("instant");
-      setPendingScrollRestore(null);
-    }
-  }, [entryIds, pendingScrollRestore, restoreAnchorReady, scrollToBottom, scrollToMessage, searchTarget, visibleCount]);
-
   useEffect(() => {
     if (!searchTarget || loading) return;
     const controller = new AbortController();
@@ -606,7 +464,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
         // No older history loaded yet: fetch the previous page from the server
-        // and prepend it; the viewport anchor follows the resulting DOM commit.
+        // and prepend it.
         // Skip while a page is already loading or nothing older exists.
         if (loadingOlderRef.current) return;
         if (!hasEarlierMessages) return;
@@ -818,104 +676,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const hasStreamingContent = Boolean(streamState.streamingMessage
     && isDisplayableMessage(streamState.streamingMessage, { ...displayOptions, isStreaming: true }));
   const messageCwd = session?.cwd ?? newSessionCwd ?? undefined;
-  const promptAnchorSpacerRef = useRef<HTMLDivElement | null>(null);
-  const promptAnchorSpacerHeightRef = useRef(0);
-  const promptAnchorMeasureFrameRef = useRef<number | null>(null);
-  const promptAnchorAdjustmentDoneRef = useRef(false);
-  const promptAnchorUpdateRef = useRef<(() => void) | null>(null);
-
-  useLayoutEffect(() => {
-    const spacer = promptAnchorSpacerRef.current;
-    if (!agentRunning || !promptAnchorActive) {
-      promptAnchorUpdateRef.current = null;
-      promptAnchorSpacerHeightRef.current = 0;
-      promptAnchorAdjustmentDoneRef.current = false;
-      if (spacer) spacer.style.height = "";
-      return;
-    }
-
-    const container = scrollContainerRef.current;
-    const messageContent = messageContentRef.current;
-    const userMessage = lastUserMsgRef.current;
-    if (!container || !messageContent || !userMessage || !spacer) return;
-
-    let disposed = false;
-    const updatePromptAnchorSpacer = () => {
-      if (
-        disposed
-        || scrollContainerRef.current !== container
-        || messageContentRef.current !== messageContent
-        || lastUserMsgRef.current !== userMessage
-        || promptAnchorSpacerRef.current !== spacer
-      ) return;
-
-      const containerTop = container.getBoundingClientRect().top;
-      const userMessageTop = userMessage.getBoundingClientRect().top
-        - containerTop
-        + container.scrollTop;
-      const targetTop = Math.max(0, userMessageTop - 16);
-      const contentEnd = spacer.getBoundingClientRect().top
-        - containerTop
-        + container.scrollTop;
-      const nextPromptAnchorSpacerHeight = getPromptAnchorSpacerHeight(
-        targetTop,
-        contentEnd,
-        container.clientHeight,
-      );
-
-      const isInitialMeasurement = !promptAnchorAdjustmentDoneRef.current;
-      const needsInitialAdjustment = isInitialMeasurement
-        && nextPromptAnchorSpacerHeight > 0;
-      if (isInitialMeasurement) promptAnchorAdjustmentDoneRef.current = true;
-      if (nextPromptAnchorSpacerHeight === promptAnchorSpacerHeightRef.current) return;
-
-      promptAnchorSpacerHeightRef.current = nextPromptAnchorSpacerHeight;
-      spacer.style.height = nextPromptAnchorSpacerHeight > 0
-        ? `${nextPromptAnchorSpacerHeight}px`
-        : "";
-      if (needsInitialAdjustment) scrollUserMsgToTop();
-    };
-
-    promptAnchorUpdateRef.current = updatePromptAnchorSpacer;
-    const schedulePromptAnchorMeasure = () => {
-      if (disposed || promptAnchorMeasureFrameRef.current !== null) return;
-      promptAnchorMeasureFrameRef.current = requestAnimationFrame(() => {
-        promptAnchorMeasureFrameRef.current = null;
-        updatePromptAnchorSpacer();
-      });
-    };
-
-    updatePromptAnchorSpacer();
-    const observer = typeof ResizeObserver === "undefined"
-      ? null
-      : new ResizeObserver(schedulePromptAnchorMeasure);
-    observer?.observe(container);
-    observer?.observe(messageContent);
-    observer?.observe(userMessage);
-    return () => {
-      disposed = true;
-      if (promptAnchorUpdateRef.current === updatePromptAnchorSpacer) {
-        promptAnchorUpdateRef.current = null;
-      }
-      observer?.disconnect();
-      if (promptAnchorMeasureFrameRef.current !== null) {
-        cancelAnimationFrame(promptAnchorMeasureFrameRef.current);
-        promptAnchorMeasureFrameRef.current = null;
-      }
-    };
-  }, [
-    agentRunning,
-    lastUserMsgRef,
-    messages.length,
-    promptAnchorActive,
-    scrollContainerRef,
-    scrollUserMsgToTop,
-  ]);
-
-  useLayoutEffect(() => {
-    promptAnchorUpdateRef.current?.();
-  }, [streamState.streamingMessage]);
-
   const availableThinkingLevels = displayModelValue
     ? (modelThinkingLevels[`${displayModelValue.provider}:${displayModelValue.modelId}`] ?? null)
     : null;
@@ -1053,7 +813,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         <div
           ref={scrollContainerRef}
           className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-4 [scrollbar-width:none]"
-          style={{ visibility: pendingScrollRestore ? "hidden" : undefined, overflowAnchor: "none" }}
+          style={{ overflowAnchor: "none" }}
         >
           <div style={{ minWidth: 0, padding: `0 ${CHAT_COLUMN_PADDING}px` }}>
             <div ref={messageContentRef} onPointerUp={captureQuotedSelection} style={{ width: "100%", minWidth: 0, maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
@@ -1115,9 +875,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   />
                 );
                 if (!isVisible) return view;
-                // The entry id is what the question list and the scroll restore
-                // look messages up by; the last prompt additionally anchors the
-                // “keep the prompt in view while the agent works” spacer.
+                // Entry IDs support navigation; the last prompt anchors the send spacer.
                 return (
                   <div
                     key={`${keyPrefix}-${messageKey}`}
@@ -1226,7 +984,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 if (processViews.length > 0) {
                   rendered.push(
                     <div key={`process-group-${messageKeyFor(messages[userIdx], entryIds[userIdx])}`} data-scroll-key={`process-group-${messageKeyFor(messages[userIdx], entryIds[userIdx])}`}>
-                      <ProcessDetailsGroup messageCount={processViews.length} toolCallCount={processToolCount} defaultExpanded={!isLiveTail && !finalAnswerMessage} reveal={revealProcess} t={t} onBeforeResize={viewportAnchor.capture} onAfterResize={viewportAnchor.reconcile}>
+                      <ProcessDetailsGroup messageCount={processViews.length} toolCallCount={processToolCount} defaultExpanded={!isLiveTail && !finalAnswerMessage} reveal={revealProcess} t={t}>
                         {processViews}
                       </ProcessDetailsGroup>
                     </div>,
@@ -1306,7 +1064,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             </div>
           </div>
         </div>
-        {isMobile || pendingScrollRestore ? null : (
+        {isMobile ? null : (
           <ChatMinimap
             questions={questions}
             scrollContainer={scrollContainerRef}

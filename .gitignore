@@ -5,3 +5,8 @@ node_modules/
 *.log
 # 16MB copy of npm, produced by `npm run vendor:npm`
 vendor/
+.artifacts/
+.grill-me/
+output/
+Microsoft/
+.tmp-*

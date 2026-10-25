@@ -39,11 +39,9 @@ test("all active-session transitions share one persistence effect", () => {
   );
 });
 
-test("keeps chat scroll positions in page memory by session id", () => {
-  assert.match(source, /useRef\(new Map<string, ChatScrollPosition>\(\)\)/);
-  assert.match(source, /sessionScrollPositionsRef\.current\.set\(sessionId, position\)/);
-  assert.match(source, /initialScrollPosition=\{selectedSession \? sessionScrollPositionsRef\.current\.get\(selectedSession\.id\) \?\? null : null\}/);
-  assert.match(source, /onScrollPositionChange=\{handleSessionScrollPositionChange\}/);
+test("remounts chat without retaining session scroll positions", () => {
+  assert.match(source, /key=\{sessionKey\}/);
+  assert.doesNotMatch(source, /sessionScrollPositionsRef|ChatScrollPosition|initialScrollPosition|onScrollPositionChange/);
   assert.doesNotMatch(source, /localStorage[^\n]*sessionScroll/i);
 });
 
@@ -89,7 +87,6 @@ test("New restores the draft after session navigation and workspace auto-restore
         workspaceRestoreTokenRef: { current: 0 },
         suppressCwdBumpRef: { current: false },
         branchLeafChangeFnRef: { current: null },
-        liveFollowFrameRef: { current: null },
         bashRecoveryIdRef: { current: 0 },
         cancelEventStreamGrace() {},
         closeEvents() {},

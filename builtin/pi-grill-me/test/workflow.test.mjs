@@ -85,6 +85,66 @@ test('registers only two model-only sequential tools, five commands; ordinary re
   await h.begin(); assert.equal(h.latest().confirmation, 'scope-review'); assert.equal(h.guard('write').block, true);
 });
 
+test('prompt and tool descriptions distinguish starting, continuing, replacing and status calls', async () => {
+  const h = await harness();
+  const event = { systemPromptOptions: { sections: {} } };
+  h.hook('before_agent_start', event);
+  const clarify = h.tools.get('grill_clarify');
+  for (const guidance of [event.systemPromptOptions.sections.grill_rules, clarify.description]) {
+    for (const required of ['新建需求', '继续当前流程', '更换为另一项需求', 'reason 虽在参数表中可选，但启动新需求时必填',
+      '省略 query 和 reason', '省略旧 session_id', '逐字一致', 'grill_clarify({mode:"status"})',
+      '启动新需求必须提供 reason', 'session_id 与 query 不匹配', '暂停、取消、中止不属于参数错误恢复']) {
+      assert.ok(guidance.includes(required), required);
+    }
+  }
+  const fields = clarify.parameters.properties;
+  assert.match(fields.query.description, /同时提供非空 reason、省略 session_id/);
+  assert.match(fields.reason.description, /新建或更换需求时必填/);
+  assert.match(fields.session_id.description, /省略 query\/reason/);
+  assert.match(fields.mode.description, /不要混用变更参数/);
+  assert.match(fields.questions.description, /不改写 query/);
+  assert.match(fields.scope_change.description, /新建需求仍须 query\/reason/);
+  const id = await h.begin(); h.hook('before_agent_start', event);
+  const current = JSON.parse(event.systemPromptOptions.sections.grill_state.slice('当前分支：'.length));
+  assert.equal(current.session_id, id);
+  assert.match(current.detail_tool, /省略 query\/reason，不改写当前 query/);
+});
+
+test('documented start and continuation forms preserve query and require human boundary confirmation', async () => {
+  const h = await harness();
+  for (const extra of [{}, { questions: [question()] }, { scope_change: '增加筛选功能' }]) {
+    await assert.rejects(h.clarify({ query: '原始需求', ...extra }), /启动新需求必须提供 reason/);
+    assert.deepEqual(h.branch, []); assert.deepEqual(h.dialogs, []);
+  }
+  h.selections.push(first);
+  const started = await h.clarify({ query: '原始需求', reason: '需要决定筛选范围', questions: [question()], scope_change: '增加筛选功能' });
+  const id = started.value.session_id;
+  assert.equal(started.value.status, 'open'); assert.equal(h.latest().approvedAt, undefined);
+  const before = structuredClone(h.branch);
+  await assert.rejects(h.clarify({ session_id: id, query: '改写后的需求摘要', reason: '继续', questions: [question('delivery')] }), /session_id 与 query 不匹配/);
+  assert.deepEqual(h.branch, before);
+  const status = await h.clarify({ mode: 'status' });
+  assert.equal(status.value.session_id, id); assert.equal(status.value.query, '原始需求'); assert.deepEqual(h.branch, before);
+  h.selections.push(first);
+  const continued = await h.clarify({ session_id: status.value.session_id, questions: [question('delivery')], scope_change: '补充交付范围' });
+  assert.equal(continued.value.session_id, id); assert.equal(h.latest().query, '原始需求');
+  assert.equal(h.latest().questions.length, 2); assert.equal(h.latest().status, 'open');
+  assert.equal((await h.clarify({ session_id: id })).value.session_id, id);
+  h.confirms.push(true); await h.confirm(id);
+  assert.equal(h.latest().status, 'archived'); assert.equal(h.latest().approvalKind, 'boundary-confirm');
+});
+
+test('documented replacement form omits old ID and asks before discarding the active requirement', async () => {
+  const h = await harness(); const oldId = await h.begin('原始需求');
+  h.confirms.push(true); h.selections.push(first, first);
+  const result = await h.clarify({ query: '另一项完整需求', reason: '用户改变了交付目标，需要重新确定范围', questions: [question()] });
+  assert.notEqual(result.value.session_id, oldId); assert.equal(h.latest().query, '另一项完整需求');
+  assert.equal(h.branch[1].data.status, 'cancelled');
+  const replacement = h.dialogs.find(d => d[0] === 'confirm');
+  assert.match(replacement[1], /原始需求/); assert.match(replacement[2], /放弃当前需求及其问答/);
+  assert.equal(h.latest().status, 'archived');
+});
+
 test('one call starts, atomically batches, advances dependencies and receives genuine scope judgment then archives', async () => {
   const h = await harness();
   h.selections.push(first, (_title, choices) => choices[2], (_title, choices) => {

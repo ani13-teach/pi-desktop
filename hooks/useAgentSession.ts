@@ -24,11 +24,7 @@ import { mergeSessionStats, type SessionFileStats } from "@/lib/session-stats";
 import { userMessageKey } from "@/lib/prompt-recovery";
 import { AgentEventConnection } from "@/lib/agent-event-connection";
 import { getToolExecutionProgress } from "@/lib/tool-execution-progress";
-import {
-  CHAT_SCROLL_REATTACH_TOLERANCE,
-  CHAT_SCROLL_TAIL_TOLERANCE,
-  getLiveFollowAttached,
-} from "@/lib/chat-lazy-load";
+import { getPromptAnchorSpacerHeight } from "@/lib/chat-lazy-load";
 import {
   INITIAL_STREAMING_STATE,
   streamReducer,
@@ -159,8 +155,6 @@ export interface UseAgentSessionOptions {
   onSystemInfoLoaderChange?: (loader: (() => Promise<void>) | null) => void;
   onSessionStatsPanelOpen?: () => void;
   setToolPreset?: (preset: ToolPreset) => void;
-  deferInitialScroll?: boolean;
-  onBeforeHistoryPrepend?: () => void;
 }
 
 export type ThinkingLevelOption = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -318,7 +312,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [compactError, setCompactError] = useState<string | null>(null);
   const [compactResult, setCompactResult] = useState<CompactResultInfo | null>(null);
   const [agentPhase, setAgentPhase] = useState<AgentPhase>(null);
-  const [promptAnchorActive, setPromptAnchorActive] = useState(false);
   const [slashCommands, setSlashCommands] = useState<SlashCommandInfo[]>([]);
   const [slashCommandsLoading, setSlashCommandsLoading] = useState(false);
   const [noticeState, dispatchNotice] = useReducer(noticeReducer, { visible: [], pending: [] });
@@ -349,10 +342,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const bashRunningRef = useRef(false);
   const bashRecoveryIdRef = useRef(0);
   const handleAgentEventRef = useRef<((event: AgentEvent) => void) | null>(null);
-  const initialScrollDoneRef = useRef(Boolean(opts.deferInitialScroll));
+  const initialScrollDoneRef = useRef(false);
   const historyPrependPendingRef = useRef(false);
-  const onBeforeHistoryPrependRef = useRef(opts.onBeforeHistoryPrepend);
-  onBeforeHistoryPrependRef.current = opts.onBeforeHistoryPrepend;
   const contextGenerationRef = useRef(0);
   const contextLeafIdRef = useRef<string | null>(null);
   const historyCursorRef = useRef<string | null>(null);
@@ -368,12 +359,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const sessionStateRequestRef = useRef(0);
   const lastUserMsgRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollToUserRef = useRef(false);
-  const isNearBottomRef = useRef(true);
-  const previousScrollTopRef = useRef(0);
-  const scrollCompensationTopRef = useRef<number | null>(null);
-  const scrollNavigationRevisionRef = useRef(0);
-  const scrollViewportSuspendedRef = useRef(false);
-  const liveFollowFrameRef = useRef<number | null>(null);
+  const promptAnchorSpacerRef = useRef<HTMLDivElement | null>(null);
   const executeBashRef = useRef<(command: string, excludeFromContext: boolean) => Promise<void> | undefined>(undefined);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const ensuringNewSessionRef = useRef<Promise<string | null> | null>(null);
@@ -428,12 +414,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    // Scroll the chat container itself instead of scrolling a sentinel element
-    // into view: that propagates to every scrollable ancestor, and on mobile
-    // the keyboard-shifted document layer visibly jumps the whole app while
-    // streaming content follows the tail.
     container.scrollTo({ top: container.scrollHeight, behavior });
-    previousScrollTopRef.current = container.scrollTop;
   }, []);
 
   const currentModel = currentModelOverride ?? liveModel ?? data?.context.model ?? pendingModel ?? null;
@@ -657,10 +638,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const d = await res.json() as { context: SessionData["context"] };
         if (!isCurrent()) return;
         const prepend = Boolean(before && d.context.messages.length > 0);
-        if (prepend) {
-          onBeforeHistoryPrependRef.current?.();
-          if (!isCurrent()) return;
-        }
         if (before) appliedHistoryCursorsRef.current.add(before);
         historyCursorRef.current = d.context.oldestEntryId;
         setHistoryCursor(d.context.oldestEntryId);
@@ -1416,16 +1393,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             }
           }
         }
-        // Live-follow the streaming output only when the user is already near
-        // the bottom of the message list. If they scrolled up, leave them there.
-        if (!pendingScrollToUserRef.current && isNearBottomRef.current && liveFollowFrameRef.current === null) {
-          // Defer the scroll so React has time to update the DOM with the new
-          // streaming content; otherwise scrollIntoView may target stale layout.
-          liveFollowFrameRef.current = requestAnimationFrame(() => {
-            liveFollowFrameRef.current = null;
-            if (isNearBottomRef.current) scrollToBottom("auto");
-          });
-        }
         break;
       }
       case "message_end": {
@@ -1565,7 +1532,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setExtensionDialog((current) => current?.id === event.id ? null : current);
         break;
     }
-  }, [addNotice, cancelEventStreamGrace, handleExtensionUiRequest, loadSession, notifyPromptStage, onAgentEnd, scheduleEventStreamClose, scrollToBottom, settleUiStage, syncLiveModel]);
+  }, [addNotice, cancelEventStreamGrace, handleExtensionUiRequest, loadSession, notifyPromptStage, onAgentEnd, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
@@ -1609,7 +1576,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "waiting_model" });
     dispatch({ type: "start" });
     pendingScrollToUserRef.current = true;
-    setPromptAnchorActive(true);
 
     const piImages = images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
     let sentSessionId: string | null = null;
@@ -2150,17 +2116,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const scrollToMessage = useCallback((element: HTMLElement, viewportOffset = 16) => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    scrollNavigationRevisionRef.current += 1;
-    scrollViewportSuspendedRef.current = false;
-    scrollCompensationTopRef.current = null;
-    if (liveFollowFrameRef.current !== null) {
-      cancelAnimationFrame(liveFollowFrameRef.current);
-      liveFollowFrameRef.current = null;
-    }
     initialScrollDoneRef.current = true;
     pendingScrollToUserRef.current = false;
-    isNearBottomRef.current = false;
-    setPromptAnchorActive(false);
     container.scrollTo({
       top: element.getBoundingClientRect().top
         - container.getBoundingClientRect().top
@@ -2168,77 +2125,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         - viewportOffset,
       behavior: "instant",
     });
-    previousScrollTopRef.current = container.scrollTop;
   }, []);
 
   const scrollUserMsgToTop = useCallback(() => {
     const container = scrollContainerRef.current;
     const el = lastUserMsgRef.current;
-    if (!container || !el) return;
-    scrollNavigationRevisionRef.current += 1;
-    scrollViewportSuspendedRef.current = false;
-    scrollCompensationTopRef.current = null;
+    const spacer = promptAnchorSpacerRef.current;
+    if (!container || !el || !spacer) return false;
+    const containerTop = container.getBoundingClientRect().top;
+    const promptTop = el.getBoundingClientRect().top - containerTop + container.scrollTop;
+    // The spacer's top excludes any whitespace retained from the previous send.
+    const contentEnd = spacer.getBoundingClientRect().top - containerTop + container.scrollTop;
+    const spacerHeight = getPromptAnchorSpacerHeight(Math.max(0, promptTop - 16), contentEnd, container.clientHeight);
+    spacer.style.height = spacerHeight > 0 ? `${spacerHeight}px` : "";
     const elAbsTop = el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
     const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
     const targetTop = Math.min(Math.max(0, elAbsTop - 16), maxScrollTop);
 
-    if (liveFollowFrameRef.current !== null) {
-      cancelAnimationFrame(liveFollowFrameRef.current);
-      liveFollowFrameRef.current = null;
-    }
-    isNearBottomRef.current = true;
-    previousScrollTopRef.current = targetTop;
     container.scrollTo({ top: targetTop, behavior: "auto" });
+    return true;
   }, []);
-
-  const applyScrollCompensation = useCallback((top: number) => {
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    container.scrollTop = top;
-    // Use the browser's clamped value, not the requested coordinate.
-    previousScrollTopRef.current = container.scrollTop;
-    scrollCompensationTopRef.current = container.scrollTop;
-  }, []);
-
-  const isFollowingTail = useCallback(() => isNearBottomRef.current, []);
-  const restoreViewport = useCallback((top: number, following: boolean) => {
-    isNearBottomRef.current = following;
-    applyScrollCompensation(top);
-  }, [applyScrollCompensation]);
-
-  const handleScrollPositionChange = useCallback(() => {
-    if (scrollViewportSuspendedRef.current) return;
-    const container = scrollContainerRef.current;
-    if (container) {
-      const { scrollTop, clientHeight, scrollHeight } = container;
-      const compensationTop = scrollCompensationTopRef.current;
-      scrollCompensationTopRef.current = null;
-      if (compensationTop !== null && scrollTop === compensationTop) {
-        previousScrollTopRef.current = scrollTop;
-        return;
-      }
-      const isAgentRunning = agentRunningRef.current;
-      const wasAttached = isNearBottomRef.current;
-      const isAttached = getLiveFollowAttached(
-        wasAttached,
-        previousScrollTopRef.current,
-        scrollTop,
-        clientHeight,
-        scrollHeight,
-        isAgentRunning
-          ? CHAT_SCROLL_REATTACH_TOLERANCE
-          : CHAT_SCROLL_TAIL_TOLERANCE,
-      );
-      isNearBottomRef.current = isAttached;
-      previousScrollTopRef.current = scrollTop;
-      if (!wasAttached && isAttached && isAgentRunning) {
-        scrollToBottom("auto");
-      } else if (!isAttached && liveFollowFrameRef.current !== null) {
-        cancelAnimationFrame(liveFollowFrameRef.current);
-        liveFollowFrameRef.current = null;
-      }
-    }
-  }, [scrollToBottom]);
 
   // Load session on mount
   useEffect(() => {
@@ -2294,10 +2200,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           }
         });
       }
-      if (liveFollowFrameRef.current !== null) {
-        cancelAnimationFrame(liveFollowFrameRef.current);
-        liveFollowFrameRef.current = null;
-      }
       bashRecoveryIdRef.current += 1;
       cancelEventStreamGrace();
       closeEvents();
@@ -2319,58 +2221,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     onBranchDataChange(data?.tree ?? [], activeLeafId, handleLeafChange);
   }, [data?.tree, activeLeafId, handleLeafChange, onBranchDataChange]);
 
-  useEffect(() => {
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    const handleWheel = (event: WheelEvent) => {
-      if (event.deltaY >= 0 || event.ctrlKey) return;
-      // Detach before the browser scrolls, so a streaming commit cannot erase
-      // upward input before the scroll event reports the new position.
-      isNearBottomRef.current = false;
-      scrollCompensationTopRef.current = null;
-      previousScrollTopRef.current = container.scrollTop;
-      if (liveFollowFrameRef.current !== null) {
-        cancelAnimationFrame(liveFollowFrameRef.current);
-        liveFollowFrameRef.current = null;
-      }
-    };
-    previousScrollTopRef.current = container.scrollTop;
-    container.addEventListener("scroll", handleScrollPositionChange, { passive: true });
-    container.addEventListener("wheel", handleWheel, { passive: true });
-    return () => {
-      container.removeEventListener("scroll", handleScrollPositionChange);
-      container.removeEventListener("wheel", handleWheel);
-    };
-  }, [messages.length, loading, handleScrollPositionChange]);
-
-  useEffect(() => {
-    if (!agentRunning) setPromptAnchorActive(false);
-  }, [agentRunning]);
-
   useLayoutEffect(() => {
     if (messages.length > 0) {
       if (pendingScrollToUserRef.current) {
-        pendingScrollToUserRef.current = false;
-        initialScrollDoneRef.current = true;
-        scrollUserMsgToTop();
+        if (scrollUserMsgToTop()) {
+          pendingScrollToUserRef.current = false;
+          initialScrollDoneRef.current = true;
+        }
       } else if (historyPrependPendingRef.current) {
         historyPrependPendingRef.current = false;
       } else if (!initialScrollDoneRef.current) {
         initialScrollDoneRef.current = true;
         scrollToBottom("instant");
-      } else if (!agentRunningRef.current && isNearBottomRef.current) {
-        scrollToBottom("auto");
       }
     }
-  }, [messages.length, agentRunning, scrollToBottom, scrollUserMsgToTop]);
-
-  // A frame scheduled from an SSE callback can run before React commits its
-  // new bubble. Follow the committed height as well, without reattaching readers.
-  useLayoutEffect(() => {
-    if (!pendingScrollToUserRef.current && isNearBottomRef.current) {
-      scrollToBottom("auto");
-    }
-  }, [streamState.streamingMessage, scrollToBottom]);
+  }, [messages, scrollToBottom, scrollUserMsgToTop]);
 
   const [modelSettingsRevision, setModelSettingsRevision] = useState(0);
   useEffect(() => {
@@ -2464,9 +2329,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     isAutoModelSelection: isNew && newSessionModel === null,
     agentPhase,
     isNew,
-    promptAnchorActive,
     // Refs
-    sessionIdRef, scrollContainerRef, scrollNavigationRevisionRef, scrollViewportSuspendedRef,
+    sessionIdRef, scrollContainerRef, promptAnchorSpacerRef,
     lastUserMsgRef, pendingScrollToUserRef, initialScrollDoneRef,
     // Actions
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
@@ -2475,7 +2339,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     handleBuiltinSlashCommand,
     setNoticePaused: setPausedNoticeId,
     handleToolPresetChange, handleThinkingLevelChange, loadTools, loadSlashCommands, setActiveLeafId, setData, setMessages, loadContext,
-    scrollToBottom, scrollUserMsgToTop, scrollToMessage, applyScrollCompensation, isFollowingTail, restoreViewport,
+    scrollToBottom, scrollUserMsgToTop, scrollToMessage,
     dispatch, setAgentRunning, setForkingEntryId,
     bashRunning, pendingBash,
     // Subscriptions

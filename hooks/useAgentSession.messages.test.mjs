@@ -21,8 +21,7 @@ const { outputText, diagnostics } = ts.transpileModule(`
 assert.deepEqual(diagnostics, []);
 const makeHandler = new Function("env", `
   const { agentRunningRef, optimisticUserMessageKeyRef, setMessages, dispatch,
-    setAgentPhase, pendingScrollToUserRef, isNearBottomRef, liveFollowFrameRef,
-    requestAnimationFrame, scrollToBottom, normalizeToolCalls, userMessageKey } = env;
+    setAgentPhase, normalizeToolCalls, userMessageKey } = env;
   ${outputText}
   return handle;
 `);
@@ -38,11 +37,7 @@ function harness(optimistic, { running = true, earlier = [] } = {}) {
     setMessages(update) { messages = update(messages); },
     dispatch(action) { actions.push(action); },
     setAgentPhase(phase) { phases.push(phase); },
-    pendingScrollToUserRef: { current: false },
-    isNearBottomRef: { current: true },
-    liveFollowFrameRef: { current: null },
-    requestAnimationFrame(callback) { frames.push(callback); return frames.length; },
-    scrollToBottom() {}, normalizeToolCalls, userMessageKey,
+    normalizeToolCalls, userMessageKey,
   };
   const handle = makeHandler(env);
   return {

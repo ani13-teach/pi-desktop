@@ -34,10 +34,10 @@ test("uses the shared enabled status treatment", () => {
   assert.match(cssSource, /\.config-sidebar-text\.is-muted \{[\s\S]*?color: var\(--text-dim\)/);
 });
 
-test("offers a persisted built-in sub-agent switch with explicit session reload", () => {
-  assert.match(source, /fetch\("\/api\/subagents\/settings"/);
-  assert.match(source, /JSON\.stringify\(\{ enabled \}\)/);
-  assert.match(source, /<ConfigSwitch[\s\S]*?checked=\{builtInEnabled\}[\s\S]*?t\("agents\.builtInTitle"\)/);
+test("keeps runtime settings and explicit reload without the retired built-in switch", () => {
+  assert.doesNotMatch(source, /builtInEnabled|toggleBuiltInSubagents|fetch\("\/api\/subagents\/settings"/);
+  assert.match(source, /runtimeSettingsOpen \? \([\s\S]*?<SubagentRuntimeSettings/);
+  assert.match(source, /onSaved=\{\(\) => \{\s*setReloadNeeded\(Boolean\(sessionId\)\);\s*void loadProfiles\(selectedKey \?\? undefined\)/);
   assert.match(source, /sendAgentCommand\(sessionId, \{ type: "reload" \}\)/);
   assert.match(source, /reloadNeeded && sessionId/);
   assert.match(source, /<SubagentRuntimeSettings cwd=\{cwd\}/);
@@ -93,7 +93,7 @@ test("persists existing profile toggles immediately without submitting unsaved f
   assert.match(source, /method: "PUT"/);
   assert.match(source, /JSON\.stringify\(\{ cwd, scope: targetScope, profile: \{ \.\.\.editableProfile\(source\), enabled \} \}\)/);
   assert.match(source, /setDraft\(\(current\) => \(\{ \.\.\.current, enabled: saved\.enabled, filePath: saved\.filePath \}\)\)/);
-  const toggle = source.slice(source.indexOf("const toggleEnabled ="), source.indexOf("const toggleBuiltInSubagents ="));
+  const toggle = source.slice(source.indexOf("const toggleEnabled ="), source.indexOf("const reloadSession ="));
   assert.doesNotMatch(toggle, /profile: draft/);
   assert.match(source, /filePath: profile\.filePath/);
 });
@@ -211,7 +211,7 @@ test("new profiles use native resources, background and prompt defaults", () => 
   assert.match(defaults, /loadExtensions: true/);
   assert.match(defaults, /runInBackground: true/);
   assert.match(defaults, /promptMode: "replace"/);
-  assert.match(source, /\[builtInEnabled, setBuiltInEnabled\] = useState\(true\)/);
+  assert.match(defaults, /enabled: true/);
   assert.match(source, /t\("agents\.nameRules"\)/);
   assert.match(source, /filePath: undefined,[\s\S]*?displayName: t\("agents\.copyName"/);
 });
@@ -281,7 +281,7 @@ test("built-in edits and toggles share the existing profiles API and reload flow
   assert.match(select, /setDraft\(editableProfile\(target\.profile\)\)/);
   const scopeChange = source.slice(source.indexOf("const changeTargetScope ="), source.indexOf("const save ="));
   assert.match(scopeChange, /filePath: undefined/);
-  const toggle = source.slice(source.indexOf("const toggleEnabled ="), source.indexOf("const toggleBuiltInSubagents ="));
+  const toggle = source.slice(source.indexOf("const toggleEnabled ="), source.indexOf("const reloadSession ="));
   assert.match(toggle, /profileEditTarget\(selected\)\.profile/);
   assert.match(toggle, /setSelectedKey\(profileKey\(saved\)\)/);
   assert.match(toggle, /setReloadNeeded\(Boolean\(sessionId\)\)/);
@@ -310,7 +310,10 @@ const { transform } = await import("esbuild");
 const helperSource = source.slice(source.indexOf("function editableProfile("), source.indexOf("function Field("));
 const defaultsSource = source.match(/const EMPTY_PROFILE: EditableProfile = \{[\s\S]*?\n\};/)?.[0];
 const editingHandlers = source.slice(source.indexOf("const selectProfile ="), source.indexOf("const editing ="));
-const toggleHandler = source.slice(source.indexOf("const toggleEnabled ="), source.indexOf("const toggleBuiltInSubagents ="));
+const toggleHandlerStart = source.indexOf("const toggleEnabled =");
+const toggleHandlerEnd = source.indexOf("const reloadSession =", toggleHandlerStart);
+assert.ok(toggleHandlerStart >= 0 && toggleHandlerEnd > toggleHandlerStart, "the profile toggle fixture must stop at the current reload handler");
+const toggleHandler = source.slice(toggleHandlerStart, toggleHandlerEnd);
 const { code: handlerCode } = await transform(`
   ${helperSource}
   ${defaultsSource}

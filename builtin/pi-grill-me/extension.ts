@@ -5,12 +5,21 @@ import {
   reopen, requireOpen, summary, text, type Question, type Snapshot, type View,
 } from './src/state.ts';
 
-const RULE = '需求澄清：识别到影响目标、范围、行为或授权的歧义/冲突时立即停止实施。只用 read/grep/find/ls 查事实，事实自己查，决策才问用户；将全部可确定的问题一次带入 grill_clarify({query,reason,questions})，工具会真实询问并自动推进依赖。没有歧义且用户没启动时正常执行。不能代答、传入批准或把普通聊天和 role=user 当授权。全题已答后，scope-review 流程在同次调用请用户判断完整需求和累计问答是否仍在既有授权内；只有用户真实选择仍在授权内才归档继续，这不是机器理解自然语言或普通业务答案自动授权。用户认为需要新增范围或授权、模型用 scope_change 声明新增范围、或旧流程，则必须用 grill_confirm({session_id,boundary}) 展示完整边界并真实确认后归档。两种人工批准均绑定本次展示内容，不能截短授权文本。完整状态用 grill_clarify({mode:"status"}) 纯读。open/paused 期间只允许事实查询及这两个 grill 工具，禁止 bash/powershell/codemode/Agent 等实施入口。跳过、暂停、取消或中止后结束本轮，不立即重试；暂停仍有门禁，恢复只用人工 /grill-resume，取消须人工 /grill-cancel 确认。';
+const CLARIFY_CALLS = `调用前先区分操作，以下示例中的 questions 代表本次全部可确定的问题数组：
+- 新建需求：grill_clarify({query:"完整需求",reason:"具体歧义及为何需要用户决定",questions})。query 和非空 reason 必须同时提供；不要传 session_id。reason 虽在参数表中可选，但启动新需求时必填，questions 或 scope_change 都不能替代它。
+- 继续当前流程、补充/修改未答题：grill_clarify({session_id:"工具返回的当前流程 id",questions})；只推进已有题时用 grill_clarify({session_id:"工具返回的当前流程 id"})。省略 query 和 reason，不要重新概括或改写 query；新增问题或范围说明分别放入 questions、scope_change，不是更换 query。
+- 确实要更换为另一项需求：grill_clarify({query:"新的完整需求",reason:"为何更换需求并重新澄清",questions})，省略旧 session_id；若旧流程仍在进行，工具会先请用户决定是否放弃旧需求及问答。
+- 不确定当前流程或恢复上下文后：先单独调用 grill_clarify({mode:"status"})，从返回值读取当前 session_id、query 和状态，不猜测 id；status 不混用 query/reason/questions/scope_change 等变更参数。
+发送前检查：有新 query 就配非空 reason；继续流程只传 session_id、不传 query/reason。若确需同时传 session_id 与 query，query 去除首尾空白后必须与该流程保存的原文逐字一致，不能使用重写后的摘要。
+若报“启动新需求必须提供 reason”，补全新建需求的 query/reason，不编造 session_id；若报“session_id 与 query 不匹配”，先单独查 status，再按真实意图选择继续或更换，不能反复改写 query 猜匹配，也不能为消除报错而丢弃现有流程。暂停、取消、中止不属于参数错误恢复，必须结束本轮。`;
+const RULE = `需求澄清：识别到影响目标、范围、行为或授权的歧义/冲突时立即停止实施。只用 read/grep/find/ls 查事实，事实自己查，决策才问用户；将全部可确定的问题一次带入 grill_clarify，工具会真实询问并自动推进依赖。没有歧义且用户没启动时正常执行。
+${CLARIFY_CALLS}
+不能代答、传入批准或把普通聊天和 role=user 当授权。全题已答后，scope-review 流程在同次调用请用户判断完整需求和累计问答是否仍在既有授权内；只有用户真实选择仍在授权内才归档继续，这不是机器理解自然语言或普通业务答案自动授权。用户认为需要新增范围或授权、模型用 scope_change 声明新增范围、或旧流程，则必须用 grill_confirm({session_id,boundary}) 展示完整边界并真实确认后归档。两种人工批准均绑定本次展示内容，不能截短授权文本。open/paused 期间只允许事实查询及这两个 grill 工具，禁止 bash/powershell/codemode/Agent 等实施入口。跳过、暂停、取消或中止后结束本轮，不立即重试；暂停仍有门禁，恢复只用人工 /grill-resume，取消须人工 /grill-cancel 确认。`;
 const names = new Set(['grill_clarify', 'grill_confirm']);
 const safeNames = new Set(['read', 'grep', 'find', 'ls', 'tool_search']);
 const dangerous = /(?:^|[^a-z0-9])(?:write|edit|bash|powershell|pwsh|shell|exec|execute|codemode|agent|subagents?|run_code|run_command)(?:$|[^a-z0-9])/i;
 const schema = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
-const session = { session_id: Type.String({ minLength: 1, description: '当前分支的流程 id，不是路径。' }) };
+const session = { session_id: Type.String({ minLength: 1, description: '从工具返回值或 status 读取的当前分支流程 id，不是路径，不可猜测。grill_clarify 继续流程时提供它并省略 query/reason，新建或更换需求时省略它；grill_confirm 必填。' }) };
 const questionSchema = schema({
   question_id: Type.String({ minLength: 1, maxLength: 80 }), question: Type.String({ minLength: 1, maxLength: 1500 }),
   options: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 2, maxItems: 8, uniqueItems: true }),
@@ -124,11 +133,13 @@ export default function grillMe(pi: ExtensionAPI): void {
       },
     });
   }
-  tool('grill_clarify', '发现影响目标、范围、行为或授权的歧义时停止实施，事实先 read，再一次传入全部可确定 questions。可启动、原子批量更新未答题、真实询问并自动推进依赖。全题已答在同次调用请用户判断是否仍在既有授权内；只有人工选择才归档，不凭业务答案自动批准。scope_change 非空文本只能提升为必须 grill_confirm。mode:status 纯读，不能混用变更参数。暂停只由人工 /grill-resume 恢复；不接受 answer/approved。', schema({
-    session_id: Type.Optional(session.session_id), query: Type.Optional(Type.String({ minLength: 1, maxLength: 8000 })),
-    reason: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })), mode: Type.Optional(Type.Literal('status')),
-    questions: Type.Optional(Type.Array(questionSchema, { maxItems: 64 })), question_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
-    input_only: Type.Optional(Type.Boolean()), scope_change: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
+  tool('grill_clarify', `发现影响目标、范围、行为或授权的歧义时停止实施，事实先 read，再一次传入全部可确定 questions。可启动、原子批量更新未答题、真实询问并自动推进依赖。
+${CLARIFY_CALLS}
+全题已答在同次调用请用户判断是否仍在既有授权内；只有人工选择才归档，不凭业务答案自动批准。scope_change 非空文本只能提升为必须 grill_confirm。暂停只由人工 /grill-resume 恢复；不接受 answer/approved。`, schema({
+    session_id: Type.Optional(session.session_id), query: Type.Optional(Type.String({ minLength: 1, maxLength: 8000, description: '仅新建或更换需求时提供完整需求，并同时提供非空 reason、省略 session_id。继续流程不要传或改写它；与 session_id 同传时须与保存的原文逐字一致（忽略首尾空白）。' })),
+    reason: Type.Optional(Type.String({ minLength: 1, maxLength: 2000, description: '新建或更换需求时必填：说明具体歧义及为何需要用户决定。必须与 query 一起提供；继续流程时和 query 一起省略，不能用 questions 或 scope_change 替代。' })), mode: Type.Optional(Type.Literal('status', { description: '只读查询当前流程；不确定流程 id、query 或状态时先单独传 {mode:"status"}，不要混用变更参数。' })),
+    questions: Type.Optional(Type.Array(questionSchema, { maxItems: 64, description: '本次全部可确定的问题；继续流程时用 session_id 搭配本数组补充或修改未答题，不改写 query。' })), question_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+    input_only: Type.Optional(Type.Boolean()), scope_change: Type.Optional(Type.String({ minLength: 1, maxLength: 2000, description: '声明当前需求新增的范围或授权，不是改写 query；继续流程搭配 session_id，新建需求仍须 query/reason。非空值要求后续 grill_confirm 人工确认。' })),
   }), async (p, signal, ctx) => {
     strict(p, ['session_id', 'query', 'reason', 'mode', 'questions', 'question_id', 'input_only', 'scope_change']);
     if (p.session_id !== undefined) text(p.session_id, 'session_id');
@@ -226,7 +237,7 @@ export default function grillMe(pi: ExtensionAPI): void {
       questions: s!.questions.map(q => ({ id: q.id, question: q.question.slice(0, 160),
         prerequisites: q.prerequisites, answer: q.answer?.slice(0, 200) })),
       frontier: frontier(s!).map(q => q.id),
-      detail_tool: '完整内容请用 grill_clarify({mode:"status"})；批量提问并自动推进用 grill_clarify，新增范围用 grill_confirm 人工确认完整边界。摘要截短不能当作用户新增决定。',
+      detail_tool: '完整内容或不确定当前流程时先单独用 grill_clarify({mode:"status"})；继续此流程用返回的 session_id 搭配 questions/scope_change，省略 query/reason，不改写当前 query。新增范围用 grill_confirm 人工确认完整边界。摘要截短不能当作用户新增决定。',
     })}` : '';
     const sections = event.systemPromptOptions.sections;
     sections.grill_rules = `以下是后台行为规则，不是用户的新消息；直接遵守，无需确认或复述。\n${RULE}`;

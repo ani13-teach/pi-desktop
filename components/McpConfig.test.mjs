@@ -13,7 +13,7 @@ const { MCP_REDACTED } = await jiti.import("../lib/mcp-types.ts");
 const helpers = source.slice(source.indexOf("export type McpDraft"), source.indexOf("// End pure renderer helpers."));
 const { code } = await transform(`const MCP_REDACTED = ${JSON.stringify(MCP_REDACTED)};\n${helpers}`, { loader: "ts", format: "esm" });
 const { mcpDraftFrom, buildMcpConfig, mcpReady, mcpLastCall, mcpApiUrl, createMcpRequestGate, mcpHttpError, mcpEnvironment, updateMcpEnvironment, mcpAdvancedConfigText, mergeMcpAdvancedConfig } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
-const session = { runtimeActive: true, provider: "builtin", activeTools: ["codemode"] };
+const session = { runtimeActive: true, provider: "plugin", activeTools: ["codemode"] };
 const server = { name: "fixture", enabled: true, state: "connected", exposure: "codemode", tools: [{ name: "ping", exposure: "codemode" }], hasResources: false };
 
 test("MCP readiness distinguishes connection, exposure, active tools and external providers", () => {
@@ -181,7 +181,7 @@ const fixtureBuild = await build({
   } }],
 });
 const { McpScopeEditor: FixtureEditor } = await import(`data:text/javascript;base64,${Buffer.from(fixtureBuild.outputFiles[0].text).toString("base64")}`);
-function renderFixture({ entry, live, provider = "builtin" }) {
+function renderFixture({ entry, live, provider = "plugin" }) {
   const overview = { config: { global: { editable: true, revision: "fixture", servers: [entry] } }, affectedSessions: [], session: { ...session, provider, snapshot: { servers: live ? [live] : [], errors: [] }, pending: false, applyState: "idle" } };
   const slots = [overview, mcpDraftFrom(entry), entry, "fixture"];
   let cursor = 0;
@@ -247,7 +247,7 @@ test("English and Chinese cover all literal MCP labels and all dynamic status fa
   const zh = mcpMessages("zh-CN");
   assert.deepEqual(Object.keys(en), Object.keys(zh));
   for (const match of source.matchAll(/t\("(mcp\.[^"]+)"/g)) assert.ok(en[match[1]], match[1]);
-  for (const key of ["source.global", "source.project", "source.extension", "lastCall.unverified", "lastCall.success", "lastCall.failure", "deleteConfirm", "applyConfirm", "retryConfirm", ...["builtin", "external", "disabled", "unloaded"].map((s) => `provider.${s}`), ...["idle", "queued", "applying", "failed"].map((s) => `applyState.${s}`)]) {
+  for (const key of ["source.global", "source.project", "source.extension", "lastCall.unverified", "lastCall.success", "lastCall.failure", "deleteConfirm", "applyConfirm", "retryConfirm", ...["plugin", "external", "disabled", "unloaded"].map((s) => `provider.${s}`), ...["idle", "queued", "applying", "failed"].map((s) => `applyState.${s}`)]) {
     assert.ok(en[`mcp.${key}`], key);
     assert.ok(zh[`mcp.${key}`], key);
   }

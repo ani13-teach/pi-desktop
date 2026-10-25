@@ -91,6 +91,7 @@ interface ExtensionRunnerLike {
 type DialogOptionsLike = {
   signal?: AbortSignal;
   timeout?: number;
+  grill?: unknown;
 };
 
 type WidgetOptionsLike = {

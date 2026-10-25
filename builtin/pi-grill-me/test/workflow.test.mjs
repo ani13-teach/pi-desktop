@@ -26,7 +26,20 @@ async function harness() {
     sessionManager: { getSessionId: () => h.sessionId, getBranch: () => h.branch },
     waitForIdle: async () => { h.idle++; },
     ui: {
-      select: async (...args) => { h.dialogs.push(['select', ...args]); const next = h.selections.shift(); return typeof next === 'function' ? next(...args) : next; },
+      select: async (...args) => {
+        h.dialogs.push(['select', ...args]);
+        const metadata = args[2]?.grill;
+        if (metadata) {
+          assert.deepEqual(metadata.actions.map(a => a.option), args[1]);
+          assert.equal(new Set(args[1]).size, args[1].length);
+          assert.equal(metadata.sessionId, h.latest().id); assert.equal(metadata.revision, h.latest().revision);
+        }
+        if (metadata?.actions[0]?.option === '确认完整边界并继续实施' && h.confirms.length) {
+          const next = h.confirms.shift(); const result = typeof next === 'function' ? await next(...args) : next;
+          return result === true ? args[1][0] : result === false ? args[1].at(-1) : undefined;
+        }
+        const next = h.selections.shift(); return typeof next === 'function' ? next(...args) : next;
+      },
       input: async (...args) => { h.dialogs.push(['input', ...args]); const next = h.inputs.shift(); return typeof next === 'function' ? next(...args) : next; },
       confirm: async (...args) => { h.dialogs.push(['confirm', ...args]); const next = h.confirms.shift(); return typeof next === 'function' ? next(...args) : next ?? false; },
       notify: (...args) => h.notices.push(args),
@@ -185,12 +198,78 @@ test('invalid batches are atomic, reject duplicate IDs, unknown prerequisites, c
   const corrupted = h.latest(); corrupted.questions[0].prerequisites = ['missing']; assert.throws(() => state.validateSnapshot(corrupted), /未知依赖/);
 });
 
+test('question guidance and field descriptions allow recommendations at any position', async () => {
+  const h = await harness();
+  const event = { systemPromptOptions: { sections: {} } };
+  h.hook('before_agent_start', event);
+  const clarify = h.tools.get('grill_clarify');
+  for (const guidance of [event.systemPromptOptions.sections.grill_rules, clarify.description]) {
+    for (const required of ['必须与 options 中某一项文字完全一致', '可位于任意位置', '保留选项原有顺序',
+      '不手写编号', 'recommendation_reason', '不要仅为消除报错而改选第一个选项',
+      'options:["在线服务","本地工具"],recommendation:"本地工具"']) assert.ok(guidance.includes(required), required);
+    assert.doesNotMatch(guidance, /推荐选项必须是首个选项|推荐项必须置首/);
+  }
+  const fields = clarify.parameters.properties.questions.items.properties;
+  assert.match(fields.options.description, /保留原有顺序/);
+  assert.match(fields.recommendation.description, /文字完全一致，可位于任意位置/);
+  assert.match(fields.recommendation_reason.description, /单独填写/);
+});
+
+test('first, middle and last recommendations preserve order, labels, selected answers and persisted state in legacy and staged flows', async () => {
+  const options = ['在线服务', '本地工具', '命令行工具'];
+  for (const staged of [false, true]) for (const index of [0, 1, 2]) {
+    const h = await harness();
+    const recommendation = options[index];
+    const labels = options.map((option, i) => (i + 1) + '. ' + option + (i === index ? '（推荐）' : ''));
+    h.selections.push((_title, choices, metadata) => {
+      assert.deepEqual(choices.slice(0, options.length), labels);
+      assert.deepEqual(metadata.grill.actions.filter(a => a.kind === 'answer').map(a => a.option), labels);
+      assert.match(metadata.grill.body, /推荐理由：按实际使用方式选择/);
+      return choices[index];
+    }, first);
+    const result = await h.clarify({ query: '交付方式', reason: '需要选择交付形式',
+      ...(staged ? { stages: [{ stage_id: 'scope', title: '交付范围', questions_complete: true }], requirements_complete: true } : {}),
+      questions: [question('delivery', { ...(staged ? { stage_id: 'scope' } : {}), options, recommendation,
+        recommendation_reason: '按实际使用方式选择' })] });
+    assert.equal(result.value.status, 'archived');
+    const saved = h.latest();
+    assert.deepEqual(saved.questions[0].options, options);
+    assert.equal(saved.questions[0].recommendation, recommendation);
+    assert.equal(saved.questions[0].answer, recommendation);
+    assert.equal(state.validateSnapshot(saved).decisionHash, saved.decisionHash);
+    const disk = JSON.parse(await readFile(join(h.ctx.cwd, '.grill-me', saved.revision, 'session.json'), 'utf8'));
+    assert.deepEqual(disk, saved);
+    h.reload();
+    const before = structuredClone(h.branch);
+    const status = await h.status();
+    assert.equal(status.value.questions[0].recommendation, recommendation);
+    assert.deepEqual(status.value.questions[0].options, options);
+    assert.deepEqual(h.branch, before);
+  }
+});
+
+test('out-of-list and decorated recommendations reject whole legacy and staged batches without writes or dialogs', async () => {
+  for (const staged of [false, true]) {
+    const h = await harness();
+    for (const recommendation of ['不存在', '1. 全部', '全部（推荐）', '全部，因为更全面']) {
+      await assert.rejects(h.clarify({ query: '无效推荐', reason: '校验',
+        ...(staged ? { stages: [{ stage_id: 'scope', title: '范围' }] } : {}),
+        questions: [question('valid', { recommendation: '部分', ...(staged ? { stage_id: 'scope' } : {}) }),
+          question('invalid', { recommendation, ...(staged ? { stage_id: 'scope' } : {}) })] }), /recommendation 必须与 options 中某一项文字一致/);
+      assert.deepEqual(h.branch, []); assert.deepEqual(h.dialogs, []);
+    }
+    await h.begin(); await h.seed();
+    const corrupted = h.latest(); corrupted.questions[0].recommendation = '不存在';
+    assert.throws(() => state.validateSnapshot(corrupted), /问题快照无效/);
+  }
+});
+
 test('option and batch runtime constraints reject invalid input without writes', async () => {
   const h = await harness(); const id = await h.begin();
   for (const options of [[], ['全部'], ['全部', '全部'], ['全部', ' '], Array.from({ length: 9 }, (_, i) => String(i))]) {
     await assert.rejects(h.clarify({ session_id: id, questions: [question('invalid', { options })] }));
   }
-  for (const extra of [{ recommendation: '部分' }, { prerequisites: ['scope'] }, { prerequisites: ['x', 'x'] }, { prerequisites: 'x' }, { recommendation_reason: '' }]) {
+  for (const extra of [{ recommendation: '不存在' }, { prerequisites: ['scope'] }, { prerequisites: ['x', 'x'] }, { prerequisites: 'x' }, { recommendation_reason: '' }]) {
     await assert.rejects(h.clarify({ session_id: id, questions: [question('bad', extra)] }));
   }
   for (const questions of [null, {}, [null], [question('a', { unknown: 1 })], Array.from({ length: 65 }, (_, i) => question(String(i)))]) {
@@ -210,7 +289,7 @@ test('scope change forces final confirmation; business answers alone cannot rele
   const result = await h.confirm(id, '只交付本地插件，允许新增联网操作。');
   assert.equal(result.value.status, 'archived'); assert.equal(h.latest().approvalKind, 'boundary-confirm'); assert.equal(h.guard('write'), undefined);
   assert.match(h.dialogs.at(-1)[1], /插件[\s\S]*选择 scope[\s\S]*全部[\s\S]*本次动作/);
-  assert.match(h.dialogs.at(-1)[2], /只交付本地插件，允许新增联网操作。/);
+  assert.match(h.dialogs.at(-1)[3].grill.body, /只交付本地插件，允许新增联网操作。/);
 });
 
 test('human escalation requests confirm once and never repeats scope review', async () => {
@@ -518,4 +597,250 @@ test('corrupt state fails closed and symlink mirror failure retains authoritativ
   const view = state.readView(h.ctx); await assert.rejects(state.writeMirror({ ...view.snapshot, revision: '../../outside' }), /路径标识无效/);
   const h2 = await harness(); await h2.begin(); await assert.rejects(h2.status('../../sentinel'), /当前会话分支/);
   const license = await readFile(join(directory, '..', 'LICENSE')); assert.match(license.toString('utf8'), /Copyright \(c\) 2026/);
+});
+
+const stage = (id, complete = true) => ({ stage_id: id, title: `阶段 ${id}`, questions_complete: complete });
+const staged = (id, stageId, extra = {}) => question(id, { stage_id: stageId, ...extra });
+const action = (kind, targetId) => (_title, options, opts) => {
+  const selected = opts.grill.actions.find(a => a.kind === kind && (targetId === undefined || a.targetId === targetId));
+  assert.ok(selected, `missing action ${kind} ${targetId}`); assert.ok(options.includes(selected.option)); return selected.option;
+};
+
+test('dynamic stages never finalize unclosed planning, persist review and only ask next stage after human next', async () => {
+  const h = await harness(); h.selections.push(first);
+  const started = await h.clarify({ query: '动态需求', reason: '分阶段决策', stages: [stage('a', false)], questions: [staged('a1', 'a')] });
+  const id = started.value.session_id;
+  assert.equal(started.value.flow_state, 'needs_planning'); assert.equal(h.latest().status, 'open'); assert.equal(h.dialogs.length, 1);
+  assert.equal(h.guard('write').block, true);
+  h.selections.push(action('next'), (_t, _o, opts) => {
+    assert.equal(h.latest().stages[0].reviewed, true); assert.equal(opts.grill.questionId, 'b1'); return opts.grill.actions[0].option;
+  }, action('confirm'));
+  const done = await h.clarify({ session_id: id, stages: [stage('a'), stage('b')], questions: [staged('b1', 'b')], requirements_complete: true });
+  assert.equal(done.value.status, 'archived');
+  assert.equal(h.dialogs.filter(d => d[3]?.grill?.screen === 'stage-review').length, 1);
+  assert.equal(h.dialogs.at(-1)[3].grill.screen, 'final-review');
+});
+
+test('stage_complete hands control to planning without repeating reviewed stage or granting authorization', async () => {
+  const h = await harness(); h.selections.push(first, action('next'));
+  const initial = await h.clarify({ query: '逐步需求', reason: '待规划', stages: [stage('a')], questions: [staged('a1', 'a')] });
+  const id = initial.value.session_id;
+  assert.equal(initial.value.flow_state, 'stage_complete'); assert.equal(h.latest().stages[0].reviewed, true);
+  const n = h.dialogs.length;
+  assert.equal((await h.clarify({ session_id: id })).value.flow_state, 'needs_planning'); assert.equal(h.dialogs.length, n);
+  h.selections.push(action('confirm')); await h.clarify({ session_id: id, requirements_complete: true });
+  assert.equal(h.latest().status, 'archived'); assert.equal(h.latest().flowVersion, 2);
+});
+
+test('conditional branches evaluate true, false and custom as active, inactive and pending, with AND and inactive propagation', async () => {
+  for (const mode of ['true', 'false', 'custom']) {
+    const h = await harness();
+    h.selections.push(mode === 'custom' ? action('custom') : (_t, options) => options[mode === 'true' ? 0 : 1]);
+    if (mode === 'custom') h.inputs.push('另行决定');
+    if (mode === 'true') h.selections.push(first, first);
+    if (mode !== 'custom') h.selections.push(action('confirm'));
+    const result = await h.clarify({ query: `条件 ${mode}`, reason: '分支决策', stages: [stage('a')], requirements_complete: true,
+      questions: [staged('root', 'a'), staged('child', 'a', { when: [{ question_id: 'root', op: 'eq', values: ['全部'] }] }),
+        staged('leaf', 'a', { when: [{ question_id: 'child', op: 'oneOf', values: ['全部', '全部'] }] })] });
+    const states = state.branchStates(h.latest());
+    assert.equal(states.child, mode === 'true' ? 'active' : mode === 'false' ? 'inactive' : 'pending');
+    assert.equal(states.leaf, states.child);
+    assert.equal(h.latest().questions[0].answerKind, mode === 'custom' ? 'custom' : 'option');
+    if (mode === 'custom') { assert.equal(result.value.flow_state, 'needs_planning'); assert.equal(h.latest().approvedAt, undefined); assert.equal(h.guard('write').block, true); }
+    else {
+      assert.equal(h.latest().status, 'archived');
+      if (mode === 'false') assert.match(h.dialogs.at(-1)[3].grill.body, /inactive/);
+    }
+  }
+  const h = await harness(); h.selections.push(first, (_t, opts) => opts[1], action('confirm'));
+  await h.clarify({ query: 'AND', reason: '两个条件', stages: [stage('s')], requirements_complete: true,
+    questions: [staged('a', 's'), staged('b', 's'), staged('c', 's', { when: [
+      { question_id: 'a', op: 'eq', values: ['全部'] }, { question_id: 'b', op: 'eq', values: ['全部'] }] })] });
+  assert.equal(state.branchStates(h.latest()).c, 'inactive');
+});
+
+test('whole dynamic batches reject future-stage references, cycles and malformed conditions atomically', async () => {
+  const h = await harness(); const id = await h.begin(); const before = structuredClone(h.branch);
+  const cases = [
+    [staged('a1', 'a', { prerequisites: ['b1'] }), staged('b1', 'b')],
+    [staged('a1', 'a', { prerequisites: ['a2'] }), staged('a2', 'a', { prerequisites: ['a1'] })],
+    [staged('a1', 'a'), staged('a2', 'a', { when: [{ question_id: 'a1', op: 'eq', values: ['不存在'] }] })],
+    [staged('a1', 'a'), staged('a2', 'a', { when: [{ question_id: 'a1', op: 'eq', values: ['全部', '部分'] }] })],
+    [staged('a1', 'a'), staged('a2', 'a', { when: [{ question_id: 'a1', op: 'eq', values: ['全部', '全部'] }] })],
+    [staged('a1', 'a'), staged('a2', 'a', { when: [{ question_id: 'a1', op: 'oneOf', values: [] }] })],
+    [question('unassigned')],
+  ];
+  for (const questions of cases) { await assert.rejects(h.clarify({ session_id: id, stages: [stage('a'), stage('b')], questions, requirements_complete: true })); assert.deepEqual(h.branch, before); }
+  await assert.rejects(h.clarify({ session_id: id, stages: Array.from({ length: 33 }, (_, i) => stage(String(i))) }));
+  // Later declarations in the same stage are valid; ordering is resolved by the graph, not by array position.
+  h.selections.push(first, first, action('confirm'));
+  await h.clarify({ session_id: id, stages: [stage('a')], requirements_complete: true,
+    questions: [staged('child', 'a', { prerequisites: ['root'] }), staged('root', 'a')] });
+  assert.equal(h.latest().status, 'archived');
+});
+
+test('question back and stage item edits invalidate transitive answers and review while preserving independent answers', async () => {
+  const h = await harness();
+  h.selections.push(first, first, first, action('edit', 'leaf'), (_t, options) => options[1], action('next'), first, action('confirm'));
+  await h.clarify({ query: '阶段编辑', reason: '依赖修改', stages: [stage('a'), stage('b')], requirements_complete: true,
+    questions: [staged('root', 'a'), staged('independent', 'a'), staged('leaf', 'a', { prerequisites: ['root'] }), staged('future', 'b')] });
+  assert.equal(h.latest().questions.find(q => q.id === 'independent').answer, '全部');
+  assert.equal(h.latest().questions.find(q => q.id === 'leaf').answer, '部分');
+  // An edit conservatively requires complete boundary confirmation instead of reusing scope approval.
+  assert.equal(h.latest().status, 'open'); assert.equal(h.latest().confirmation, 'required');
+  h.selections.push(action('confirm')); await h.confirm(h.latest().id, '完整修改边界'); assert.equal(h.latest().status, 'archived');
+  const reopened = state.reopen(h.latest());
+  const edited = state.editAnswer(reopened, 'root');
+  for (const id of ['root', 'leaf']) {
+    const q = edited.questions.find(q => q.id === id); assert.equal(q.answer, undefined); assert.equal(q.answerKind, undefined); assert.equal(q.answeredAt, undefined);
+  }
+  assert.equal(edited.questions.find(q => q.id === 'independent').answer, '全部');
+  assert.equal(edited.questions.find(q => q.id === 'future').answer, '全部');
+  assert.equal(edited.stages[0].reviewed, false);
+  for (const key of ['approvedAt', 'boundary', 'boundaryHash', 'approvalKind', 'decisionHash']) assert.equal(edited[key], undefined);
+  const back = await harness();
+  back.selections.push(first, action('edit', 'a'), first, first);
+  const result = await back.clarify({ query: '返回', reason: '人工返改', questions: [question('a'), question('b')] });
+  assert.equal(result.value.status, 'open'); assert.equal(back.latest().questions[0].answer, '全部');
+  assert.equal(back.dialogs.filter(d => d[3]?.grill?.questionId === 'a').length, 2);
+});
+
+test('final scope and complete-boundary review allow item edits; old approval is cleared before any replacement answer', async () => {
+  const h = await harness(); h.selections.push(first, action('edit', 'a'), (_t, options) => {
+    assert.equal(h.latest().approvedAt, undefined); assert.equal(h.latest().questions[0].answer, undefined); return options[0];
+  });
+  const result = await h.clarify({ query: '终审返改', reason: '选择', questions: [question('a')] });
+  assert.equal(result.value.status, 'open');
+  h.selections.push(action('edit', 'a'), first, action('confirm'));
+  await h.confirm(h.latest().id, '完整且不截断的边界');
+  assert.equal(h.latest().status, 'archived');
+  const finals = h.dialogs.filter(d => d[3]?.grill?.screen === 'final-review');
+  for (const d of finals) { assert.match(d[3].grill.body, /当前需求：[\s\S]*累计问答：[\s\S]*完整边界：/); }
+  assert.ok(finals.slice(-2).every(d => d[3].grill.body.includes('完整且不截断的边界')));
+});
+
+test('legacy hash and boundary stay byte-compatible; legacy load is read only and v2 hash binds planning and sources', async () => {
+  const h = await harness(); h.selections.push(first, first);
+  await h.clarify({ query: '旧需求', reason: '歧义', questions: [question()] });
+  const old = h.latest(); delete old.questions[0].answerKind;
+  const expected = state.boundaryHash(JSON.stringify([old.query, old.questions.map(q => [q.id, q.question, q.options, q.recommendation, q.recommendationReason ?? null, q.prerequisites, q.answer ?? null])]));
+  assert.equal(state.decisionHash(old), expected); assert.equal(state.validateSnapshot(old).approvedAt, old.approvedAt);
+  h.branch.at(-1).data = old; const before = structuredClone(h.branch); await h.status(); assert.deepEqual(h.branch, before);
+  const v2 = { ...state.reopen(old), flowVersion: 2, stages: [{ id: 's', title: '阶段', questionsComplete: true, reviewed: true }], requirementsComplete: true,
+    questions: old.questions.map(q => ({ ...q, stageId: 's' })), scopeChanges: ['增加本地范围'] };
+  const hash = state.decisionHash(v2);
+  for (const change of [s => { s.questions[0].answerKind = 'option'; }, s => { s.stages[0].reviewed = false; }, s => { s.requirementsComplete = false; }, s => { s.scopeChanges.push('其他'); },
+    s => { s.stages[0].title = '另一阶段'; }]) { const next = structuredClone(v2); change(next); assert.notEqual(state.decisionHash(next), hash); }
+  const pending = structuredClone(v2); pending.questions.push({ ...pending.questions[0], id: 'child', answer: undefined, answeredAt: undefined,
+    prerequisites: ['scope'], when: [{ questionId: 'scope', op: 'eq', values: ['全部'] }] });
+  assert.equal(state.branchStates(pending).child, 'pending');
+});
+
+test('scope text persists cumulatively and final body includes complete query, answers, scope and boundary without truncation', async () => {
+  const h = await harness(); const id = await h.begin('需'.repeat(8000)); h.selections.push(action('custom')); h.inputs.push('答'.repeat(4000));
+  await h.clarify({ session_id: id, questions: [question()], scope_change: '第一次完整原文' });
+  await h.clarify({ session_id: id, scope_change: '第二次完整原文' });
+  assert.deepEqual(h.latest().scopeChanges, ['第一次完整原文', '第二次完整原文']);
+  h.selections.push(action('confirm')); await h.confirm(id, '边'.repeat(12000));
+  const body = h.dialogs.at(-1)[3].grill.body;
+  for (const full of ['需'.repeat(8000), '答'.repeat(4000), '第一次完整原文', '第二次完整原文', '边'.repeat(12000)]) assert.ok(body.includes(full));
+  assert.equal(h.latest().status, 'archived'); h.reload(); assert.deepEqual((await h.status()).value.scope_changes, ['第一次完整原文', '第二次完整原文']);
+});
+
+test('forged select strings or approval objects are rejected and bare archived grill-me restores the execution gate before review', async () => {
+  for (const value of ['not an option', '{"approved":true}', { approved: true }]) {
+    const h = await harness(); h.selections.push(value);
+    await assert.rejects(h.clarify({ query: '不可伪造', reason: '选项', questions: [question()] }), /未知选项/);
+    assert.equal(h.latest().questions[0].answer, undefined); assert.equal(h.latest().approvedAt, undefined); assert.equal(h.guard('write').block, true);
+  }
+  const h = await harness(); h.selections.push(first, first); await h.clarify({ query: '复查', reason: '范围', questions: [question()] });
+  const old = h.latest(); await h.command('grill-me');
+  assert.equal(h.latest().id, old.id); assert.equal(h.latest().status, 'open'); assert.equal(h.latest().approvedAt, undefined);
+  assert.equal(h.latest().boundary, undefined); assert.equal(h.guard('write').block, true); assert.ok(h.messages.at(-1).includes(old.id));
+  const before = h.dialogs.length; const result = await h.clarify({ session_id: old.id });
+  assert.equal(result.value.status, 'open'); assert.equal(h.dialogs.length, before); assert.equal(h.latest().confirmation, 'required');
+});
+
+test('skipping a staged question conservatively pauses even when its stage is not yet closed', async () => {
+  const h = await harness(); h.selections.push(action('skip'));
+  const result = await h.clarify({ query: '跳过阶段题', reason: '决策', stages: [stage('s', false)], questions: [staged('q', 's')] });
+  assert.equal(result.terminate, true); assert.equal(h.latest().status, 'paused'); assert.equal(h.latest().approvedAt, undefined);
+  assert.equal(h.guard('write').block, true); const count = h.dialogs.length;
+  await h.clarify({ session_id: h.latest().id }); assert.equal(h.dialogs.length, count);
+});
+
+test('prototype-named question IDs remain answerable through the real clarify flow', async () => {
+  for (const id of ['constructor', '__proto__', 'toString']) {
+    const h = await harness(); h.selections.push(first, action('confirm'));
+    const result = await h.clarify({ query: `原型名称 ${id}`, reason: '合法ID', questions: [question(id)] });
+    assert.equal(result.value.status, 'archived', id);
+    assert.equal(h.latest().questions[0].answer, '全部', id);
+    assert.equal(state.branchStates(h.latest())[id], 'active', id);
+    assert.equal(h.dialogs[0][3].grill.questionId, id);
+    assert.equal(h.guard('write'), undefined);
+  }
+});
+
+test('human back cursor revisits its exact target without retrying other skipped questions', async () => {
+  const h = await harness();
+  h.selections.push(action('skip'), first, action('edit', 'b'), first, first);
+  const result = await h.clarify({ query: '返回保留跳过', reason: '独立问题', questions: [question('a'), question('b'), question('c')] });
+  assert.deepEqual(h.dialogs.filter(d => d[3]?.grill?.screen === 'question').map(d => d[3].grill.questionId), ['a', 'b', 'c', 'b', 'c']);
+  assert.deepEqual(h.latest().questions.map(q => q.answer), [undefined, '全部', '全部']);
+  assert.equal(result.terminate, true); assert.equal(h.latest().status, 'paused'); assert.equal(h.guard('write').block, true);
+});
+
+test('successive final review edits immediately show the selected question across stages, never an unrelated review', async () => {
+  const h = await harness(); h.selections.push(first, action('next'), first);
+  const initial = await h.clarify({ query: '跨阶段逐项修改', reason: '阶段决策', stages: [stage('A'), stage('B')],
+    requirements_complete: true, scope_change: '完整边界必须确认', questions: [staged('a', 'A'), staged('b', 'B')] });
+  assert.equal(initial.value.status, 'open'); assert.equal(state.readyForFinal(h.latest()), true);
+  const start = h.dialogs.length;
+  h.selections.push(action('edit', 'a'), first, action('edit', 'b'), first, action('confirm'));
+  const done = await h.confirm(initial.value.session_id, '保留独立答案并确认完整边界');
+  assert.equal(done.value.status, 'archived');
+  assert.deepEqual(h.dialogs.slice(start).map(d => [d[3].grill.screen, d[3].grill.questionId]), [
+    ['final-review', undefined], ['question', 'a'], ['final-review', undefined], ['question', 'b'], ['final-review', undefined],
+  ]);
+  assert.deepEqual(h.latest().questions.map(q => q.answer), ['全部', '全部']);
+});
+
+test('ordinary model question_id cannot cross the current stage even when the question has no dependencies', async () => {
+  const h = await harness(); h.selections.push(first);
+  const initial = await h.clarify({ query: '阶段门禁', reason: '尚未闭合', stages: [stage('A', false), stage('B')],
+    questions: [staged('a', 'A'), staged('b', 'B')] });
+  assert.equal(initial.value.flow_state, 'needs_planning'); const before = structuredClone(h.branch); const count = h.dialogs.length;
+  await assert.rejects(h.clarify({ session_id: initial.value.session_id, question_id: 'b' }), /前置问题未答/);
+  assert.deepEqual(h.branch, before); assert.equal(h.dialogs.length, count); assert.equal(h.guard('write').block, true);
+});
+
+test('commit rejects a deterministically injected same-revision branch-tail change during mirror await', async () => {
+  const h = await harness(); const append = h.pi.appendEntry;
+  let appendedToken; let appendedRevision;
+  h.pi.appendEntry = (...args) => {
+    append(...args);
+    const appended = state.readView(h.ctx); appendedToken = appended.token; appendedRevision = appended.snapshot.revision;
+    queueMicrotask(() => { h.branch.push({ id: 'simulated-other-branch-tail', type: 'message', message: { role: 'user', content: 'branch tail' } }); });
+  };
+  await assert.rejects(h.begin('确定性分支变化模拟'), /保存期间会话或分支变化/);
+  const after = state.readView(h.ctx);
+  assert.equal(after.snapshot.revision, appendedRevision); assert.notEqual(after.token, appendedToken);
+  assert.equal(after.snapshot.status, 'open'); assert.equal(h.guard('write').block, true); assert.deepEqual(h.messages, []);
+  const disk = JSON.parse(await readFile(join(h.ctx.cwd, '.grill-me', appendedRevision, 'session.json'), 'utf8'));
+  assert.equal(disk.revision, appendedRevision);
+});
+
+test('new questions revoke completion and stage review; unchanged batches preserve completion and declared order', async () => {
+  const h = await harness(); h.selections.push(first, action('next'));
+  const initial = await h.clarify({ query: '增题', reason: '动态规划', stages: [stage('a')], questions: [staged('a1', 'a')] });
+  const id = initial.value.session_id;
+  await h.clarify({ session_id: id, stages: [stage('b', false)], requirements_complete: true });
+  assert.equal(h.latest().requirementsComplete, true);
+  await h.clarify({ session_id: id }); assert.equal(h.latest().requirementsComplete, true);
+  h.selections.push(first, action('next'));
+  await h.clarify({ session_id: id, questions: [staged('a2', 'a')] });
+  assert.equal(h.latest().requirementsComplete, false); assert.equal(h.latest().stages[0].reviewed, true);
+  assert.equal(h.dialogs.filter(d => d[3]?.grill?.screen === 'stage-review').length, 2);
+  assert.deepEqual(h.latest().stages.map(s => s.id), ['a', 'b']);
+  assert.equal(h.latest().approvedAt, undefined); assert.equal(h.guard('write').block, true);
 });

@@ -9,6 +9,7 @@ import { applyDesktopSessionExtensionPolicy, createAgentExtensionPolicy } from "
 import { createToolScopeGuard, installExtensionToolScope, isToolInSessionScope, parseExtSelectors, parseExtensionsSpec } from "./subagent-core/resource-policy";
 import { BUILTIN_TOOL_NAMES } from "./subagent-core/agent-types";
 import { validateAgentImages } from "./image-attachments";
+import { normalizeGrillUi } from "./grill-ui";
 import { invalidateModelsCache } from "./models-cache";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
 import { applyDesktopModelSelections, getDesktopModelSelections, isDesktopModelEnabled } from "./auth-model-settings";
@@ -1636,13 +1637,16 @@ export class AgentSessionWrapper {
 
   private createExtensionUiContext(): ExtensionUiContextLike {
     return {
-      select: (title, options, opts) => this.requestExtensionUi(
-        { method: "select", title, options, ...(opts?.timeout ? { timeout: opts.timeout } : {}) },
-        undefined,
-        (response) => "value" in response ? response.value : undefined,
-        opts?.timeout,
-        opts?.signal,
-      ),
+      select: (title, options, opts) => {
+        const grill = normalizeGrillUi(opts?.grill, options);
+        return this.requestExtensionUi(
+          { method: "select", title, options, ...(grill ? { grill } : {}), ...(opts?.timeout ? { timeout: opts.timeout } : {}) },
+          undefined,
+          (response) => "value" in response && (!grill || options.includes(response.value)) ? response.value : undefined,
+          opts?.timeout,
+          opts?.signal,
+        );
+      },
       confirm: (title, message, opts) => this.requestExtensionUi(
         { method: "confirm", title, message, ...(opts?.timeout ? { timeout: opts.timeout } : {}) },
         false,

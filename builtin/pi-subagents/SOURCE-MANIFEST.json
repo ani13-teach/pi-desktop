@@ -40,7 +40,7 @@
     },
     "src/agent-runner.ts": {
       "sourceSha256": "ba9b6d053265787998a9509bf91d894872cb7f32691cb4e7f328e67d8359fb40",
-      "desktopSha256": "4ac376284e9207d17f0bd0c2ad5027e89c9e9261cff0ddad83cfef4250475ce8"
+      "desktopSha256": "4d9949ad1f13fcbca32f1073a53e11e902d2fa1462bfbdc547d74055c8dbbea8"
     },
     "src/agent-types.ts": {
       "sourceSha256": "1ff6db2d657d78f57cf7619829b319835b9cf9cf7e22dae839239995b4cb6212",
@@ -92,7 +92,7 @@
     },
     "src/index.ts": {
       "sourceSha256": "622d44b11e615ec0509f13e858dcad4a40789e4613c03583930327f15d9ec6a9",
-      "desktopSha256": "3c41c7f66a9eeb4b2632904c598406d6777026ee5b34a768401432a75503ef8f"
+      "desktopSha256": "d8a30ecc5632cf197315b127102f2ba44a0c8d5580e7e88440c92f9b1adf64b7"
     },
     "src/invocation-config.ts": {
       "sourceSha256": "f0c651fecfc1721e1b55039e0dda78b4c5548c7ed0bbbaba8a442350b3cf16a8",
@@ -144,7 +144,7 @@
     },
     "src/resource-policy.ts": {
       "sourceSha256": null,
-      "desktopSha256": "eec457989ce6b6ff335e75179de939ddfedcbeb7482e4db7a1651b7bdf0c06c3"
+      "desktopSha256": "c043948e7a4ca623de15366722fa92c2104874984e2205f99d90906d0418938c"
     },
     "src/restored-tools.ts": {
       "sourceSha256": null,
@@ -184,7 +184,7 @@
     },
     "src/types.ts": {
       "sourceSha256": "8afd9b769677dbd42229fc7749bec22ed75e38d998cd8206709518e6afcaaf23",
-      "desktopSha256": "a597570cf47f0e7887448dd657f6e522d15fbe672dcc10f241aed0f7a165d74c"
+      "desktopSha256": "9e5e9db0f7c90692ae0af5e1f36e86f8fdfb7efef1f6167b23a5d848d119e67e"
     },
     "src/ui/agent-mention.ts": {
       "sourceSha256": "e7b4ce89739325e1b0fab3510b516b7d53463af8edeb17af185a6acce3759203",

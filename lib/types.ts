@@ -1,3 +1,5 @@
+import type { GrillUiMetadata } from "./grill-ui";
+
 // Types mirrored from pi-mono coding-agent session-manager
 
 export interface SessionHeader {
@@ -123,6 +125,7 @@ export type ExtensionUiRequest =
       method: "select";
       title: string;
       options: string[];
+      grill?: GrillUiMetadata;
       timeout?: number;
       expiresAt?: number;
     }

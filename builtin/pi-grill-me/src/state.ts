@@ -6,6 +6,8 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 
 export const ENTRY = 'grill-me/state';
 export type Status = 'open' | 'paused' | 'settled' | 'archived' | 'cancelled';
+export interface Condition { questionId: string; op: 'eq' | 'oneOf'; values: string[] }
+export interface Stage { id: string; title: string; questionsComplete: boolean; reviewed?: boolean }
 export interface Question {
   id: string;
   question: string;
@@ -15,6 +17,9 @@ export interface Question {
   prerequisites: string[];
   answer?: string;
   answeredAt?: number;
+  answerKind?: 'option' | 'custom';
+  stageId?: string;
+  when?: Condition[];
 }
 export interface Snapshot {
   schema: 1;
@@ -33,6 +38,10 @@ export interface Snapshot {
   confirmation?: 'scope-review' | 'required';
   approvalKind?: 'scope-review' | 'boundary-confirm';
   decisionHash?: string;
+  flowVersion?: 2;
+  stages?: Stage[];
+  requirementsComplete?: boolean;
+  scopeChanges?: string[];
 }
 export interface View {
   owner: Snapshot['owner'];
@@ -66,8 +75,11 @@ export function requireOpen(s?: Snapshot): Snapshot {
 }
 export function frontier(s: Snapshot): Question[] {
   if (s.status !== 'open') return [];
-  const answered = new Set(s.questions.filter(q => q.answer !== undefined).map(q => q.id));
-  return s.questions.filter(q => q.answer === undefined && q.prerequisites.every(id => answered.has(id)));
+  const states = branchStates(s);
+  const stage = s.stages?.find(item => !item.reviewed);
+  return s.questions.filter(q => q.answer === undefined && states[q.id] === 'active'
+    && (!s.stages?.length || q.stageId === stage?.id)
+    && q.prerequisites.every(id => states[id] === 'inactive' || s.questions.find(p => p.id === id)?.answer !== undefined));
 }
 export function putQuestion(s: Snapshot, input: Omit<Question, 'answer' | 'answeredAt'>): Snapshot {
   requireOpen(s);
@@ -77,7 +89,7 @@ export function putQuestion(s: Snapshot, input: Omit<Question, 'answer' | 'answe
   const options = input.options.map(o => text(o, 'option', 500));
   if (new Set(options).size !== options.length) throw new Error('选项不能重复。');
   const recommendation = text(input.recommendation, 'recommendation', 500);
-  if (recommendation !== options[0]) throw new Error('推荐选项必须是首个选项。');
+  if (!options.includes(recommendation)) throw new Error('recommendation 必须与 options 中某一项文字一致，可位于任意位置。');
   const prerequisites = input.prerequisites.map(p => text(p, 'prerequisite', 80));
   if (new Set(prerequisites).size !== prerequisites.length) throw new Error('前置问题不能重复。');
   if (s.questions.find(q => q.id === id)?.answer !== undefined) throw new Error('已答问题已冻结。');
@@ -101,17 +113,25 @@ export function putQuestion(s: Snapshot, input: Omit<Question, 'answer' | 'answe
   questions.forEach(q => visit(q.id));
   return { ...s, questions };
 }
-export function recordAnswer(s: Snapshot, id: string, answer: string): Snapshot {
+export function recordAnswer(s: Snapshot, id: string, answer: string, answerKind: 'option' | 'custom' = 'custom'): Snapshot {
   requireOpen(s);
   if (!frontier(s).some(q => q.id === id)) throw new Error('仅可回答前置条件已满足的未答问题。');
   const clean = text(answer, '用户答案', 4000);
-  return { ...s, questions: s.questions.map(q => q.id === id ? { ...q, answer: clean, answeredAt: Date.now() } : q) };
+  if (answerKind === 'option' && !s.questions.find(q => q.id === id)!.options.includes(clean)) throw new Error('答案不是本题选项。');
+  return { ...s, questions: s.questions.map(q => q.id === id ? { ...q, answer: clean, answeredAt: Date.now(), answerKind } : q) };
 }
 export function boundaryHash(boundary: string): string { return createHash('sha256').update(boundary).digest('hex'); }
 export function decisionBoundary(s: Snapshot): string {
+  if (s.flowVersion === 2) {
+    const states = branchStates(s);
+    return `当前需求：\n${s.query}\n\n累计问答：\n${s.questions.map((q, i) => `${i + 1}. ${q.question}\n${states[q.id] === 'inactive' ? 'inactive：条件不匹配或上游分支不适用，本题不适用' : `答：${q.answer ?? '未答'}${states[q.id] === 'pending' ? '（条件尚待判定）' : ''}`}`).join('\n\n') || '无问题'}\n\n范围变更：\n${s.scopeChanges?.join('\n\n') || '无'}`;
+  }
   return `当前需求：\n${s.query}\n\n累计问答：\n${s.questions.map((q, i) => `${i + 1}. ${q.question}\n答：${q.answer ?? '未答'}`).join('\n\n') || '无问题'}`;
 }
 export function decisionHash(s: Snapshot): string {
+  if (s.flowVersion === 2) return boundaryHash(JSON.stringify([2, s.query, s.stages ?? [], s.requirementsComplete ?? false,
+    s.scopeChanges ?? [], s.questions.map(q => [q.id, q.question, q.options, q.recommendation, q.recommendationReason ?? null,
+      q.prerequisites, q.stageId ?? null, q.when ?? [], q.answer ?? null, q.answerKind ?? null])]));
   return boundaryHash(JSON.stringify([s.query, s.questions.map(q => [q.id, q.question, q.options,
     q.recommendation, q.recommendationReason ?? null, q.prerequisites, q.answer ?? null])]));
 }
@@ -132,11 +152,13 @@ export function validateSnapshot(value: unknown): Snapshot {
   if (s.approvalKind !== undefined && !['scope-review', 'boundary-confirm'].includes(s.approvalKind)) throw new Error('批准类型无效。');
   if ((s.approvalKind === undefined) !== (s.decisionHash === undefined)) throw new Error('批准绑定无效。');
   if (s.decisionHash !== undefined && s.decisionHash !== decisionHash(s)) throw new Error('批准问答内容已变化。');
+  if (s.flowVersion !== undefined && s.flowVersion !== 2) throw new Error('流程版本无效。');
+  if (s.flowVersion === 2) validateFlow(s);
   const ids = new Set<string>();
   for (const q of s.questions) {
     text(q.id, 'question_id', 80); text(q.question, 'question', 1500);
     if (ids.has(q.id) || !Array.isArray(q.options) || q.options.length < 2 || q.options.length > 8
-      || new Set(q.options).size !== q.options.length || q.recommendation !== q.options[0]
+      || new Set(q.options).size !== q.options.length || !q.options.includes(q.recommendation)
       || !Array.isArray(q.prerequisites) || new Set(q.prerequisites).size !== q.prerequisites.length) throw new Error('问题快照无效。');
     q.options.forEach(o => text(o, 'option', 500));
     if (q.recommendationReason !== undefined) text(q.recommendationReason, 'recommendation_reason', 1000);
@@ -154,19 +176,105 @@ export function validateSnapshot(value: unknown): Snapshot {
     const q = s.questions.find(q => q.id === id)!;
     for (const p of q.prerequisites) {
       if (!ids.has(p)) throw new Error('快照存在未知依赖。');
-      if (q.answer !== undefined && s.questions.find(q => q.id === p)?.answer === undefined) throw new Error('快照答案依赖未满足。');
+      if (q.answer !== undefined && s.questions.find(q => q.id === p)?.answer === undefined
+        && !(s.flowVersion === 2 && branchStates(s)[p] === 'inactive')) throw new Error('快照答案依赖未满足。');
       check(p);
     }
     stack.delete(id); seen.add(id);
   };
   ids.forEach(check);
   if (s.status === 'settled' || s.status === 'archived') {
-    text(s.boundary, 'boundary', 12000);
-    if (s.questions.some(q => q.answer === undefined) || !Number.isFinite(s.approvedAt)
+    text(s.boundary, 'boundary', s.flowVersion === 2 ? Number.MAX_SAFE_INTEGER : 12000);
+    if (!readyForFinal(s) || !Number.isFinite(s.approvedAt)
       || s.boundaryHash !== boundaryHash(s.boundary!)) throw new Error('批准记录无效。');
     if (s.approvalKind === 'scope-review' && (s.confirmation !== 'scope-review' || s.boundary !== decisionBoundary(s))) throw new Error('范围判断批准无效。');
   }
   return structuredClone(s);
+}
+export function branchStates(s: Snapshot): Record<string, 'active' | 'inactive' | 'pending'> {
+  const result: Record<string, 'active' | 'inactive' | 'pending'> = Object.create(null);
+  const visiting = new Set<string>();
+  const evaluate = (id: string): 'active' | 'inactive' | 'pending' => {
+    if (result[id]) return result[id];
+    if (visiting.has(id)) throw new Error('问题依赖不能成环。');
+    const q = s.questions.find(q => q.id === id);
+    if (!q) throw new Error('快照存在未知依赖。');
+    visiting.add(id);
+    let pending = false; let inactive = false;
+    for (const dep of q.prerequisites) {
+      const state = evaluate(dep);
+      if (state === 'inactive') inactive = true;
+      if (state === 'pending') pending = true;
+    }
+    for (const condition of q.when ?? []) {
+      const state = evaluate(condition.questionId);
+      const source = s.questions.find(q => q.id === condition.questionId)!;
+      if (state === 'inactive') inactive = true;
+      else if (state === 'pending' || source.answer === undefined || source.answerKind !== 'option') pending = true;
+      else if (!condition.values.includes(source.answer)) inactive = true;
+    }
+    visiting.delete(id);
+    return result[id] = inactive ? 'inactive' : pending ? 'pending' : 'active';
+  };
+  s.questions.forEach(q => evaluate(q.id));
+  return result;
+}
+export function readyForFinal(s: Snapshot): boolean {
+  const states = branchStates(s);
+  return (s.flowVersion !== 2 || s.requirementsComplete !== false)
+    && (!s.stages?.length || (s.requirementsComplete === true && s.stages.every(stage => stage.questionsComplete)))
+    && s.questions.every(q => states[q.id] === 'inactive' || (states[q.id] === 'active' && q.answer !== undefined));
+}
+export function validateFlow(s: Snapshot): void {
+  if (s.requirementsComplete !== undefined && typeof s.requirementsComplete !== 'boolean') throw new Error('requirements_complete 须为布尔值。');
+  if (s.scopeChanges !== undefined) {
+    if (!Array.isArray(s.scopeChanges)) throw new Error('范围变更无效。');
+    s.scopeChanges.forEach(change => text(change, 'scope_change', 2000));
+  }
+  if (s.stages !== undefined && (!Array.isArray(s.stages) || s.stages.length > 32)) throw new Error('最多 32 个阶段。');
+  const stages = s.stages ?? [];
+  const ids = new Set<string>();
+  for (const stage of stages) {
+    text(stage.id, 'stage_id', 80); text(stage.title, '阶段标题', 80);
+    if (ids.has(stage.id) || typeof stage.questionsComplete !== 'boolean' || (stage.reviewed !== undefined && typeof stage.reviewed !== 'boolean')) throw new Error('阶段格式无效。');
+    ids.add(stage.id);
+  }
+  for (const q of s.questions) {
+    if (stages.length && !ids.has(q.stageId!)) throw new Error('有 stages 时每题必须归属有效阶段。');
+    if (!stages.length && q.stageId !== undefined) throw new Error('stage_id 必须引用已声明阶段。');
+    if (q.answerKind !== undefined && !['option', 'custom'].includes(q.answerKind)) throw new Error('答案来源无效。');
+    if (q.answerKind !== undefined && q.answer === undefined) throw new Error('答案来源缺少答案。');
+    if (q.answerKind === 'option' && !q.options.includes(q.answer!)) throw new Error('选项答案无效。');
+    if (q.when !== undefined && !Array.isArray(q.when)) throw new Error('when 必须是数组。');
+    for (const c of q.when ?? []) {
+      const source = s.questions.find(p => p.id === c.questionId);
+      if (!source || !['eq', 'oneOf'].includes(c.op) || !Array.isArray(c.values) || !c.values.length
+        || (c.op === 'eq' && c.values.length !== 1) || new Set(c.values).size !== c.values.length
+        || c.values.some(v => !source.options.includes(v)) || !q.prerequisites.includes(c.questionId)) throw new Error('条件必须引用真实选项并纳入依赖。');
+    }
+    for (const id of q.prerequisites) {
+      const source = s.questions.find(p => p.id === id);
+      if (!source) throw new Error('快照存在未知依赖。');
+      if (stages.length && stages.findIndex(stage => stage.id === source.stageId) > stages.findIndex(stage => stage.id === q.stageId)) throw new Error('不能依赖未来阶段。');
+    }
+  }
+  branchStates(s);
+}
+export function editAnswer(s: Snapshot, id: string): Snapshot {
+  requireOpen(s);
+  if (!s.questions.some(q => q.id === id && q.answer !== undefined)) throw new Error('只能修改已答问题。');
+  const affected = new Set([id]);
+  let size = 0;
+  while (size !== affected.size) {
+    size = affected.size;
+    s.questions.forEach(q => { if (q.prerequisites.some(p => affected.has(p))) affected.add(q.id); });
+  }
+  const stages = new Set(s.questions.filter(q => affected.has(q.id)).map(q => q.stageId));
+  return { ...reopen(s), flowVersion: 2, questions: s.questions.map(q => {
+    if (!affected.has(q.id)) return q;
+    const { answer: _a, answeredAt: _at, answerKind: _kind, ...rest } = q;
+    return rest;
+  }), stages: s.stages?.map(stage => stages.has(stage.id) ? { ...stage, reviewed: false } : stage) };
 }
 export function readView(ctx: ExtensionContext): View {
   const owner = { sessionId: ctx.sessionManager.getSessionId(), workspace: resolve(ctx.cwd) };
@@ -226,9 +334,15 @@ export async function commit(pi: ExtensionAPI, ctx: ExtensionContext, expected: 
     const snapshot = validateSnapshot({ ...next, owner: actual.owner, revision: randomUUID(), updatedAt: Date.now() });
     // Append first: even a failed mirror leaves the authoritative execution guard in place.
     pi.appendEntry(ENTRY, snapshot);
+    const appended = readView(ctx);
+    if (JSON.stringify(appended.owner) !== JSON.stringify(actual.owner)
+      || appended.snapshot?.id !== snapshot.id || appended.snapshot.revision !== snapshot.revision) {
+      throw new Error('保存期间会话或分支变化；状态已写入原分支，本次操作未在当前分支完成。');
+    }
     await writeMirror(snapshot);
     const saved = readView(ctx);
-    if (JSON.stringify(saved.owner) !== JSON.stringify(actual.owner) || saved.snapshot?.revision !== snapshot.revision) {
+    if (saved.token !== appended.token || JSON.stringify(saved.owner) !== JSON.stringify(actual.owner)
+      || saved.snapshot?.id !== snapshot.id || saved.snapshot.revision !== snapshot.revision) {
       throw new Error('保存期间会话或分支变化；状态已写入原分支，本次操作未在当前分支完成。');
     }
     return saved;
@@ -240,8 +354,11 @@ export function summary(s?: Snapshot): unknown {
     session_id: s.id, revision: s.revision, status: s.status, query: s.query,
     questions: s.questions.map(q => ({ id: q.id, question: q.question, options: q.options,
       recommendation: q.recommendation, recommendation_reason: q.recommendationReason,
-      prerequisites: q.prerequisites, answer: q.answer })),
-    frontier: frontier(s).map(q => q.id), remaining: s.questions.filter(q => q.answer === undefined).length,
+      prerequisites: q.prerequisites, answer: q.answer, answer_kind: q.answerKind, stage_id: q.stageId,
+      when: q.when?.map(c => ({ question_id: c.questionId, op: c.op, values: c.values })) })),
+    frontier: frontier(s).map(q => q.id), remaining: s.questions.filter(q => branchStates(s)[q.id] !== 'inactive' && q.answer === undefined).length,
+    stages: s.stages, requirements_complete: s.requirementsComplete, scope_changes: s.scopeChanges,
+    branch_states: branchStates(s),
     boundary: s.boundary, approved_at: s.approvedAt, confirmation: s.confirmation ?? 'required',
     detail_tool: 'grill_clarify({mode:"status"}) 只读完整状态；未答题用 grill_clarify 批量提问并自动推进。已答后由真实人工范围判断，或用 grill_confirm 确认完整边界；暂停须 /grill-resume。',
   };

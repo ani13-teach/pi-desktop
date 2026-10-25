@@ -28,7 +28,7 @@ import { createModelFallback, type ModelFallbackInfo, type ModelFallbackOptions 
 import { createNestedSubagentTools, getMaxSubagentDepth, type NestedAgentManager } from "./nested-tools.js";
 import { buildAgentPrompt, type PromptExtras } from "./prompts.js";
 import { preloadSkills } from "./skill-loader.js";
-import { extensionCanonicalNames, parseExtensionsSpec, parseExtSelectors, installExtensionToolScope, createToolScopeGuard } from "./resource-policy.js";
+import { extensionCanonicalNames, parseExtensionsSpec, parseExtSelectors, installExtensionToolScope, createToolScopeGuard, resolveAgentExtensionLoading } from "./resource-policy.js";
 import { loadSettings } from "./settings.js";
 import { createStructuredCapture, createStructuredOutputTool, structuredRetryPrompt } from "./structured-output.js";
 import type { SubagentType, ThinkingLevel } from "./types.js";
@@ -379,11 +379,10 @@ export async function runAgent(
   const extras: PromptExtras = {};
   if (options.worktreeBase) extras.worktreeBase = options.worktreeBase;
 
-  // Resolve extensions/skills: isolated overrides to false
-  const extensions = options.isolated ? false : config.extensions;
-  // Nulling excludes under isolated also suppresses the orphaned-exclude warning —
-  // isolation is an intentional override, not a misconfiguration.
-  const excludeExtensions = options.isolated ? undefined : config.excludeExtensions;
+  // Isolation permits only explicitly selected extensions, never skills or nesting.
+  const { extensions, excludeExtensions } = resolveAgentExtensionLoading(
+    { ...config, extSelectors: agentConfig?.extSelectors }, options.isolated, configCwd,
+  );
   const skills = options.isolated ? false : config.skills;
 
   // Skill preloading: when skills is string[], preload their content into prompt
@@ -447,12 +446,9 @@ export async function runAgent(
   // wanted, reaches the subagent via prompt_mode: append (parentSystemPrompt
   // is embedded in systemPromptOverride) or inherit_context (conversation).
   // `ext:` selectors from the `tools:` CSV narrow which extension tools surface to
-  // the LLM. They do NOT control loading — `extensions:` is the sole authority for
-  // which extensions load. `ext:foo` against an extension that `extensions:` excluded
-  // is an orphan and warns after reload. `isolated` means no extension tools at all.
-  const { extNames, narrowing } = parseExtSelectors(
-    options.isolated ? [] : (agentConfig?.extSelectors ?? []),
-  );
+  // the LLM. In isolation they also select which extensions may load; otherwise
+  // `extensions:` remains the loading authority. Tool denials always win.
+  const { extNames, narrowing } = parseExtSelectors(agentConfig?.extSelectors ?? []);
   const noExtensions = extensions === false;
 
   const extensionsSpec = Array.isArray(extensions)
@@ -664,7 +660,7 @@ export async function runAgent(
   //     predicate installed after bind — the active set is what the LLM sees,
   //     so a registry tool that is never activated is invisible and uncallable.
   //
-  // `noExtensions`/`isolated` keeps the historical static allowlist: nothing
+  // `noExtensions` keeps the historical static allowlist: nothing
   // async can appear there, and a hard registry gate is the correct boundary.
   const builtinToolNameSet = new Set(toolNames);
 
@@ -783,7 +779,7 @@ export async function runAgent(
         loadSkills: !noSkills,
         systemPrompt,
         resourcePolicy: { tools: toolNames, extensions, excludeExtensions, skills,
-          extSelectors: options.isolated ? undefined : agentConfig?.extSelectors,
+          extSelectors: agentConfig?.extSelectors,
           disallowedTools: agentConfig?.disallowedTools, allowedSubagents: options.isolated ? false : allowedSubagents,
           depth: options.nestedRuntime?.depth ?? 1, maxSubagentDepth: effectiveMaxDepth, configCwd },
       });

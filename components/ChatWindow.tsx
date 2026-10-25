@@ -15,6 +15,8 @@ import type { LocalFileOpenHandler } from "@/lib/file-links";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import { ChatMinimap, type MinimapQuestion } from "./ChatMinimap";
 import { ExtensionStatusBar } from "./ExtensionStatusBar";
+import { GrillDialog } from "./GrillDialog";
+import { normalizeGrillUi } from "@/lib/grill-ui";
 import { AnsiText } from "./AnsiText";
 import { useI18n } from "@/hooks/useI18n";
 import { useAgentSession, type AgentPhase, type NoticeItem } from "@/hooks/useAgentSession";
@@ -1321,6 +1323,11 @@ function ExtensionDialog({
       {t("chat.extensionExpiresIn", { seconds: remainingSeconds })}
     </span>
   );
+
+  if (request.method === "select") {
+    const grill = normalizeGrillUi(request.grill, request.options);
+    if (grill) return <GrillDialog key={request.id} request={request} grill={grill} onRespond={onRespond} />;
+  }
 
   const submitValue = () => {
     if (request.method === "confirm") {

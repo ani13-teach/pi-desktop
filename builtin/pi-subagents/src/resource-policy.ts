@@ -165,6 +165,22 @@ export function parseExtSelectors(entries: string[]): {
   return { extNames, narrowing };
 }
 
+/** Resolve the loading exception granted by an isolated agent's explicit tool selectors. */
+export function resolveAgentExtensionLoading(
+  config: { extensions: true | string[] | false; excludeExtensions?: string[]; extSelectors?: string[] },
+  isolated: boolean | undefined,
+  cwd: string,
+): { extensions: true | string[] | false; excludeExtensions?: string[] } {
+  if (!isolated) return { extensions: config.extensions, excludeExtensions: config.excludeExtensions };
+  const { extNames } = parseExtSelectors(config.extSelectors ?? []);
+  if (!extNames.size) return { extensions: false };
+  // Names are selectors, not paths. Only retain configured paths belonging to a
+  // selected extension; this also preserves entries outside automatic discovery.
+  const paths = Array.isArray(config.extensions) ? parseExtensionsSpec(config.extensions, cwd).paths : [];
+  const selectedPaths = paths.filter(path => extensionCanonicalNames(path).some(name => extNames.has(name)));
+  return { extensions: [...extNames, ...selectedPaths] };
+}
+
 /**
  * Keep a subagent's tool scope correct as extensions register tools over time.
  *
@@ -187,7 +203,7 @@ export function parseExtSelectors(entries: string[]): {
  * outlive the `runAgent` call so resumed/steered turns stay scoped. pi's `dispose()`
  * clears `_eventListeners`, so they die with the session rather than leaking.
  *
- * Only meaningful when extensions are loaded — under `noExtensions`/`isolated` the
+ * Only meaningful when extensions are loaded — under `noExtensions` the
  * static `allowedToolNames` allowlist already gates the registry itself.
  */
 export function installExtensionToolScope(

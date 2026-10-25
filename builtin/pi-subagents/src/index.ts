@@ -65,6 +65,7 @@ import { selectItem } from "./ui/select-item.js";
 import { getLifetimeCost, getLifetimeTotal, getSessionContextPercent, type LifetimeUsage, PendingUsagePool, toReportedUsage } from "./usage.js";
 import { isWorktreeIsolationEnabled, setWorktreeIsolationEnabled } from "./worktree.js";
 import { escapeXml } from "./xml.js";
+import { resolveAgentExtensionLoading } from "./resource-policy.js";
 import { TaskCoordinator, validateAssignmentInput, type AssignmentInput } from "./task-coordination.js";
 import { compiledResultReport, renderAgentResult } from "./result-protocol.js";
 
@@ -264,16 +265,16 @@ function buildNotificationDetails(record: AgentRecord, resultMaxLen: number, act
  *   tool (see test/fixtures/.pi/agents/tools-none.md, which expects three). Calling
  *   that "none" understates the agent instead of overstating it — better, but still
  *   wrong, and it would route work away from the only agent able to do it. "none"
- *   is therefore reserved for agents that genuinely can call nothing: `isolated`
- *   agents and those with `extensions: false`.
+ *   is therefore reserved for agents with neither built-ins nor loaded extensions.
+ *   Isolated agents can still load their explicit `ext:` whitelist.
  */
 export function formatToolsSuffix(cfg: AgentConfig | undefined): string {
   const tools = cfg?.builtinToolNames;
   if (!tools) return "*";
   if (tools.length === 0) {
-    // `isolated` overrides extensions to false in the runner, so both mean the
-    // agent has no extension tools either — and then it truly has nothing.
-    const noExtensionTools = cfg?.isolated === true || cfg?.extensions === false;
+    const { extensions } = resolveAgentExtensionLoading({ extensions: cfg?.extensions ?? true,
+      extSelectors: cfg?.extSelectors }, cfg?.isolated, ".");
+    const noExtensionTools = extensions === false;
     return noExtensionTools ? "none" : "no built-ins, extension tools only";
   }
   const isFullSet =
@@ -1660,7 +1661,7 @@ Terse command-style prompts produce shallow, generic work.
       ),
       isolated: Type.Optional(
         Type.Boolean({
-          description: "If true, agent gets no extension/MCP tools — only built-in tools.",
+          description: "If true, load only the agent's explicit ext: tool whitelist (empty disables extensions); disable skills and nested delegation. Tool denials and Desktop security restrictions still apply.",
         }),
       ),
       inherit_context: Type.Optional(
@@ -2941,7 +2942,7 @@ disallowed_tools: <comma-separated tool names to block, even if otherwise availa
 inherit_context: <true to fork parent conversation into agent so it sees chat history. Default: false>
 run_in_background: <pin this agent to background (true) or foreground (false). Omit to follow the backgroundByDefault setting, which is background>
 output_transcript: <false to write no transcript file or path for this agent. Independent of persist_session. Default: true>
-isolated: <true for no extension/MCP tools, only built-in tools. Default: false>
+isolated: <true to load only explicit ext: whitelist extensions and disable skills/nested delegation; empty whitelist disables extensions. Default: false>
 memory: <"user" (global), "project" (per-project), or "local" (gitignored per-project) for persistent memory. Omit for none>${
       // Offering the field on a project that turned worktrees off would bake a
       // request that is refused at spawn time into a file that outlives the
@@ -2962,7 +2963,7 @@ Guidelines for choosing settings:
 - Use prompt_mode: append if the agent should keep the default system prompt and add specialization on top
 - Use prompt_mode: replace for fully custom agents with their own personality/instructions
 - Set inherit_context: true if the agent needs to know what was discussed in the parent conversation
-- Set isolated: true if the agent should NOT have access to MCP servers or other extensions
+- Set isolated: true to restrict loading to the explicit ext: whitelist; it overrides extensions/exclude_extensions, not disallowed_tools or Desktop security restrictions
 - Set output_transcript: false to skip writing this agent's transcript; this alone doesn't keep the run off disk (persist_session, isolation: worktree commits, and memory still write) — set those too if that's the goal
 - Only include frontmatter fields that differ from defaults — omit fields where the default is fine
 

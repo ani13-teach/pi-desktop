@@ -1,11 +1,18 @@
 import { Type, type Static, type TSchema } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from '@earendil-works/pi-coding-agent';
 import {
-  active, boundaryHash, commit, decisionBoundary, decisionHash, frontier, newSnapshot, putQuestion, readView, recordAnswer,
+  active, boundaryHash, branchStates, commit, decisionBoundary, decisionHash, editAnswer, frontier, newSnapshot, putQuestion, readView, recordAnswer, readyForFinal,
   reopen, requireOpen, summary, text, type Question, type Snapshot, type View,
 } from './src/state.ts';
 
-const CLARIFY_CALLS = `调用前先区分操作，以下示例中的 questions 代表本次全部可确定的问题数组：
+import { planBatch, type QuestionInput, type PlanningInput } from './src/flow.ts';
+import { editActions, finalBody, presentation, type GrillAction, type GrillUI } from './src/presentation.ts';
+
+const FLOW_CALLS = `新建澄清默认按具体需求安排少量阶段，不写死阶段名称；无 stages 的调用仅用于兼容既有流程。动态阶段使用 stages:[{stage_id,title,questions_complete?}]，每题提供 stage_id；when:[{question_id,op:"eq"|"oneOf",values:[真实选项]}] 为 AND 条件，只能依赖同阶段或更早阶段，引用自动并入 prerequisites。阶段按声明顺序合并；questions_complete 与 requirements_complete 仅表示出题完成，不是批准。新增阶段/新题或实质修改未答题会撤销 requirements_complete，同批可重申。阶段未闭合或 needs_planning/stage_complete 时补题或标记完成，门禁仍在；pending 表示自定义或旧答案无法判定条件，不能当否，应修改未答题条件或加判别题。只有真实人工阶段回顾和完整终审能继续；不能通过 question_id 修改已答题。`;
+const QUESTION_RULES = `题目填写规则：options 提供 2–8 个互不重复的非空选项，只写选项正文，不手写编号或追加“（推荐）”，界面会自动添加。recommendation 必须与 options 中某一项文字完全一致，可位于任意位置；保留选项原有顺序，不必将推荐项移到首位。推荐理由单独写入可选的 recommendation_reason，不要拼进 recommendation。
+示例：{question_id:"delivery",stage_id:"scope",question:"如何交付？",options:["在线服务","本地工具"],recommendation:"本地工具",recommendation_reason:"只需在本机运行"}；stage_id 应替换为实际已声明的阶段 ID。
+发送前逐题检查 recommendation 是否匹配已有选项；若报 recommendation 不匹配，核对并修正选项或推荐文字，不要仅为消除报错而改选第一个选项。`;
+const CLARIFY_CALLS = `调用前先区分操作,以下示例中的 questions 代表本次全部可确定的问题数组:
 - 新建需求：grill_clarify({query:"完整需求",reason:"具体歧义及为何需要用户决定",questions})。query 和非空 reason 必须同时提供；不要传 session_id。reason 虽在参数表中可选，但启动新需求时必填，questions 或 scope_change 都不能替代它。
 - 继续当前流程、补充/修改未答题：grill_clarify({session_id:"工具返回的当前流程 id",questions})；只推进已有题时用 grill_clarify({session_id:"工具返回的当前流程 id"})。省略 query 和 reason，不要重新概括或改写 query；新增问题或范围说明分别放入 questions、scope_change，不是更换 query。
 - 确实要更换为另一项需求：grill_clarify({query:"新的完整需求",reason:"为何更换需求并重新澄清",questions})，省略旧 session_id；若旧流程仍在进行，工具会先请用户决定是否放弃旧需求及问答。
@@ -14,7 +21,9 @@ const CLARIFY_CALLS = `调用前先区分操作，以下示例中的 questions �
 若报“启动新需求必须提供 reason”，补全新建需求的 query/reason，不编造 session_id；若报“session_id 与 query 不匹配”，先单独查 status，再按真实意图选择继续或更换，不能反复改写 query 猜匹配，也不能为消除报错而丢弃现有流程。暂停、取消、中止不属于参数错误恢复，必须结束本轮。`;
 const RULE = `需求澄清：识别到影响目标、范围、行为或授权的歧义/冲突时立即停止实施。只用 read/grep/find/ls 查事实，事实自己查，决策才问用户；将全部可确定的问题一次带入 grill_clarify，工具会真实询问并自动推进依赖。没有歧义且用户没启动时正常执行。
 ${CLARIFY_CALLS}
-不能代答、传入批准或把普通聊天和 role=user 当授权。全题已答后，scope-review 流程在同次调用请用户判断完整需求和累计问答是否仍在既有授权内；只有用户真实选择仍在授权内才归档继续，这不是机器理解自然语言或普通业务答案自动授权。用户认为需要新增范围或授权、模型用 scope_change 声明新增范围、或旧流程，则必须用 grill_confirm({session_id,boundary}) 展示完整边界并真实确认后归档。两种人工批准均绑定本次展示内容，不能截短授权文本。open/paused 期间只允许事实查询及这两个 grill 工具，禁止 bash/powershell/codemode/Agent 等实施入口。跳过、暂停、取消或中止后结束本轮，不立即重试；暂停仍有门禁，恢复只用人工 /grill-resume，取消须人工 /grill-cancel 确认。`;
+${FLOW_CALLS}
+${QUESTION_RULES}
+不能代答、传入批准或把普通聊天和 role=user 当授权。全题已答后,scope-review 流程在同次调用请用户判断完整需求和累计问答是否仍在既有授权内;只有用户真实选择仍在授权内才归档继续,这不是机器理解自然语言或普通业务答案自动授权。用户认为需要新增范围或授权、模型用 scope_change 声明新增范围、或旧流程,则必须用 grill_confirm({session_id,boundary}) 展示完整边界并真实确认后归档。两种人工批准均绑定本次展示内容,不能截短授权文本。open/paused 期间只允许事实查询及这两个 grill 工具,禁止 bash/powershell/codemode/Agent 等实施入口。跳过、暂停、取消或中止后结束本轮,不立即重试;暂停仍有门禁,恢复只用人工 /grill-resume,取消须人工 /grill-cancel 确认。`;
 const names = new Set(['grill_clarify', 'grill_confirm']);
 const safeNames = new Set(['read', 'grep', 'find', 'ls', 'tool_search']);
 const dangerous = /(?:^|[^a-z0-9])(?:write|edit|bash|powershell|pwsh|shell|exec|execute|codemode|agent|subagents?|run_code|run_command)(?:$|[^a-z0-9])/i;
@@ -22,14 +31,14 @@ const schema = <T extends Record<string, TSchema>>(properties: T) => Type.Object
 const session = { session_id: Type.String({ minLength: 1, description: '从工具返回值或 status 读取的当前分支流程 id，不是路径，不可猜测。grill_clarify 继续流程时提供它并省略 query/reason，新建或更换需求时省略它；grill_confirm 必填。' }) };
 const questionSchema = schema({
   question_id: Type.String({ minLength: 1, maxLength: 80 }), question: Type.String({ minLength: 1, maxLength: 1500 }),
-  options: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 2, maxItems: 8, uniqueItems: true }),
-  recommendation: Type.String({ minLength: 1, maxLength: 500 }), recommendation_reason: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
+  options: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 2, maxItems: 8, uniqueItems: true, description: '2–8 个互不重复的非空选项，保留原有顺序；只写正文，不手写编号或推荐标记。推荐项可位于任意位置。' }),
+  recommendation: Type.String({ minLength: 1, maxLength: 500, description: '必须与 options 中某一项文字完全一致，可位于任意位置；不要填写序号、推荐标记或理由。' }),
+  recommendation_reason: Type.Optional(Type.String({ minLength: 1, maxLength: 1000, description: '可选的推荐理由，单独填写；不属于选项或 recommendation 的文字。' })),
   prerequisites: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 80 }), { uniqueItems: true })),
+  stage_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+  when: Type.Optional(Type.Array(schema({ question_id: Type.String({ minLength: 1, maxLength: 80 }),
+    op: Type.Union([Type.Literal('eq'), Type.Literal('oneOf')]), values: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 1 }) }))),
 });
-interface QuestionInput {
-  question_id: string; question: string; options: string[]; recommendation: string;
-  recommendation_reason?: string; prerequisites?: string[];
-}
 function strict(value: unknown, allowed: string[]): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('参数必须是对象。');
   for (const key of Object.keys(value)) if (!allowed.includes(key)) throw new Error(`禁止模型传入额外参数：${key}。`);
@@ -39,14 +48,16 @@ function questionInputs(questions: unknown): QuestionInput[] {
   if (!Array.isArray(questions) || questions.length > 64) throw new Error('questions 必须是最多 64 题的数组。');
   const ids = new Set<string>();
   for (const value of questions) {
-    strict(value, ['question_id', 'question', 'options', 'recommendation', 'recommendation_reason', 'prerequisites']);
+    strict(value, ['question_id', 'question', 'options', 'recommendation', 'recommendation_reason', 'prerequisites', 'stage_id', 'when']);
     const id = text(value.question_id, 'question_id', 80);
     if (ids.has(id)) throw new Error('批量 question_id 不能重复。');
     ids.add(id);
   }
   return questions as QuestionInput[];
 }
-function batch(s: Snapshot, questions: QuestionInput[]): Snapshot {
+function batch(s: Snapshot, questions: QuestionInput[], input: PlanningInput = {}): Snapshot {
+  if (s.stages !== undefined || s.requirementsComplete !== undefined || s.questions.some(q => q.when !== undefined || q.stageId !== undefined)
+    || input.stages !== undefined || input.requirements_complete !== undefined || questions.some(q => q.stage_id !== undefined || q.when !== undefined)) return planBatch(s, questions, input);
   let next = s;
   for (const q of questions) {
     const id = text(q.question_id, 'question_id', 80);
@@ -96,26 +107,93 @@ async function begin(pi: ExtensionAPI, ctx: ExtensionContext, query: string, rea
   }
   return commit(pi, ctx, view, newSnapshot(view, query, reason));
 }
-async function choose(pi: ExtensionAPI, ctx: ExtensionContext, view: View & { snapshot: Snapshot }, q: Question, signal: AbortSignal | undefined, inputOnly = false): Promise<{ view: View; stopped: boolean }> {
+function answeringSnapshot(s: Snapshot, humanEditTarget?: string): Snapshot {
+  if (!humanEditTarget || !s.stages?.length) return s;
+  const question = s.questions.find(q => q.id === humanEditTarget);
+  const stage = s.stages.find(stage => stage.id === question?.stageId);
+  if (!stage) throw new Error('人工修改目标缺少有效阶段。');
+  // This eligibility view only focuses the human-selected stage; its review flags are never persisted.
+  return { ...s, stages: [{ ...stage, reviewed: false }] };
+}
+async function choose(pi: ExtensionAPI, ctx: ExtensionContext, view: View & { snapshot: Snapshot }, q: Question, signal: AbortSignal | undefined, inputOnly = false, humanEditTarget?: string): Promise<{ view: View; stopped: boolean; editTarget?: string }> {
   requireOpen(view.snapshot);
-  if (!frontier(view.snapshot).some(item => item.id === q.id)) throw new Error('前置问题未答或本题已冻结，不能提前询问。');
+  if ((humanEditTarget !== undefined && humanEditTarget !== q.id)
+    || !frontier(answeringSnapshot(view.snapshot, humanEditTarget)).some(item => item.id === q.id)) throw new Error('前置问题未答或本题已冻结，不能提前询问。');
   const number = view.snapshot.questions.findIndex(item => item.id === q.id) + 1;
-  const title = `${decisionBoundary(view.snapshot)}\n\n本次动作：第 ${number} 题 · ${q.question}${q.recommendationReason ? `\n推荐理由：${q.recommendationReason}` : ''}`;
-  const labels = q.options.map((option, index) => `${index + 1}. ${option}${index === 0 ? '（推荐）' : ''}`);
+  const title = `第 ${number} 题 · ${q.question}`;
+  const body = `${q.recommendationReason ? `推荐理由：${q.recommendationReason}` : ''}${q.prerequisites.length ? `\n前置决定：\n${q.prerequisites.map(id => { const p = view.snapshot.questions.find(q => q.id === id)!; return `${p.question}：${p.answer ?? '不适用'}`; }).join('\n')}` : ''}`.trim();
+  const labels = q.options.map((option, index) => `${index + 1}. ${option}${option === q.recommendation ? '（推荐）' : ''}`);
   const custom = `${labels.length + 1}. 自定义填写`;
   const skip = `${labels.length + 2}. 本轮跳过`;
   const stop = `${labels.length + 3}. 暂停澄清`;
   let answer: string | undefined;
-  const selected = inputOnly ? custom : await dialog(ctx, view, signal, () => ctx.ui.select(title, [...labels, custom, skip, stop], { signal }));
+  let answerKind: 'option' | 'custom' = 'custom';
+  const previous = view.snapshot.questions.filter(item => item.answer !== undefined && branchStates(view.snapshot)[item.id] === 'active')
+    .sort((a, b) => (b.answeredAt ?? 0) - (a.answeredAt ?? 0))[0];
+  const actions: GrillAction[] = [...labels.map(option => ({ kind: 'answer' as const, option })), { kind: 'custom', option: custom },
+    ...(previous ? [{ kind: 'edit' as const, option: '返回上一项', targetId: previous.id }] : []), { kind: 'skip', option: skip }, { kind: 'pause', option: stop }];
+  const selected = inputOnly ? custom : await select(ctx, view, signal, title, presentation(view.snapshot, 'question', body, actions, q.stageId, q.id));
+  if (selected === '返回上一项' && previous) return { view: await commit(pi, ctx, view, editAnswer(view.snapshot, previous.id)), stopped: false, editTarget: previous.id };
   if (selected === skip) return { view, stopped: false };
   if (selected === custom) answer = await dialog(ctx, view, signal, () => ctx.ui.input(title, '填写你的决定', { signal }));
   else if (selected !== undefined && selected !== stop) {
     const index = labels.indexOf(selected);
     if (index < 0) throw new Error('对话框返回了未知选项。');
-    answer = q.options[index];
+    answer = q.options[index]; answerKind = 'option';
   }
   if (answer === undefined || !answer.trim()) return { view: await pause(pi, ctx, view), stopped: true };
-  return { view: await commit(pi, ctx, view, recordAnswer(view.snapshot, q.id, answer)), stopped: false };
+  const answered = recordAnswer(answeringSnapshot(view.snapshot, humanEditTarget), q.id, answer, answerKind);
+  if (humanEditTarget !== undefined) answered.stages = view.snapshot.stages;
+  return { view: await commit(pi, ctx, view, answered), stopped: false };
+}
+async function select(ctx: ExtensionContext, view: View, signal: AbortSignal | undefined, title: string, grill: GrillUI): Promise<string | undefined> {
+  const options = grill.actions.map(a => a.option);
+  const value = await dialog(ctx, view, signal, () => ctx.ui.select(`${grill.body}\n\n${title}`, options, { signal, grill: { ...grill, heading: title } } as { signal?: AbortSignal }));
+  if (value !== undefined && !options.includes(value)) throw new Error('对话框返回了未知选项。');
+  return value;
+}
+async function advance(pi: ExtensionAPI, ctx: ExtensionContext, initial: View, signal?: AbortSignal, questionId?: string, inputOnly = false, humanEditTarget?: string): Promise<{ view: View; state: 'ready' | 'paused' | 'needs_planning' | 'stage_complete' }> {
+  let view = initial; let first = questionId; let editTarget = humanEditTarget;
+  const skipped = new Set<string>();
+  while (true) {
+    const s = requireOpen(view.snapshot);
+    const q = editTarget !== undefined ? frontier(answeringSnapshot(s, editTarget)).find(q => q.id === editTarget)
+      : first ? frontier(s).find(q => q.id === first) : frontier(s).find(q => !skipped.has(q.id)); first = undefined;
+    if (editTarget !== undefined && !q) throw new Error('人工修改目标当前不满足回答条件。');
+    if (q) {
+      const result = await choose(pi, ctx, view as View & { snapshot: Snapshot }, q, signal, inputOnly && q.id === questionId, editTarget);
+      view = result.view;
+      if (result.stopped) return { view, state: 'paused' };
+      if (result.editTarget !== undefined) { editTarget = result.editTarget; continue; }
+      editTarget = undefined;
+      if (view.snapshot!.questions.find(item => item.id === q.id)!.answer === undefined) skipped.add(q.id);
+      continue;
+    }
+    if (skipped.size) return { view: await pause(pi, ctx, view), state: 'paused' };
+    if (readyForFinal(s)) return { view, state: 'ready' };
+    if (!s.stages?.length) {
+      if (Object.values(branchStates(s)).includes('pending') || (s.flowVersion === 2 && s.requirementsComplete === false && s.questions.every(q => branchStates(s)[q.id] === 'inactive' || q.answer !== undefined))) return { view, state: 'needs_planning' };
+      return { view: await pause(pi, ctx, view), state: 'paused' };
+    }
+    const stage = s.stages.find(stage => !stage.reviewed);
+    if (!stage) return { view, state: 'needs_planning' };
+    const states = branchStates(s);
+    const questions = s.questions.filter(q => q.stageId === stage.id);
+    if (!stage.questionsComplete || questions.some(q => states[q.id] === 'pending')) return { view, state: 'needs_planning' };
+    if (questions.some(q => states[q.id] === 'active' && q.answer === undefined)) return { view: await pause(pi, ctx, view), state: 'paused' };
+    const actions: GrillAction[] = [{ kind: 'next', option: '下一阶段' }, ...editActions(s, stage.id), { kind: 'pause', option: '暂停' }];
+    const body = questions.map(q => `${q.question}\n答：${states[q.id] === 'inactive' ? '不适用（inactive）' : q.answer}`).join('\n\n') || '本阶段无适用问题';
+    const selected = await select(ctx, view, signal, `${stage.title} · 阶段回顾`, presentation(s, 'stage-review', body, actions, stage.id));
+    const action = actions.find(a => a.option === selected);
+    if (action?.kind === 'edit') { view = await commit(pi, ctx, view, editAnswer(s, action.targetId!)); editTarget = action.targetId!; continue; }
+    if (action?.kind !== 'next') return { view: await pause(pi, ctx, view), state: 'paused' };
+    view = await commit(pi, ctx, view, { ...s, stages: s.stages.map(item => item.id === stage.id ? { ...item, reviewed: true } : item) });
+    if (!view.snapshot!.stages!.some(item => !item.reviewed)) return { view, state: 'stage_complete' };
+  }
+}
+function planningResult(result: Awaited<ReturnType<typeof advance>>) {
+  return result.state === 'paused' ? paused(result.view) : response({ ...summary(result.view.snapshot) as object, flow_state: result.state,
+    instruction: '阶段或需求尚未完成规划；补充问题、消除 pending 条件或声明 questions_complete / requirements_complete 后继续，不能实施。' });
 }
 async function approve(pi: ExtensionAPI, ctx: ExtensionContext, view: View & { snapshot: Snapshot }, boundary: string, kind: 'scope-review' | 'boundary-confirm'): Promise<View> {
   return commit(pi, ctx, view, { ...view.snapshot, status: 'archived', boundary, boundaryHash: boundaryHash(boundary),
@@ -135,13 +213,17 @@ export default function grillMe(pi: ExtensionAPI): void {
   }
   tool('grill_clarify', `发现影响目标、范围、行为或授权的歧义时停止实施，事实先 read，再一次传入全部可确定 questions。可启动、原子批量更新未答题、真实询问并自动推进依赖。
 ${CLARIFY_CALLS}
-全题已答在同次调用请用户判断是否仍在既有授权内；只有人工选择才归档，不凭业务答案自动批准。scope_change 非空文本只能提升为必须 grill_confirm。暂停只由人工 /grill-resume 恢复；不接受 answer/approved。`, schema({
+${FLOW_CALLS}
+${QUESTION_RULES}
+全题已答在同次调用请用户判断是否仍在既有授权内;只有人工选择才归档,不凭业务答案自动批准。scope_change 非空文本只能提升为必须 grill_confirm。暂停只由人工 /grill-resume 恢复;不接受 answer/approved。`, schema({
     session_id: Type.Optional(session.session_id), query: Type.Optional(Type.String({ minLength: 1, maxLength: 8000, description: '仅新建或更换需求时提供完整需求，并同时提供非空 reason、省略 session_id。继续流程不要传或改写它；与 session_id 同传时须与保存的原文逐字一致（忽略首尾空白）。' })),
     reason: Type.Optional(Type.String({ minLength: 1, maxLength: 2000, description: '新建或更换需求时必填：说明具体歧义及为何需要用户决定。必须与 query 一起提供；继续流程时和 query 一起省略，不能用 questions 或 scope_change 替代。' })), mode: Type.Optional(Type.Literal('status', { description: '只读查询当前流程；不确定流程 id、query 或状态时先单独传 {mode:"status"}，不要混用变更参数。' })),
     questions: Type.Optional(Type.Array(questionSchema, { maxItems: 64, description: '本次全部可确定的问题；继续流程时用 session_id 搭配本数组补充或修改未答题，不改写 query。' })), question_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+    stages: Type.Optional(Type.Array(schema({ stage_id: Type.String({ minLength: 1, maxLength: 80 }), title: Type.String({ minLength: 1, maxLength: 80 }), questions_complete: Type.Optional(Type.Boolean()) }), { maxItems: 32 })),
+    requirements_complete: Type.Optional(Type.Boolean()),
     input_only: Type.Optional(Type.Boolean()), scope_change: Type.Optional(Type.String({ minLength: 1, maxLength: 2000, description: '声明当前需求新增的范围或授权，不是改写 query；继续流程搭配 session_id，新建需求仍须 query/reason。非空值要求后续 grill_confirm 人工确认。' })),
   }), async (p, signal, ctx) => {
-    strict(p, ['session_id', 'query', 'reason', 'mode', 'questions', 'question_id', 'input_only', 'scope_change']);
+    strict(p, ['session_id', 'query', 'reason', 'mode', 'questions', 'question_id', 'input_only', 'scope_change', 'stages', 'requirements_complete']);
     if (p.session_id !== undefined) text(p.session_id, 'session_id');
     if (p.mode !== undefined && p.mode !== 'status') throw new Error('mode 只能是 status。');
     if (p.mode === 'status') {
@@ -171,8 +253,8 @@ ${CLARIFY_CALLS}
       }
     }
     requireOpen(candidate);
-    candidate = batch(candidate, questions);
-    if (p.scope_change !== undefined) candidate = { ...candidate, confirmation: 'required' };
+    candidate = batch(candidate, questions, p);
+    if (p.scope_change !== undefined) candidate = { ...reopen(candidate), flowVersion: 2, confirmation: 'required', scopeChanges: [...(candidate.scopeChanges ?? []), p.scope_change] };
     if (p.question_id !== undefined && !frontier(candidate).some(q => q.id === p.question_id)) throw new Error('前置问题未答、本题已冻结或问题不存在。');
     // Validate the entire batch before any write, including before replacing an active query.
     if (starting && active(view.snapshot)) {
@@ -182,33 +264,33 @@ ${CLARIFY_CALLS}
     }
     if (candidate !== view.snapshot) view = await commit(pi, ctx, view, candidate);
     if (signal?.aborted) return paused(await pause(pi, ctx, view));
-    const skipped = new Set<string>();
-    let first = p.question_id;
+    let result = await advance(pi, ctx, view, signal, p.question_id, p.input_only);
+    view = result.view;
+    if (result.state !== 'ready') return planningResult(result);
     while (true) {
-      const s = requireOpen(view.snapshot);
-      const q = first ? s.questions.find(q => q.id === first) : frontier(s).find(q => !skipped.has(q.id));
-      first = undefined;
-      if (!q) break;
-      const result = await choose(pi, ctx, view as View & { snapshot: Snapshot }, q, signal, p.input_only === true && p.question_id === q.id);
-      view = result.view;
-      if (result.stopped) return paused(view);
-      if (view.snapshot!.questions.find(item => item.id === q.id)!.answer === undefined) skipped.add(q.id);
-    }
-    if (view.snapshot!.questions.some(q => q.answer === undefined)) return paused(await pause(pi, ctx, view));
     if ((view.snapshot!.confirmation ?? 'required') === 'required') return response({ ...summary(view.snapshot) as object, instruction: '全部已答；请调用 grill_confirm 展示完整边界并取得人工确认。' });
     const boundary = decisionBoundary(view.snapshot!);
-    if (boundary.length > 12000) {
+    if (view.snapshot!.flowVersion !== 2 && boundary.length > 12000) {
       view = await commit(pi, ctx, view, { ...view.snapshot!, confirmation: 'required' });
       return response({ ...summary(view.snapshot) as object, instruction: '完整问答超过 12000 字符，未截断或批准；请用 grill_confirm 提供完整边界并人工确认。' });
     }
     const within = '全部仍在既有授权内，按这些决定继续';
     const expand = '需要新增范围或授权，先确认完整边界';
     const stop = '暂停';
-    const selected = await dialog(ctx, view, signal, () => ctx.ui.select(`${boundary}\n\n本次动作：请判断以上完整需求及问答是否仍在既有授权内`, [within, expand, stop], { signal }));
+    const actions: GrillAction[] = [{ kind: 'confirm', option: within }, { kind: 'next', option: expand }, { kind: 'pause', option: stop }, ...editActions(view.snapshot!)];
+    const selected = await select(ctx, view, signal, '本次动作：请判断以上完整需求及问答是否仍在既有授权内', presentation(view.snapshot!, 'final-review', finalBody(view.snapshot!, boundary), actions));
+    const action = actions.find(a => a.option === selected);
+    if (action?.kind === 'edit') {
+      view = await commit(pi, ctx, view, editAnswer(view.snapshot!, action.targetId!));
+      result = await advance(pi, ctx, view, signal, undefined, false, action.targetId!); view = result.view;
+      if (result.state !== 'ready') return planningResult(result);
+      continue;
+    }
     if (selected === within) return response(summary((await approve(pi, ctx, view as View & { snapshot: Snapshot }, boundary, 'scope-review')).snapshot));
     if (selected === expand) return response({ ...summary((await commit(pi, ctx, view, { ...view.snapshot!, confirmation: 'required' })).snapshot) as object, instruction: '用户要求新增范围或授权；请调用 grill_confirm 确认完整边界，不再重复范围判断。' });
     if (selected !== undefined && selected !== stop) throw new Error('对话框返回了未知选项。');
     return paused(await pause(pi, ctx, view));
+    }
   });
   tool('grill_confirm', '全题已答后，显示完整 query、boundary 和累计答案，由真实人工确认。批准即归档；拒绝/取消/中止暂停并结束本轮。相同有效批准可直接重用；已归档后不同 boundary 会先重开门禁再确认。不接受 approved/answer。', schema({ ...session, boundary: Type.String({ minLength: 1, maxLength: 12000 }) }), async (p, signal, ctx) => {
     strict(p, ['session_id', 'boundary']);
@@ -221,12 +303,22 @@ ${CLARIFY_CALLS}
       if (view.snapshot.boundary === boundary) return response(summary(view.snapshot));
       view = await commit(pi, ctx, view, reopen(view.snapshot)) as View & { snapshot: Snapshot };
     }
-    const s = requireOpen(view.snapshot);
-    if (s.questions.some(q => q.answer === undefined)) throw new Error('所有问题均须回答，不能只检查前沿是否为空。');
-    if (signal?.aborted) return paused(await pause(pi, ctx, view));
-    const approved = await dialog(ctx, view, signal, () => ctx.ui.confirm(`${decisionBoundary(s)}\n\n本次动作：确认完整边界并继续实施`, `完整边界：\n${boundary}`, { signal }));
-    if (!approved) return paused(await pause(pi, ctx, view));
-    return response(summary((await approve(pi, ctx, view, boundary, 'boundary-confirm')).snapshot));
+    while (true) {
+      const s = requireOpen(view.snapshot);
+      if (!readyForFinal(s)) throw new Error('所有问题均须回答且阶段与需求出题完成、条件明确，才能终审。');
+      if (signal?.aborted) return paused(await pause(pi, ctx, view));
+      const actions: GrillAction[] = [{ kind: 'confirm', option: '确认完整边界并继续实施' }, ...editActions(s), { kind: 'pause', option: '暂停' }];
+      const selected = await select(ctx, view, signal, '本次动作：确认完整边界并继续实施', presentation(s, 'final-review', finalBody(s, boundary), actions));
+      const action = actions.find(a => a.option === selected);
+      if (action?.kind === 'edit') {
+        view = await commit(pi, ctx, view, editAnswer(s, action.targetId!)) as View & { snapshot: Snapshot };
+        const result = await advance(pi, ctx, view, signal, undefined, false, action.targetId!); view = result.view as View & { snapshot: Snapshot };
+        if (result.state !== 'ready') return planningResult(result);
+        continue;
+      }
+      if (action?.kind !== 'confirm') return paused(await pause(pi, ctx, view));
+      return response(summary((await approve(pi, ctx, view, boundary, 'boundary-confirm')).snapshot));
+    }
   });
 
   pi.on('before_agent_start', (event, ctx) => {
@@ -236,7 +328,8 @@ ${CLARIFY_CALLS}
       session_id: s!.id, status: s!.status, query: s!.query, confirmation: s!.confirmation ?? 'required',
       questions: s!.questions.map(q => ({ id: q.id, question: q.question.slice(0, 160),
         prerequisites: q.prerequisites, answer: q.answer?.slice(0, 200) })),
-      frontier: frontier(s!).map(q => q.id),
+      frontier: frontier(s!).map(q => q.id), stages: s!.stages, requirements_complete: s!.requirementsComplete,
+      branch_states: branchStates(s!),
       detail_tool: '完整内容或不确定当前流程时先单独用 grill_clarify({mode:"status"})；继续此流程用返回的 session_id 搭配 questions/scope_change，省略 query/reason，不改写当前 query。新增范围用 grill_confirm 人工确认完整边界。摘要截短不能当作用户新增决定。',
     })}` : '';
     const sections = event.systemPromptOptions.sections;
@@ -264,8 +357,9 @@ ${CLARIFY_CALLS}
       await ctx.waitForIdle();
       let view = readView(ctx);
       const query = args.trim();
-      if (!query && active(view.snapshot)) {
-        if (view.snapshot!.status === 'paused') view = await commit(pi, ctx, view, { ...view.snapshot!, status: 'open' });
+      if (!query && (active(view.snapshot) || view.snapshot?.status === 'archived' || view.snapshot?.status === 'settled')) {
+        if (view.snapshot!.status === 'archived' || view.snapshot!.status === 'settled') view = await commit(pi, ctx, view, reopen(view.snapshot!));
+        else if (view.snapshot!.status === 'paused') view = await commit(pi, ctx, view, { ...view.snapshot!, status: 'open' });
       } else {
         const latest = [...ctx.sessionManager.getBranch()].reverse().find(entry => entry.type === 'message' && entry.message.role === 'user');
         let fallback = '';

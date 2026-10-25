@@ -65,6 +65,12 @@ The Desktop host wraps the public root `Agent.prepareRequest` hook, waits with t
 
 Tests: `lib/subagent-task-coordination.test.mjs`, `lib/subagent-result-protocol.test.mjs`, `lib/subagent-coordination.test.mjs`, `lib/subagent-display.test.mjs`; see `docs/subagent-coordination.md` for behavior and `docs/subagent-coordination-verification.md` for regression results and verification limits.
 
+## Isolated extension whitelist
+
+`isolated: true` loads only extensions named by the agent's explicit `ext:` tool selectors. An empty whitelist disables extensions. Selected extensions retain initialization and event handlers; `ext:foo/bar` narrows their tools, including late registrations, and narrowing still wins over a bare selector for the same extension. The whitelist overrides the agent's `extensions` include/disable setting and `exclude_extensions`; selected configured paths outside automatic discovery are retained without loading unrelated paths. `disallowed_tools`, Desktop global plugin switches, project trust and permission controls still apply. Skills and nested delegation remain disabled.
+
+The saved resource policy stores this resolved loading allowlist, tool selectors and isolation restrictions. Live continuation, Desktop RPC restore and reload retain the same loading and dynamic tool scope. Non-isolated loading precedence is unchanged.
+
 ## Host ownership and limits
 
 `lib/subagent-extension.ts` supplies the Desktop adapter: pre-import source discovery filters duplicate pi-subagents installations and untrusted project paths; a root-specific manager bridges result/control and persisted resource snapshots. It owns pending children before their first binding completes, persists aborted state before native shutdown clears records, and makes disposal idempotent. `lib/rpc-manager.ts` registers their IPC wrappers, performs their only bind, disables independent idle eviction, and bounds child shutdown waits.

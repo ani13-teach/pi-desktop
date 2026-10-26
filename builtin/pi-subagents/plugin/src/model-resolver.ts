@@ -14,6 +14,35 @@ export interface ModelRegistry {
   getAvailable?(): any[];
 }
 
+interface DesktopIdentityRuntime {
+  resolveDesktopModelReference(ref: { provider: string; modelId: string }, explicitIdentity?: boolean): { provider: string; modelId: string };
+}
+
+export function hasDesktopModelIdentityResolver(registry: object): boolean {
+  return typeof (registry as { runtime?: Partial<DesktopIdentityRuntime> }).runtime?.resolveDesktopModelReference === "function";
+}
+
+/** Desktop references must never fall through to fuzzy or cross-provider matching. */
+export function resolveDesktopConfiguredModel(
+  input: string,
+  registry: Pick<ModelRegistry, "find" | "getAvailable">,
+  modelIdentityVersion?: 1,
+): any | undefined {
+  if (!hasDesktopModelIdentityResolver(registry)) return undefined;
+  const runtime = (registry as unknown as { runtime: DesktopIdentityRuntime }).runtime;
+  const slash = input.indexOf("/");
+  if (slash < 1 || slash === input.length - 1) {
+    throw new Error(`Model identity is incomplete: "${input}". Select a provider/model again.`);
+  }
+  const ref = runtime.resolveDesktopModelReference({ provider: input.slice(0, slash), modelId: input.slice(slash + 1) }, modelIdentityVersion === 1);
+  const model = registry.find(ref.provider, ref.modelId);
+  const available = registry.getAvailable?.();
+  if (!model || (available && !available.some(m => m.provider === ref.provider && m.id === ref.modelId))) {
+    throw new Error(`Model is unavailable or has no credentials: ${ref.provider}/${ref.modelId}. Select a model again.`);
+  }
+  return model;
+}
+
 /**
  * Both display forms of a model. The short one goes on tight rows (the widget,
  * the Agent tool result), the canonical one where there is room to disambiguate
@@ -40,7 +69,11 @@ export function describeModel(
 export function resolveModel(
   input: string,
   registry: ModelRegistry,
+  modelIdentityVersion?: 1,
 ): any | string {
+  const desktopModel = resolveDesktopConfiguredModel(input, registry, modelIdentityVersion);
+  if (desktopModel) return desktopModel;
+
   // Available models (those with auth configured)
   const all = (registry.getAvailable?.() ?? registry.getAll()) as ModelEntry[];
   const availableSet = new Set(all.map(m => `${m.provider}/${m.id}`.toLowerCase()));

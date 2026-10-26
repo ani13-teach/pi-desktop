@@ -1,4 +1,4 @@
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { createDesktopModelRuntime } from "./desktop-model-runtime";
 import type { ProviderUsageId } from "./provider-usage-ids";
 
 export { PROVIDER_USAGE_IDS, isProviderUsageId, type ProviderUsageId } from "./provider-usage-ids";
@@ -74,7 +74,7 @@ const CURRENCY: Record<"moonshotai" | "moonshotai-cn" | "minimax" | "minimax-cn"
 };
 
 export async function queryProviderUsage(providerId: ProviderUsageId): Promise<ProviderUsageResult> {
-  const runtime = await ModelRuntime.create({ refreshOnCreate: false });
+  const runtime = await createDesktopModelRuntime({ refreshOnCreate: false });
   const provider = runtime.getProvider(providerId);
   if (!provider || !isOfficialProviderUsageOrigin(providerId, provider.baseUrl)) {
     return { providerId, status: "query-failed", message: "The provider usage query failed." };

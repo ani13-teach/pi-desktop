@@ -45,7 +45,7 @@ interface AutomodeResponse {
 }
 
 type Scope = "global" | "project";
-interface ModelRow { id: number; spec: string; revision: number }
+interface ModelRow { id: number; spec: string; revision: number; identityConfirmed?: boolean }
 interface ModelResult { revision: number; ok: boolean; text: string }
 
 interface Props {
@@ -279,7 +279,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
       const response = await fetch("/api/automode/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, timeoutMs: Number(draft?.classifierTimeoutMs) || undefined }),
+        body: JSON.stringify({ model, modelIdentityVersion: row.identityConfirmed ? 1 : undefined, timeoutMs: Number(draft?.classifierTimeoutMs) || undefined }),
       });
       const body = await response.json() as { ok?: boolean; latencyMs?: number; text?: string; error?: string };
       record(response.ok && body.ok
@@ -302,7 +302,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
   };
 
   const setModel = (id: number, spec: string) => {
-    updateRows(rowsRef.current.map((row) => row.id === id ? { ...row, spec, revision: row.revision + 1 } : row));
+    updateRows(rowsRef.current.map((row) => row.id === id ? { ...row, spec, revision: row.revision + 1, identityConfirmed: true } : row));
   };
 
   const moveModel = (index: number, delta: number) => {
@@ -572,7 +572,7 @@ function ModelSpecField({ label, value, options, loading, emptyLabel, onChange }
   const { t } = useI18n();
   const current = value.trim();
   const selectedLabel = !loading && current && !options.some(
-    (option) => modelSpecOf(option.provider, option.modelId) === current,
+    (option) => modelSpecOf(option.provider, option.modelId) === current.replace(/^desktop-v1:/, ""),
   )
     ? t("automode.modelUnavailable", { model: formatModelSpecLabel(current) })
     : undefined;
@@ -593,7 +593,7 @@ function ModelSpecField({ label, value, options, loading, emptyLabel, onChange }
     <ModelSelector
       options={options}
       value={splitModelSpec(value)}
-      onChange={(provider, modelId) => onChange(modelSpecOf(provider, modelId))}
+      onChange={(provider, modelId) => onChange(modelSpecOf(provider, modelId, 1))}
       onClear={() => onChange("")}
       emptyLabel={loading ? t("i18n.loading") : emptyLabel}
       selectedLabel={selectedLabel}

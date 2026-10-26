@@ -23,6 +23,7 @@ export function formatModelLabel(name: string, provider?: string | null): string
 }
 
 export function splitModelLabelSpec(spec: string): { name: string; provider?: string } {
+  spec = spec.replace(/^desktop-v1:/, "");
   const separator = spec.indexOf("/");
   return separator > 0 && separator < spec.length - 1
     ? { provider: spec.slice(0, separator), name: spec.slice(separator + 1) }

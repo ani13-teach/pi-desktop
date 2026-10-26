@@ -10,6 +10,7 @@ import { ModelLabel } from "./ModelLabel";
 
 export interface ModelSelectorOption {
   provider: string;
+  providerLabel?: string;
   modelId: string;
   name: string;
 }
@@ -95,7 +96,7 @@ export function ModelSelector({
       key={modelFavoriteKey(option)}
       active={option.modelId === value?.modelId && option.provider === value?.provider}
       label={option.name}
-      providerLabel={option.provider}
+      providerLabel={option.providerLabel ?? option.provider}
       favorite={favorite}
       favoriteKey={modelFavoriteKey(option)}
       favoriteTitle={t(favorite ? "chat.unfavoriteModel" : "chat.favoriteModel")}
@@ -112,7 +113,9 @@ export function ModelSelector({
     : emptyLabel ?? (sortedOptions.length > 0 ? "Select model" : "No models"));
 
   // A custom label (e.g. an unavailable-model notice) is already formatted.
-  const currentProvider = selectedLabel === undefined ? value?.provider : undefined;
+  const currentProvider = selectedLabel === undefined
+    ? sortedOptions.find(option => option.provider === value?.provider && option.modelId === value?.modelId)?.providerLabel ?? value?.provider
+    : undefined;
   const currentLabel = formatModelLabel(currentName, currentProvider);
 
   useEffect(() => {
@@ -353,7 +356,7 @@ export function ModelSelector({
                 <div key={group.provider}>
                   {(modelsByProvider.length > 1 || favoriteOptions.length > 0) && (
                     <div style={{ padding: "6px 12px 4px", borderTop: index > 0 || onClear || favoriteOptions.length > 0 ? "1px solid var(--border)" : "none", color: "var(--text-dim)", fontSize: 10, fontWeight: 600, letterSpacing: 0, textTransform: "uppercase" }}>
-                      {group.provider}
+                      {group.options[0]?.providerLabel ?? group.provider}
                     </div>
                   )}
                   {group.options.map((option) => renderOption(option, false))}

@@ -1845,7 +1845,7 @@ Terse command-style prompts produce shallow, generic work.
       // Resolve model from agent config first; tool-call params only fill gaps.
       let model = ctx.model;
       if (resolvedConfig.modelInput) {
-        const resolved = resolveModel(resolvedConfig.modelInput, ctx.modelRegistry);
+        const resolved = resolveModel(resolvedConfig.modelInput, ctx.modelRegistry, resolvedConfig.modelFromParams ? undefined : customConfig?.modelIdentityVersion);
         if (typeof resolved === "string") {
           if (resolvedConfig.modelFromParams) return textResult(resolved);
           // config-specified: silent fallback to parent
@@ -1898,9 +1898,11 @@ Terse command-style prompts produce shallow, generic work.
       // resolves to nothing is still worth disclosing: it cannot have taken effect.
       const askedModel = ((asked: string | undefined) => {
         if (!asked) return undefined;
-        const resolvedAsked = resolveModel(asked, ctx.modelRegistry);
-        if (typeof resolvedAsked === "string") return asked;
-        return resolvedAsked.provider === model?.provider && resolvedAsked.id === model?.id ? undefined : asked;
+        try {
+          const resolvedAsked = resolveModel(asked, ctx.modelRegistry);
+          if (typeof resolvedAsked === "string") return asked;
+          return resolvedAsked.provider === model?.provider && resolvedAsked.id === model?.id ? undefined : asked;
+        } catch { return asked; }
       })(resolvedConfig.overridden?.model);
       const effectiveMaxTurns = normalizeMaxTurns(resolvedConfig.maxTurns ?? getDefaultMaxTurns());
       const agentInvocation: AgentInvocation = {
@@ -2536,7 +2538,9 @@ Terse command-style prompts produce shallow, generic work.
     if (!cfg?.model) return "inherit"; // no model configured → really inherits parent
     const label = getModelLabelFromConfig(cfg.model);
     if (!registry) return label;
-    const resolved = resolveModel(cfg.model, registry);
+    let resolved;
+    try { resolved = resolveModel(cfg.model, registry, cfg.modelIdentityVersion); }
+    catch { return `${label} (unavailable, select model again)`; }
     // Configured but unresolvable: the runtime silently falls back to the parent
     // model, so flag it (and the fallback) rather than hiding the config.
     if (typeof resolved === "string") return `${label} (unavailable, fallback: inherit)`;

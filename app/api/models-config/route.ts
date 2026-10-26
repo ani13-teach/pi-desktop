@@ -1,3 +1,4 @@
+import { normalizeDesktopProviders } from "@/lib/desktop-provider-config";
 import { NextResponse } from "next/server";
 import { readModelsConfig, writeModelsConfig } from "@/lib/models-config-store";
 import { syncEnabledModelsWithModelsConfig } from "@/lib/enabled-models-sync";
@@ -40,7 +41,7 @@ async function saveModelsConfig(req: Request) {
     const input = envelope ? body.config : body;
     if (!isRecord(input)) throw new AuthModelConfigError("config must be an object");
     const previous = readModelsConfig();
-    const config = structuredClone(input);
+    const config = normalizeDesktopProviders(input);
     // Only the persisted marker can request a retry; UI drafts may be stale.
     delete config.desktopModelSyncPending;
     const managed = getDesktopModelSelections(previous);

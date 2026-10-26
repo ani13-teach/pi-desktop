@@ -245,7 +245,9 @@ export function serializeAgentFile(cfg: AgentConfig): string {
   // the first time it is ejected.
   fmFields.push(`tools: ${formatToolsField(cfg.builtinToolNames)}`);
   if (cfg.model) fmFields.push(`model: ${cfg.model}`);
+  if (cfg.model && cfg.modelIdentityVersion === 1) fmFields.push("modelIdentityVersion: 1");
   if (cfg.fallbackModel) fmFields.push(`fallback_model: ${JSON.stringify(cfg.fallbackModel)}`);
+  if (cfg.fallbackModel && cfg.fallbackModelIdentityVersion === 1) fmFields.push("fallbackModelIdentityVersion: 1");
   if (cfg.thinking) fmFields.push(`thinking: ${cfg.thinking}`);
   if (cfg.maxTurns) fmFields.push(`max_turns: ${cfg.maxTurns}`);
   if (cfg.allowedSubagents !== undefined) {

@@ -56,6 +56,13 @@ test("models.json and the registry are merged, models.json first, without duplic
   ]);
 });
 
+test("custom labels do not replace stable routing identities", () => {
+  const options = collectModelOptions({ providers: { "desktop-custom-unit": { models: [{ id: "manual" }] } }, desktopProviderNames: { "desktop-custom-unit": "openrouter" } }, null);
+  assert.equal(options[0].provider, "desktop-custom-unit");
+  assert.equal(options[0].providerLabel, "openrouter · Custom");
+  assert.equal(spec(options[0]), "desktop-custom-unit/manual");
+});
+
 test("a model name falls back to its id when models.json does not name it", () => {
   const options = collectModelOptions(modelsConfig, null);
   assert.equal(options.find((option) => option.modelId === "openrouter/free").name, "openrouter/free");
@@ -88,4 +95,9 @@ test("a picked option round-trips into the spec the config file stores", () => {
       modelId: option.modelId,
     });
   }
+});
+
+test("confirmed model specs preserve identity version while the picker uses canonical identities", () => {
+  assert.equal(modelSpecOf("openrouter", "manual", 1), "desktop-v1:openrouter/manual");
+  assert.deepEqual(splitModelSpec("desktop-v1:openrouter/manual"), { provider: "openrouter", modelId: "manual" });
 });

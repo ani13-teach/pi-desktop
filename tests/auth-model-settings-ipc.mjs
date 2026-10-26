@@ -19,7 +19,7 @@ const cwd = join(dir, "workspace");
 mkdirSync(agentDir); mkdirSync(cwd);
 mkdirSync(join(cwd, ".pi"));
 const projectSettingsPath = join(cwd, ".pi", "settings.json");
-const projectSettingsText = JSON.stringify({ enabledModels: ["ipc-other/*:low"], customProjectSetting: "untouched" });
+const projectSettingsText = JSON.stringify({ enabledModels: ["desktop-custom-ipc-other/*:low"], customProjectSetting: "untouched" });
 writeFileSync(projectSettingsPath, projectSettingsText);
 const modelsPath = join(agentDir, "models.json");
 const settingsPath = join(agentDir, "settings.json");
@@ -38,14 +38,14 @@ globalThis.fetch = block; syncBuiltinESMExports();
 `);
 const secret = "fake-isolated-auth-key-never-use-for-requests";
 const initial = { providers: {
-  "ipc-auth": { api: "openai-completions", baseUrl: "http://127.0.0.1:9/v1", apiKey: secret,
+  "desktop-custom-ipc-auth": { api: "openai-completions", baseUrl: "http://127.0.0.1:9/v1", apiKey: secret,
     models: [{ id: "one", name: "One", contextWindow: 8192, maxTokens: 2048 }, { id: "two", name: "Two" }],
     modelOverrides: { one: { contextWindow: 8192, headers: { "x-isolated-test": "retained" }, maxTokens: 2048, reasoning: true } },
   },
-  "ipc-other": { api: "openai-completions", baseUrl: "http://127.0.0.1:9/v1", apiKey: secret,
+  "desktop-custom-ipc-other": { api: "openai-completions", baseUrl: "http://127.0.0.1:9/v1", apiKey: secret,
     models: [{ id: "same", name: "Other" }] },
 } };
-const settings = { theme: "dark", defaultProvider: "ipc-auth", defaultModel: "two", enabledModels: ["ipc-*/*:high", "unrelated/dead"],
+const settings = { theme: "dark", defaultProvider: "desktop-custom-ipc-auth", defaultModel: "two", enabledModels: ["desktop-custom-ipc-*/*:high", "unrelated/dead"],
   packages: [], extensions: [], skills: [], cacheWarming: "off", enableInstallTelemetry: false, enableAnalytics: false };
 writeFileSync(modelsPath, JSON.stringify(initial));
 writeFileSync(settingsPath, JSON.stringify(settings));
@@ -100,8 +100,8 @@ try {
     const response = await request("/api/models-config/auth-models");
     assert.equal(response.status, 200, response.text);
     assert.ok(response.json.providers.openai.models.length > 0, "built-in authenticated API-key provider listed");
-    assert.deepEqual(response.json.providers["ipc-auth"].selectedIds, ["one", "two"]);
-    assert.equal(response.json.providers["ipc-auth"].models[0].contextWindow, 8192);
+    assert.deepEqual(response.json.providers["desktop-custom-ipc-auth"].selectedIds, ["one", "two"]);
+    assert.equal(response.json.providers["desktop-custom-ipc-auth"].models[0].contextWindow, 8192);
     assert.ok(!response.text.includes(secret));
     assert.deepEqual(Object.keys(response.json), ["providers"]);
     for (const provider of Object.values(response.json.providers)) {
@@ -112,21 +112,21 @@ try {
   await request("/api/cwd/validate", { cwd }, "POST");
   await check("managed overrides update models.json and the real global enabledModels, preserving other settings/pins", async () => {
     const config = diskConfig();
-    config.providers["ipc-auth"].modelOverrides.one.contextWindow = 123456;
-    const saved = await put(config, { "ipc-auth": ["one"] });
+    config.providers["desktop-custom-ipc-auth"].modelOverrides.one.contextWindow = 123456;
+    const saved = await put(config, { "desktop-custom-ipc-auth": ["one"] });
     assert.equal(saved.status, 200, saved.text);
     assert.equal(saved.json.success, true);
-    assert.deepEqual(diskConfig().desktopModelSelections, { "ipc-auth": ["one"] });
-    assert.deepEqual(diskConfig().providers["ipc-auth"].modelOverrides.one, { contextWindow: 123456, headers: { "x-isolated-test": "retained" }, maxTokens: 2048, reasoning: true });
+    assert.deepEqual(diskConfig().desktopModelSelections, { "desktop-custom-ipc-auth": ["one"] });
+    assert.deepEqual(diskConfig().providers["desktop-custom-ipc-auth"].modelOverrides.one, { contextWindow: 123456, headers: { "x-isolated-test": "retained" }, maxTokens: 2048, reasoning: true });
     const written = read(settingsPath);
-    assert.deepEqual(written.enabledModels, ["ipc-other/same:high", "unrelated/dead", "ipc-auth/one:high"]);
+    assert.deepEqual(written.enabledModels, ["desktop-custom-ipc-other/same:high", "unrelated/dead", "desktop-custom-ipc-auth/one:high"]);
     assert.deepEqual({ ...written, enabledModels: settings.enabledModels }, settings);
     assert.equal(readFileSync(projectSettingsPath, "utf8"), projectSettingsText);
     const catalog = await request("/api/models-config/auth-models");
-    assert.equal(catalog.json.providers["ipc-auth"].models.find((m) => m.id === "one").contextWindow, 123456);
-    assert.deepEqual(catalog.json.providers["ipc-auth"].selectedIds, ["one"]);
+    assert.equal(catalog.json.providers["desktop-custom-ipc-auth"].models.find((m) => m.id === "one").contextWindow, 123456);
+    assert.deepEqual(catalog.json.providers["desktop-custom-ipc-auth"].selectedIds, ["one"]);
     const picker = await request(`/api/models?cwd=${encodeURIComponent(cwd)}`);
-    assert.deepEqual(picker.json.modelList.map((m) => `${m.provider}/${m.id}`).sort(), ["ipc-auth/one", "ipc-other/same"]);
+    assert.deepEqual(picker.json.modelList.map((m) => `${m.provider}/${m.id}`).sort(), ["desktop-custom-ipc-auth/one", "desktop-custom-ipc-other/same"]);
   });
   await check("builtin context-only override does not widen enabledModels or erase other model fields", async () => {
     const catalog = await request("/api/models-config/auth-models");
@@ -156,7 +156,7 @@ try {
     const catalog = await request("/api/models-config/auth-models");
     const targets = [
       { provider: "openai", id: builtinBaseline.id, baseline: builtinBaseline.contextWindow },
-      { provider: "ipc-other", id: "same", baseline: catalog.json.providers["ipc-other"].models[0].contextWindow },
+      { provider: "desktop-custom-ipc-other", id: "same", baseline: catalog.json.providers["desktop-custom-ipc-other"].models[0].contextWindow },
     ];
     for (const { provider, id, baseline } of targets) {
       assert.equal(diskConfig().desktopModelSelections[provider], undefined);
@@ -184,10 +184,10 @@ try {
     const beforeModels = readFileSync(modelsPath, "utf8"); const beforeSettings = readFileSync(settingsPath, "utf8");
     const cases = [
       { config: diskConfig(), authModelSelections: { "not-known": [] } },
-      { config: diskConfig(), authModelSelections: { "ipc-auth": ["not-known"] } },
+      { config: diskConfig(), authModelSelections: { "desktop-custom-ipc-auth": ["not-known"] } },
       ...[0, -1, 1.2, "4096", Number.MAX_SAFE_INTEGER + 1].map((contextWindow) => {
-        const config = diskConfig(); config.providers["ipc-auth"].modelOverrides.one.contextWindow = contextWindow;
-        return { config, authModelSelections: { "ipc-auth": ["one"] } };
+        const config = diskConfig(); config.providers["desktop-custom-ipc-auth"].modelOverrides.one.contextWindow = contextWindow;
+        return { config, authModelSelections: { "desktop-custom-ipc-auth": ["one"] } };
       }),
     ];
     for (const body of cases) {
@@ -198,31 +198,31 @@ try {
     }
   });
   await check("set_model refreshes context for managed provider before selecting, and rejects hidden models", async () => {
-    const config = diskConfig(); config.providers["ipc-auth"].modelOverrides.one.contextWindow = 222222;
-    const saved = await put(config, { "ipc-auth": ["one"] }); assert.equal(saved.status, 200, saved.text);
-    const changed = await request(`/api/agent/${sessionId}`, { type: "set_model", provider: "ipc-auth", modelId: "one" }, "POST");
+    const config = diskConfig(); config.providers["desktop-custom-ipc-auth"].modelOverrides.one.contextWindow = 222222;
+    const saved = await put(config, { "desktop-custom-ipc-auth": ["one"] }); assert.equal(saved.status, 200, saved.text);
+    const changed = await request(`/api/agent/${sessionId}`, { type: "set_model", provider: "desktop-custom-ipc-auth", modelId: "one" }, "POST");
     assert.equal(changed.status, 200, changed.text);
     const state = await request(`/api/agent/${sessionId}`, { type: "get_state" }, "POST");
     assert.equal(state.json.data.contextUsage.contextWindow, 222222, state.text);
-    const hidden = await request(`/api/agent/${sessionId}`, { type: "set_model", provider: "ipc-auth", modelId: "two" }, "POST");
+    const hidden = await request(`/api/agent/${sessionId}`, { type: "set_model", provider: "desktop-custom-ipc-auth", modelId: "two" }, "POST");
     assert.ok(hidden.status >= 400, hidden.text); assert.match(hidden.json.error, /hidden by desktop selection/);
   });
   await check("complete envelope draft resets context to default while preserving submitted headers and maxTokens", async () => {
     const config = diskConfig();
-    const override = config.providers["ipc-auth"].modelOverrides.one;
+    const override = config.providers["desktop-custom-ipc-auth"].modelOverrides.one;
     assert.equal(override.contextWindow, 222222);
     assert.deepEqual(override.headers, { "x-isolated-test": "retained" });
     assert.equal(override.maxTokens, 2048);
     delete override.contextWindow;
     const saved = await put(config); assert.equal(saved.status, 200, saved.text);
-    const written = diskConfig().providers["ipc-auth"].modelOverrides.one;
+    const written = diskConfig().providers["desktop-custom-ipc-auth"].modelOverrides.one;
     assert.equal(Object.hasOwn(written, "contextWindow"), false);
     assert.deepEqual(written, { headers: { "x-isolated-test": "retained" }, maxTokens: 2048, reasoning: true });
     const catalog = await request("/api/models-config/auth-models");
-    const model = catalog.json.providers["ipc-auth"].models.find((m) => m.id === "one");
+    const model = catalog.json.providers["desktop-custom-ipc-auth"].models.find((m) => m.id === "one");
     assert.equal(model.contextWindow, 8192, "runtime must restore the model definition's default context");
     assert.equal(model.maxTokens, 2048);
-    const selected = await request(`/api/agent/${sessionId}`, { type: "set_model", provider: "ipc-auth", modelId: "one" }, "POST");
+    const selected = await request(`/api/agent/${sessionId}`, { type: "set_model", provider: "desktop-custom-ipc-auth", modelId: "one" }, "POST");
     assert.equal(selected.status, 200, selected.text);
     const state = await request(`/api/agent/${sessionId}`, { type: "get_state" }, "POST");
     assert.equal(state.json.data.contextUsage.contextWindow, 8192, state.text);
@@ -246,48 +246,48 @@ try {
   });
   await check("legacy naked config preserves managed metadata and never auto-adds explicitly hidden models", async () => {
     const config = diskConfig(); delete config.desktopModelSelections;
-    config.providers["ipc-auth"].models.push({ id: "" }, { id: "   " });
+    config.providers["desktop-custom-ipc-auth"].models.push({ id: "" }, { id: "   " });
     const saved = await request("/api/models-config", config);
     assert.equal(saved.status, 200, saved.text);
-    assert.deepEqual(diskConfig().desktopModelSelections, { "ipc-auth": ["one"] });
-    assert.deepEqual(diskConfig().providers["ipc-auth"].models.map((m) => m.id), ["one", "two"]);
-    assert.ok(!read(settingsPath).enabledModels.includes("ipc-auth/two"));
+    assert.deepEqual(diskConfig().desktopModelSelections, { "desktop-custom-ipc-auth": ["one"] });
+    assert.deepEqual(diskConfig().providers["desktop-custom-ipc-auth"].models.map((m) => m.id), ["one", "two"]);
+    assert.ok(!read(settingsPath).enabledModels.includes("desktop-custom-ipc-auth/two"));
   });
   await check("concurrent envelope saves merge provider-list metadata rather than replacing another edit", async () => {
     const stale = diskConfig();
-    const results = await Promise.all([put(stale, { "ipc-auth": ["one"] }), put(stale, { "ipc-other": [] })]);
+    const results = await Promise.all([put(stale, { "desktop-custom-ipc-auth": ["one"] }), put(stale, { "desktop-custom-ipc-other": [] })]);
     for (const result of results) assert.equal(result.status, 200, result.text);
-    assert.deepEqual(diskConfig().desktopModelSelections, { "ipc-auth": ["one"], "ipc-other": [] });
+    assert.deepEqual(diskConfig().desktopModelSelections, { "desktop-custom-ipc-auth": ["one"], "desktop-custom-ipc-other": [] });
   });
   await check("envelope only edits supplied provider lists, ignoring stale metadata from a loaded config", async () => {
-    const stale = diskConfig(); stale.desktopModelSelections["ipc-auth"] = ["two"];
-    const saved = await put(stale, { "ipc-other": [] }); assert.equal(saved.status, 200, saved.text);
-    assert.deepEqual(diskConfig().desktopModelSelections, { "ipc-auth": ["one"], "ipc-other": [] });
+    const stale = diskConfig(); stale.desktopModelSelections["desktop-custom-ipc-auth"] = ["two"];
+    const saved = await put(stale, { "desktop-custom-ipc-other": [] }); assert.equal(saved.status, 200, saved.text);
+    assert.deepEqual(diskConfig().desktopModelSelections, { "desktop-custom-ipc-auth": ["one"], "desktop-custom-ipc-other": [] });
   });
   await check("combined explicit selections and new custom provider/model save synchronizes both without enabling hidden models", async () => {
     const config = diskConfig();
-    config.providers["ipc-combined"] = { api: "openai-completions", baseUrl: "http://127.0.0.1:9/v1", apiKey: secret, models: [{ id: "new-model" }] };
-    config.providers["ipc-auth"].models.push({ id: "new-hidden" });
-    const saved = await put(config, { "ipc-auth": ["two"], "ipc-other": [] });
+    config.providers["desktop-custom-ipc-combined"] = { api: "openai-completions", baseUrl: "http://127.0.0.1:9/v1", apiKey: secret, models: [{ id: "new-model" }] };
+    config.providers["desktop-custom-ipc-auth"].models.push({ id: "new-hidden" });
+    const saved = await put(config, { "desktop-custom-ipc-auth": ["two"], "desktop-custom-ipc-other": [] });
     assert.equal(saved.status, 200, saved.text); assert.equal(saved.json.success, true);
-    assert.ok(saved.json.enabledModelsSync.added.includes("ipc-combined/new-model"), saved.text);
-    assert.ok(saved.json.enabledModelsSync.added.includes("ipc-auth/two"), saved.text);
-    assert.ok(saved.json.enabledModelsSync.removed.includes("ipc-auth/one:high"), saved.text);
+    assert.ok(saved.json.enabledModelsSync.added.includes("desktop-custom-ipc-combined/new-model"), saved.text);
+    assert.ok(saved.json.enabledModelsSync.added.includes("desktop-custom-ipc-auth/two"), saved.text);
+    assert.ok(saved.json.enabledModelsSync.removed.includes("desktop-custom-ipc-auth/one:high"), saved.text);
     const patterns = read(settingsPath).enabledModels;
-    assert.ok(patterns.includes("ipc-auth/two"));
-    assert.ok(patterns.includes("ipc-combined/new-model"));
-    assert.ok(!patterns.some((p) => /ipc-auth\/(one|new-hidden)|ipc-other\//.test(p)));
+    assert.ok(patterns.includes("desktop-custom-ipc-auth/two"));
+    assert.ok(patterns.includes("desktop-custom-ipc-combined/new-model"));
+    assert.ok(!patterns.some((p) => /desktop-custom-ipc-auth\/(one|new-hidden)|desktop-custom-ipc-other\//.test(p)));
     assert.ok(!patterns.some((p) => p.startsWith("openai/")), "builtin context-only provider must not auto-append");
     assert.equal(Object.hasOwn(diskConfig(), "desktopModelSyncPending"), false);
     const picker = await request(`/api/models?cwd=${encodeURIComponent(cwd)}`);
-    assert.deepEqual(picker.json.modelList.map((m) => `${m.provider}/${m.id}`).sort(), ["ipc-auth/two", "ipc-combined/new-model"]);
-    const cleanup = diskConfig(); delete cleanup.providers["ipc-combined"];
-    cleanup.providers["ipc-auth"].models = cleanup.providers["ipc-auth"].models.filter((m) => m.id !== "new-hidden");
-    const removed = await put(cleanup, { "ipc-auth": ["one"] }); assert.equal(removed.status, 200, removed.text);
+    assert.deepEqual(picker.json.modelList.map((m) => `${m.provider}/${m.id}`).sort(), ["desktop-custom-ipc-auth/two", "desktop-custom-ipc-combined/new-model"]);
+    const cleanup = diskConfig(); delete cleanup.providers["desktop-custom-ipc-combined"];
+    cleanup.providers["desktop-custom-ipc-auth"].models = cleanup.providers["desktop-custom-ipc-auth"].models.filter((m) => m.id !== "new-hidden");
+    const removed = await put(cleanup, { "desktop-custom-ipc-auth": ["one"] }); assert.equal(removed.status, 200, removed.text);
   });
   await check("custom-only partial save on read-only settings retries the identical envelope and completes sync", async () => {
     const config = diskConfig();
-    config.providers["ipc-retry"] = { api: "openai-completions", baseUrl: "http://127.0.0.1:9/v1", apiKey: secret, models: [{ id: "retried" }] };
+    config.providers["desktop-custom-ipc-retry"] = { api: "openai-completions", baseUrl: "http://127.0.0.1:9/v1", apiKey: secret, models: [{ id: "retried" }] };
     // Client metadata must not erase the server's pending obligation on retry.
     config.desktopModelSyncPending = false;
     const envelope = { config };
@@ -304,19 +304,19 @@ try {
     } finally { chmodSync(settingsPath, 0o644); }
     const retry = await request("/api/models-config", envelope);
     assert.equal(retry.status, 200, retry.text); assert.equal(retry.json.success, true);
-    assert.ok(retry.json.enabledModelsSync.added.includes("ipc-retry/retried"), retry.text);
-    assert.ok(read(settingsPath).enabledModels.includes("ipc-retry/retried"));
+    assert.ok(retry.json.enabledModelsSync.added.includes("desktop-custom-ipc-retry/retried"), retry.text);
+    assert.ok(read(settingsPath).enabledModels.includes("desktop-custom-ipc-retry/retried"));
     assert.equal(Object.hasOwn(diskConfig(), "desktopModelSyncPending"), false);
     const picker = await request(`/api/models?cwd=${encodeURIComponent(cwd)}`);
-    assert.ok(picker.json.modelList.some((m) => m.provider === "ipc-retry" && m.id === "retried"), picker.text);
-    const cleanup = diskConfig(); delete cleanup.providers["ipc-retry"];
+    assert.ok(picker.json.modelList.some((m) => m.provider === "desktop-custom-ipc-retry" && m.id === "retried"), picker.text);
+    const cleanup = diskConfig(); delete cleanup.providers["desktop-custom-ipc-retry"];
     const removed = await put(cleanup); assert.equal(removed.status, 200, removed.text);
   });
   await check("all-hidden with an unmatched legacy pattern filters desktop fallback and new session reports no models", async () => {
     const global = read(settingsPath); global.enabledModels.push("unrelated/dead"); writeFileSync(settingsPath, JSON.stringify(global));
     const config = diskConfig();
     // openai is authenticated by the fake key, so explicitly hide it too.
-    const saved = await put(config, { "ipc-auth": [], "ipc-other": [], openai: [] }); assert.equal(saved.status, 200, saved.text);
+    const saved = await put(config, { "desktop-custom-ipc-auth": [], "desktop-custom-ipc-other": [], openai: [] }); assert.equal(saved.status, 200, saved.text);
     const picker = await request(`/api/models?cwd=${encodeURIComponent(cwd)}`);
     assert.deepEqual(picker.json.modelList, [], picker.text);
     const created = await request("/api/agent/new", { cwd, type: "ensure_session", toolNames: [] }, "POST");
@@ -325,7 +325,7 @@ try {
     const state = await request(`/api/agent/${sessionId}`, { type: "get_state" }, "POST");
     assert.equal(state.json.data.model.id, "one", state.text);
     const history = SessionManager.create(cwd, dirname(state.json.data.sessionFile));
-    history.appendModelChange("ipc-auth", "one");
+    history.appendModelChange("desktop-custom-ipc-auth", "one");
     history.appendMessage({ role: "user", content: "Offline historical session fixture", timestamp: Date.now() });
     const historicalId = history.getSessionId();
     const reopened = await request(`/api/agent/${historicalId}`, { type: "ensure_session", toolNames: [] }, "POST");
@@ -337,30 +337,30 @@ try {
   });
   await check("empty legacy whitelist preserves other unmanaged provider globs without re-enabling managed hidden providers", async () => {
     const current = read(settingsPath); current.enabledModels = []; writeFileSync(settingsPath, JSON.stringify(current));
-    const saved = await put(diskConfig(), { "ipc-auth": ["one"] }); assert.equal(saved.status, 200, saved.text);
+    const saved = await put(diskConfig(), { "desktop-custom-ipc-auth": ["one"] }); assert.equal(saved.status, 200, saved.text);
     const patterns = read(settingsPath).enabledModels;
     assert.ok(patterns.includes("anthropic/*"));
-    assert.ok(!patterns.includes("openai/*")); assert.ok(!patterns.includes("ipc-other/*"));
-    assert.ok(patterns.includes("ipc-auth/one")); assert.ok(!patterns.includes("ipc-auth/*"));
+    assert.ok(!patterns.includes("openai/*")); assert.ok(!patterns.includes("desktop-custom-ipc-other/*"));
+    assert.ok(patterns.includes("desktop-custom-ipc-auth/one")); assert.ok(!patterns.includes("desktop-custom-ipc-auth/*"));
     // The other managed, hidden provider stays hidden despite the legacy glob.
     const picker = await request(`/api/models?cwd=${encodeURIComponent(cwd)}`);
-    assert.deepEqual(picker.json.modelList.map((m) => `${m.provider}/${m.id}`), ["ipc-auth/one"]);
+    assert.deepEqual(picker.json.modelList.map((m) => `${m.provider}/${m.id}`), ["desktop-custom-ipc-auth/one"]);
   });
   await check("unreadable global settings fail preflight without modifying models.json", async () => {
     const beforeModels = readFileSync(modelsPath, "utf8"); const beforeSettings = readFileSync(settingsPath, "utf8");
     writeFileSync(settingsPath, "{ invalid json");
     try {
-      const saved = await put(diskConfig(), { "ipc-auth": [] }); assert.equal(saved.status, 500, saved.text);
+      const saved = await put(diskConfig(), { "desktop-custom-ipc-auth": [] }); assert.equal(saved.status, 500, saved.text);
       assert.equal(saved.json.partialSave, undefined); assert.equal(readFileSync(modelsPath, "utf8"), beforeModels);
     } finally { writeFileSync(settingsPath, beforeSettings); }
   });
   await check("settings write failure is explicit partial save and never reports success or damages files", async () => {
     const beforeSettings = readFileSync(settingsPath, "utf8"); chmodSync(settingsPath, 0o444);
     try {
-      const saved = await put(diskConfig(), { "ipc-auth": [] });
+      const saved = await put(diskConfig(), { "desktop-custom-ipc-auth": [] });
       assert.equal(saved.status, 500, saved.text); assert.equal(saved.json.partialSave, true);
       assert.notEqual(saved.json.success, true); assert.deepEqual(saved.json.saved, ["config"]);
-      assert.deepEqual(diskConfig().desktopModelSelections["ipc-auth"], []);
+      assert.deepEqual(diskConfig().desktopModelSelections["desktop-custom-ipc-auth"], []);
       assert.equal(readFileSync(settingsPath, "utf8"), beforeSettings);
     } finally { chmodSync(settingsPath, 0o644); }
   });
@@ -369,7 +369,7 @@ try {
     const beforeModels = readFileSync(modelsPath, "utf8"); const beforeSettings = readFileSync(settingsPath, "utf8");
     chmodSync(modelsPath, 0o444);
     try {
-      const saved = await put(diskConfig(), { "ipc-auth": ["one"] });
+      const saved = await put(diskConfig(), { "desktop-custom-ipc-auth": ["one"] });
       assert.equal(saved.status, 500, saved.text); assert.notEqual(saved.json.success, true); assert.equal(saved.json.partialSave, undefined);
       assert.equal(readFileSync(modelsPath, "utf8"), beforeModels); assert.equal(readFileSync(settingsPath, "utf8"), beforeSettings);
     } finally { chmodSync(modelsPath, 0o644); }
@@ -380,6 +380,41 @@ try {
       const result = await request("/api/models-config/auth-models"); assert.equal(result.status, 422, result.text); assert.ok(result.json.error);
       assert.ok(!result.text.includes(secret));
     } finally { writeFileSync(modelsPath, before); }
+  });
+  await check("hiding OpenRouter preserves other qualified globs across real saves and fresh model loads", async () => {
+    const fixture = { providers: {
+      "desktop-custom-ipc-chat": {
+        api: "openai-completions", baseUrl: "http://127.0.0.1:9/v1", apiKey: secret,
+        models: [{ id: "one", name: "Visible model" }],
+      },
+    } };
+    const patterns = ["anthropic/*:high", "vercel-ai-gateway/*", "openrouter/*", "desktop-custom-ipc-chat/*"];
+    const fixtureSettings = { ...settings, defaultProvider: "desktop-custom-ipc-chat", defaultModel: "one", enabledModels: patterns };
+    writeFileSync(modelsPath, JSON.stringify(fixture));
+    writeFileSync(settingsPath, JSON.stringify(fixtureSettings));
+    writeFileSync(join(agentDir, "auth.json"), JSON.stringify({
+      openai: { type: "api_key", key: secret }, openrouter: { type: "api_key", key: secret },
+    }));
+    const expectedPatterns = ["anthropic/*:high", "vercel-ai-gateway/*", "desktop-custom-ipc-chat/*"];
+    for (let save = 0; save < 2; save++) {
+      const saved = await put(diskConfig(), { openrouter: [] });
+      assert.equal(saved.status, 200, saved.text);
+      assert.equal(saved.json.success, true);
+      const written = read(settingsPath);
+      assert.deepEqual(written.enabledModels, expectedPatterns);
+      assert.deepEqual({ ...written, enabledModels: patterns }, fixtureSettings);
+      assert.deepEqual(diskConfig().desktopModelSelections, { openrouter: [] });
+      assert.deepEqual(diskConfig().providers, fixture.providers);
+      const freshCwd = join(dir, `scope-reload-${save}`); mkdirSync(freshCwd);
+      await request("/api/cwd/validate", { cwd: freshCwd }, "POST");
+      const picker = await request(`/api/models?cwd=${encodeURIComponent(freshCwd)}`);
+      assert.equal(picker.status, 200, picker.text);
+      assert.deepEqual(picker.json.modelScopeWarnings ?? [], []);
+      assert.deepEqual(picker.json.modelList.map((m) => `${m.provider}/${m.id}`), ["desktop-custom-ipc-chat/one"]);
+      const catalog = await request("/api/models-config/auth-models");
+      assert.equal(catalog.status, 200, catalog.text);
+      assert.deepEqual(catalog.json.providers.openrouter.selectedIds, []);
+    }
   });
   await call("backend.shutdown");
   await check("no outbound network or model request was attempted", async () => { assert.equal(existsSync(networkLog), false); });

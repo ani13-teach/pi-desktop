@@ -117,7 +117,9 @@ export async function resolveVisibleModels(
   modelRuntime: ModelRuntime,
   patterns: string[] | undefined,
 ): Promise<ModelScopeResult> {
-  const cleaned = (patterns ?? []).map((pattern) => pattern.trim()).filter(Boolean);
+  const identityRuntime = modelRuntime as ModelRuntime & { resolveDesktopModelPatterns?: (patterns: string[] | undefined) => string[] | undefined };
+  const resolvedPatterns = identityRuntime.resolveDesktopModelPatterns?.(patterns) ?? patterns;
+  const cleaned = (resolvedPatterns ?? []).map((pattern) => pattern.trim()).filter(Boolean);
   if (cleaned.length === 0) {
     return {
       visible: await modelRuntime.getAvailable(),

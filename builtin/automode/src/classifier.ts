@@ -102,7 +102,12 @@ async function resolveClassifierCandidate(
       const parsed = parseModelSpec(spec);
       modelSpec = spec;
       if (!parsed) return { reasoning, failure: `Invalid classifier model specification: ${spec}` };
-      model = ctx.modelRegistry.find(parsed.provider, parsed.id);
+      const runtime = (ctx.modelRegistry as unknown as { runtime?: {
+        resolveDesktopModelReference?: (ref: { provider: string; modelId: string }, explicitIdentity?: boolean) => { provider: string; modelId: string };
+      } }).runtime;
+      const ref = runtime?.resolveDesktopModelReference?.({ provider: parsed.provider, modelId: parsed.id }, parsed.identityVersion === 1)
+        ?? { provider: parsed.provider, modelId: parsed.id };
+      model = ctx.modelRegistry.find(ref.provider, ref.modelId);
     }
     if (!model) return { reasoning, failure: `No classifier model available: ${modelSpec ?? "current session model"}` };
     const rawComplete: ClassifierCompletionFn = (callModel, context, options) =>

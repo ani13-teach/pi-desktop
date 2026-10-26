@@ -45,3 +45,38 @@ for (const [name, response, expected] of [["allow", "0", "allow"], ["malformed f
     if (expected === "block") assert.match(result.reason, /fails closed/);
   });
 }
+
+test("Desktop old colliding classifier references fail closed; confirmed builtin references work", async (t) => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { createDesktopModelRuntime } = await jiti.import("../lib/desktop-model-runtime.ts");
+  const dir = mkdtempSync(join(tmpdir(), "pi-classifier-identity-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const runtime = await createDesktopModelRuntime({ agentDir: dir, refreshOnCreate: false, config: { providers: {
+    openrouter: { api: "openai-completions", baseUrl: "http://127.0.0.1:1/never", models: [{ id: "mock" }] },
+  } } });
+  let requests = 0;
+  runtime.registerProvider("openrouter", {
+    api: "classifier-identity-fixture", apiKey: "fixture-only", baseUrl: "http://127.0.0.1:1/never",
+    models: [{ id: "mock", name: "Mock", reasoning: true, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32768, maxTokens: 2048 }],
+    streamSimple(model) {
+      requests++;
+      const stream = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        const message = { role: "assistant", api: model.api, provider: model.provider, model: model.id,
+          content: [{ type: "text", text: "0" }], stopReason: "stop", timestamp: Date.now(),
+          usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+        stream.push({ type: "done", reason: "stop", message }); stream.end();
+      });
+      return stream;
+    },
+  });
+  await runtime.refresh({ allowNetwork: false });
+  const ctx = { cwd: dir, modelRegistry: new ModelRegistry(runtime), sessionManager: SessionManager.inMemory(dir) };
+  const base = { ...buildEffectiveConfigFromSources(), classifierReasoningLevel: "low", classifierFallbackModels: [] };
+  const old = await defaultClassifyAction(ctx, { ...base, classifierModel: "openrouter/mock" }, "read file", "");
+  assert.equal(old.decision, "block"); assert.match(old.reason, /ambiguous/); assert.equal(requests, 0);
+  const selected = await defaultClassifyAction(ctx, { ...base, classifierModel: "desktop-v1:openrouter/mock" }, "read file", "");
+  assert.equal(selected.decision, "allow", selected.reason); assert.equal(requests, 1);
+});

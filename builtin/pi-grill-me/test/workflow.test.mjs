@@ -106,6 +106,7 @@ test('prompt and tool descriptions distinguish starting, continuing, replacing a
   for (const guidance of [event.systemPromptOptions.sections.grill_rules, clarify.description]) {
     for (const required of ['新建需求', '继续当前流程', '更换为另一项需求', 'reason 虽在参数表中可选，但启动新需求时必填',
       '省略 query 和 reason', '省略旧 session_id', '逐字一致', 'grill_clarify({mode:"status"})',
+      '已批准/已归档流程的处理', '直接实施', '先由用户执行 /grill-me', 'scope_change',
       '启动新需求必须提供 reason', 'session_id 与 query 不匹配', '暂停、取消、中止不属于参数错误恢复']) {
       assert.ok(guidance.includes(required), required);
     }
@@ -121,6 +122,15 @@ test('prompt and tool descriptions distinguish starting, continuing, replacing a
   const current = JSON.parse(event.systemPromptOptions.sections.grill_state.slice('当前分支：'.length));
   assert.equal(current.session_id, id);
   assert.match(current.detail_tool, /省略 query\/reason，不改写当前 query/);
+});
+
+test('archived clarification error explains whether to continue, edit, expand or start over', async () => {
+  const h = await harness(); h.selections.push(first, first);
+  const result = await h.clarify({ query: '已批准需求', reason: '范围需要确认', questions: [question()] });
+  await assert.rejects(
+    h.clarify({ session_id: result.value.session_id, questions: [question('new-question')] }),
+    /当前流程已人工确认并归档[\s\S]*直接实施[\s\S]*\/grill-me[\s\S]*scope_change[\s\S]*新的完整 query 和 reason/,
+  );
 });
 
 test('documented start and continuation forms preserve query and require human boundary confirmation', async () => {

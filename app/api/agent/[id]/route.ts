@@ -69,6 +69,8 @@ export async function POST(
 
     const { session } = await startRpcSession(id, filePath, undefined, {
       ...(toolNames !== undefined ? { toolNames } : {}),
+      ...(body.type === "set_model" && typeof body.provider === "string" && typeof body.modelId === "string"
+        ? { initialModel: { provider: body.provider, modelId: body.modelId }, ...(body.modelIdentityVersion === 1 ? { modelIdentityVersion: 1 as const } : {}) } : {}),
     });
     const result = await session.send(body);
     promptAccepted = body.type === "prompt";

@@ -107,6 +107,7 @@ interface ProviderEntry {
 interface ModelsJson {
   providers?: Record<string, ProviderEntry>;
   desktopModelSelections?: AuthModelSelections;
+  desktopProviderNames?: Record<string, string>;
 }
 
 type ModelTestState =
@@ -244,8 +245,8 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 
 // ── Provider detail ───────────────────────────────────────────────────────────
 
-function ProviderDetail({ name, provider, onChange, onRename, onDelete, onAddModels }: {
-  name: string; provider: ProviderEntry;
+function ProviderDetail({ name, providerId, provider, onChange, onRename, onDelete, onAddModels }: {
+  name: string; providerId: string; provider: ProviderEntry;
   onChange: (p: ProviderEntry) => void; onRename: (n: string) => void; onDelete: () => void;
   onAddModels: (models: DiscoveredModel[]) => void;
 }) {
@@ -280,7 +281,7 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, onAddMod
       const res = await fetch("/api/models-config/discover", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ providerName: name, provider: { ...provider, models: undefined } }),
+        body: JSON.stringify({ providerName: providerId, provider: { ...provider, models: undefined } }),
       });
       const data = await res.json() as { models?: DiscoveredModel[]; endpoint?: string; error?: string };
       if (requestId !== discoveryRequestIdRef.current) return;
@@ -293,7 +294,7 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, onAddMod
       if (requestId !== discoveryRequestIdRef.current) return;
       setDiscoveryState({ phase: "error", message: error instanceof Error ? error.message : String(error) });
     }
-  }, [discoveryState.phase, name, provider]);
+  }, [discoveryState.phase, providerId, provider]);
 
   const existingModelIds = new Set((provider.models ?? []).map((model) => model.id));
   const discoveredModels = discoveryState.phase === "success" ? discoveryState.models : [];
@@ -758,12 +759,14 @@ function fillEmptyModelFields(
 
 function ModelDetail({
   providerName,
+  providerLabel,
   provider,
   model,
   onChange,
   onDelete,
 }: {
   providerName: string;
+  providerLabel: string;
   provider: ProviderEntry;
   model: ModelEntry;
   onChange: (m: ModelEntry) => void;
@@ -983,7 +986,7 @@ function ModelDetail({
           <ProviderIcon id={providerName} size={32} />
           <div className="models-provider-heading">
             <h2>{model.name || model.id || t("i18n.newModel")}</h2>
-            <span>{providerName}</span>
+            <span>{providerLabel}</span>
           </div>
         </ConfigDetailHeaderInfo>
         <ConfigDetailActions>
@@ -1872,7 +1875,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
         setConfig(normalized);
         savedConfigRef.current = JSON.stringify(normalized);
         const keys = Object.entries(normalized.providers ?? {})
-          .filter(([, provider]) => Object.keys(provider).some(key => key !== "modelOverrides"))
+          .filter(([, provider]) => Array.isArray(provider.models))
           .map(([id]) => id);
         setSelection((current) => current && customSelectionExists(normalized, current)
           ? current
@@ -1890,10 +1893,10 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
   }, [selection]);
 
   const addCustomProvider = useCallback(() => {
-    let finalName = "new-provider";
-    let n = 1;
-    while (config.providers?.[finalName]) finalName = `new-provider-${n++}`;
-    setConfig((prev) => ({ ...prev, providers: { ...(prev.providers ?? {}), [finalName]: { api: "openai-completions" } } }));
+    const finalName = `desktop-custom-${crypto.randomUUID()}`;
+    setConfig((prev) => ({ ...prev,
+      desktopProviderNames: { ...prev.desktopProviderNames, [finalName]: "new-provider" },
+      providers: { ...(prev.providers ?? {}), [finalName]: { api: "openai-completions", models: [] } } }));
     setSelection({ type: "provider", name: finalName });
   }, [config.providers]);
 
@@ -1902,19 +1905,9 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
   }, []);
 
   const renameProvider = useCallback((oldName: string, newName: string) => {
-    setConfig((prev) => {
-      const entries = Object.entries(prev.providers ?? {});
-      const idx = entries.findIndex(([k]) => k === oldName);
-      if (idx === -1) return prev;
-      entries[idx] = [newName, entries[idx][1]];
-      return { ...prev, providers: Object.fromEntries(entries) };
-    });
-    setSelection((prev) => {
-      if (!prev) return prev;
-      if (prev.type === "provider" && prev.name === oldName) return { type: "provider", name: newName };
-      if (prev.type === "model" && prev.providerName === oldName) return { ...prev, providerName: newName };
-      return prev;
-    });
+    setConfig((prev) => ({ ...prev,
+      desktopProviderNames: { ...prev.desktopProviderNames, [oldName]: newName },
+    }));
   }, []);
 
   const deleteProvider = useCallback((name: string) => {
@@ -1971,7 +1964,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
       const provider = prev.providers?.[providerName] ?? {};
       const models = [...(provider.models ?? [])];
       models.splice(index, 1);
-      return { ...prev, providers: { ...(prev.providers ?? {}), [providerName]: { ...provider, models: models.length ? models : undefined } } };
+      return { ...prev, providers: { ...(prev.providers ?? {}), [providerName]: { ...provider, models } } };
     });
     setSelection({ type: "provider", name: providerName });
   }, []);
@@ -2016,7 +2009,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
   }, [config, contextDrafts, authSelections, invalidAuthContext, refreshAuthCatalog, t]);
 
   const providers = Object.entries(config.providers ?? {}).filter(([, provider]) =>
-    Object.keys(provider).some(key => key !== "modelOverrides"));
+    Array.isArray(provider.models));
   const refreshManagedAuth = () => { refreshAuthProviders(); void refreshAuthCatalog(); };
   const authModelManager = (providerId: string) => (
     <AuthModelsManager key={`auth-models-${providerId}`} providerId={providerId}
@@ -2070,7 +2063,8 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
       return (
         <ProviderDetail
           key={selection.name}
-          name={selection.name}
+          name={config.desktopProviderNames?.[selection.name] ?? selection.name}
+          providerId={selection.name}
           provider={provider}
           onChange={(p) => updateProvider(selection.name, p)}
           onRename={(n) => renameProvider(selection.name, n)}
@@ -2086,6 +2080,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
       <ModelDetail
         key={`${selection.providerName}-${selection.index}`}
         providerName={selection.providerName}
+        providerLabel={config.desktopProviderNames?.[selection.providerName] ?? selection.providerName}
         provider={provider}
         model={model}
         onChange={(m) => updateModel(selection.providerName, selection.index, m)}
@@ -2159,7 +2154,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
                         <line x1="1" y1="9" x2="4" y2="9" /><line x1="1" y1="14" x2="4" y2="14" />
                       </svg>
                       <ConfigSidebarText className="is-grow">
-                        {pName}
+                        {config.desktopProviderNames?.[pName] ?? pName}
                       </ConfigSidebarText>
                     </ConfigSidebarItem>
 

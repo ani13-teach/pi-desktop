@@ -6,6 +6,7 @@ import ts from "typescript";
 const source = await readFile(new URL("./[id]/route.ts", import.meta.url), "utf8");
 function harness(existing, { path = "/history", readyError } = {}) {
   const calls = [];
+  const starts = [];
   const wrapper = existing ?? {
     isAlive: () => true,
     sessionId: "real-id",
@@ -17,15 +18,16 @@ function harness(existing, { path = "/history", readyError } = {}) {
     "@/lib/session-reader": { resolveSessionPath: async () => path },
     "@/lib/rpc-manager": {
       getRpcSession: () => existing,
-      startRpcSession: async () => { calls.push("start"); return { session: wrapper, realSessionId: wrapper.sessionId }; },
+      startRpcSession: async (...args) => { calls.push("start"); starts.push(args); return { session: wrapper, realSessionId: wrapper.sessionId }; },
     },
   };
   const module = { exports: {} };
   new Function("require", "module", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(id => modules[id], module, module.exports);
   return {
     calls,
+    starts,
     get: () => module.exports.GET(new Request("http://localhost/agent"), { params: Promise.resolve({ id: "history" }) }),
-    post: type => module.exports.POST(new Request("http://localhost/agent", { method: "POST", body: JSON.stringify({ type }) }), { params: Promise.resolve({ id: "history" }) }),
+    post: type => module.exports.POST(new Request("http://localhost/agent", { method: "POST", body: JSON.stringify(typeof type === "string" ? { type } : type) }), { params: Promise.resolve({ id: "history" }) }),
   };
 }
 
@@ -46,6 +48,21 @@ for (const type of ["get_state", "get_tools", "get_commands"]) {
     assert.deepEqual(h.calls, []);
   });
 }
+
+test("dormant set_model forwards explicit identity before startup and then applies the selection", async () => {
+  const h = harness();
+  const response = await h.post({ type: "set_model", provider: "openrouter", modelId: "chosen", modelIdentityVersion: 1 });
+  assert.equal(response.status, 200);
+  assert.deepEqual(h.starts[0][3], { initialModel: { provider: "openrouter", modelId: "chosen" }, modelIdentityVersion: 1 });
+  assert.deepEqual(h.calls, ["start", "set_model"]);
+});
+
+test("dormant legacy set_model does not invent an explicit identity version", async () => {
+  const h = harness();
+  const response = await h.post({ type: "set_model", provider: "openrouter", modelId: "old" });
+  assert.equal(response.status, 200);
+  assert.deepEqual(h.starts[0][3], { initialModel: { provider: "openrouter", modelId: "old" } });
+});
 
 test("GET distinguishes dormant runtime from an existing background-active runtime without activation", async () => {
   const dormant = harness();

@@ -3,6 +3,8 @@ import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { invalidateModelsCache } from "./models-cache";
+import { parseModelsConfigJson } from "./models-config-json";
+import { normalizeDesktopProviders } from "./desktop-provider-config";
 
 const MODEL_COST_KEYS = ["input", "output", "cacheRead", "cacheWrite"] as const;
 
@@ -66,7 +68,7 @@ export function readModelsConfig(
 ): Record<string, unknown> {
   if (!existsSync(modelsPath)) return { providers: {} };
   try {
-    return JSON.parse(readFileSync(modelsPath, "utf8")) as Record<string, unknown>;
+    return normalizeDesktopProviders(parseModelsConfigJson(readFileSync(modelsPath, "utf8")));
   } catch {
     return { providers: {} };
   }
@@ -78,7 +80,7 @@ export function writeModelsConfig(
 ): void {
   const dir = dirname(modelsPath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const normalized = normalizeModelsConfigCosts(sanitizeModelsConfig(data));
+  const normalized = normalizeDesktopProviders(normalizeModelsConfigCosts(sanitizeModelsConfig(data)));
   writePrivateFileAtomicSync(modelsPath, JSON.stringify(normalized, null, 2));
   invalidateModelsCache();
 }

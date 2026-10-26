@@ -1,5 +1,5 @@
 import type { AgentSession, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { resolveModel } from "./model-resolver.js";
+import { hasDesktopModelIdentityResolver, resolveModel } from "./model-resolver.js";
 import { checkModelScope } from "./model-scope.js";
 
 export interface ModelFallbackInfo {
@@ -10,6 +10,7 @@ export interface ModelFallbackInfo {
 
 export interface ModelFallbackOptions {
   fallbackModel?: string;
+  fallbackModelIdentityVersion?: 1;
   modelRegistry: ExtensionContext["modelRegistry"];
   cwd: string;
   agentLabel: string;
@@ -100,7 +101,7 @@ export function createModelFallback(
     let model: ReturnType<typeof resolveModel>;
     if (!allowed()) return preserveResult();
     try {
-      model = await resolveModel(input, options.modelRegistry);
+      model = await resolveModel(input, options.modelRegistry, options.fallbackModelIdentityVersion);
     } catch (error) {
       warn(`Agent "${options.agentLabel}" could not resolve fallback model "${input}": ${errorText(error).split("\n")[0]}`);
       return preserveResult();
@@ -112,7 +113,7 @@ export function createModelFallback(
       return preserveResult();
     }
     const slash = input.indexOf("/");
-    if (slash !== -1 && input.slice(0, slash).toLowerCase() !== model.provider.toLowerCase()) {
+    if (slash !== -1 && !hasDesktopModelIdentityResolver(options.modelRegistry) && input.slice(0, slash).toLowerCase() !== model.provider.toLowerCase()) {
       warn(`Agent "${options.agentLabel}" fallback model "${input}" resolved to a different provider; not switching.`);
       return preserveResult();
     }

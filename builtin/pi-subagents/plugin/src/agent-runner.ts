@@ -25,6 +25,7 @@ import { host, type DefaultResourceLoaderOptions } from "./desktop-host.js";
 import { detectEnv } from "./env.js";
 import { buildMemoryBlock, buildReadOnlyMemoryBlock } from "./memory.js";
 import { createModelFallback, type ModelFallbackInfo, type ModelFallbackOptions } from "./model-fallback.js";
+import { resolveDesktopConfiguredModel, type ModelRegistry } from "./model-resolver.js";
 import { createNestedSubagentTools, getMaxSubagentDepth, type NestedAgentManager } from "./nested-tools.js";
 import { buildAgentPrompt, type PromptExtras } from "./prompts.js";
 import { preloadSkills } from "./skill-loader.js";
@@ -108,10 +109,13 @@ export function setGraceTurns(n: number): void { graceTurns = Math.max(1, n); }
  */
 export function resolveDefaultModel(
   parentModel: Model<any> | undefined,
-  registry: { find(provider: string, modelId: string): Model<any> | undefined; getAvailable?(): Model<any>[] },
+  registry: Pick<ModelRegistry, "find" | "getAvailable">,
   configModel?: string,
+  modelIdentityVersion?: 1,
 ): Model<any> | undefined {
   if (configModel) {
+    const desktopModel = resolveDesktopConfiguredModel(configModel, registry, modelIdentityVersion);
+    if (desktopModel) return desktopModel;
     const slashIdx = configModel.indexOf("/");
     if (slashIdx !== -1) {
       const provider = configModel.slice(0, slashIdx);
@@ -577,7 +581,7 @@ export async function runAgent(
 
   // Resolve model: explicit option > config.model > parent model
   const model = options.model ?? resolveDefaultModel(
-    ctx.model, ctx.modelRegistry, agentConfig?.model,
+    ctx.model, ctx.modelRegistry, agentConfig?.model, agentConfig?.modelIdentityVersion,
   );
 
   // Resolve thinking level: explicit option > agent config > undefined (inherit)
@@ -891,6 +895,7 @@ export async function runAgent(
   const startLen = session.messages.length;
   const fallbackPolicy = {
     fallbackModel: agentConfig?.fallbackModel,
+    fallbackModelIdentityVersion: agentConfig?.fallbackModelIdentityVersion,
     modelRegistry: ctx.modelRegistry,
     cwd: configCwd,
     agentLabel: agentConfig?.name ?? type,

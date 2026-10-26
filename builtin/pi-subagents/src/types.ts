@@ -53,8 +53,10 @@ export interface AgentConfig {
   /** true = inherit all, string[] = only listed, false = none */
   skills: true | string[] | false;
   model?: string;
+  modelIdentityVersion?: 1;
   /** Per-agent failover model; omitted = no automatic model switch. */
   fallbackModel?: string;
+  fallbackModelIdentityVersion?: 1;
   thinking?: ThinkingLevel;
   maxTurns?: number;
   /** Persist this subagent as a normal pi session instead of keeping it in memory only. */

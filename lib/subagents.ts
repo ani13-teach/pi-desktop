@@ -33,7 +33,9 @@ export interface SubagentProfile {
   loadSkills: boolean;
   loadExtensions: boolean;
   model?: string;
+  modelIdentityVersion?: 1;
   fallbackModel?: string;
+  fallbackModelIdentityVersion?: 1;
   thinking?: ThinkingLevel;
   maxTurns?: number;
   inheritContext: boolean;
@@ -139,7 +141,9 @@ const MANAGED_FRONTMATTER_KEYS = new Set([
   "inherit_context",
   "run_in_background",
   "model",
+  "modelIdentityVersion",
   "fallback_model",
+  "fallbackModelIdentityVersion",
   "thinking",
   "max_turns",
   "prompt_mode",
@@ -170,7 +174,9 @@ function profileFromConfig(config: AgentConfig, scope: SubagentScope, defaultRun
     loadSkills: config.skills !== false,
     loadExtensions: config.extensions !== false,
     model: config.model,
+    modelIdentityVersion: config.modelIdentityVersion,
     fallbackModel: config.fallbackModel,
+    fallbackModelIdentityVersion: config.fallbackModelIdentityVersion,
     thinking: config.thinking,
     maxTurns: config.maxTurns,
     inheritContext: config.inheritContext ?? false,
@@ -406,6 +412,9 @@ export function saveSubagentProfile(
     throw new Error("Fallback model must be a string");
   }
   const fallbackModel = profile.fallbackModel?.trim() || undefined;
+  for (const version of [profile.modelIdentityVersion, profile.fallbackModelIdentityVersion]) {
+    if (version !== undefined && version !== 1) throw new Error("Model identity version must be 1");
+  }
   const loadSkills = profile.loadSkills === true;
   const loadExtensions = profile.loadExtensions === true;
   const promptMode = profile.promptMode === "append" ? "append" : "replace";
@@ -443,6 +452,12 @@ export function saveSubagentProfile(
     managed.fallback_model = stored.fallback_model;
   } else if (fallbackModel) {
     managed.fallback_model = fallbackModel;
+  }
+  if (model && (profile.modelIdentityVersion === 1 || (model === stored.model && stored.modelIdentityVersion === 1))) {
+    managed.modelIdentityVersion = 1;
+  }
+  if (managed.fallback_model && (profile.fallbackModelIdentityVersion === 1 || (managed.fallback_model === stored.fallback_model && stored.fallbackModelIdentityVersion === 1))) {
+    managed.fallbackModelIdentityVersion = 1;
   }
   if (profile.thinking) managed.thinking = profile.thinking;
   if (maxTurns !== undefined) managed.max_turns = maxTurns;

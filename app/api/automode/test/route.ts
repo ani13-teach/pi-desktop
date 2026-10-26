@@ -9,8 +9,11 @@ import { NextResponse } from "next/server";
 import { existsSync } from "fs";
 import { join } from "path";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
-import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { createDesktopModelRuntime } from "@/lib/desktop-model-runtime";
+import { resolveDesktopModelReference } from "@/lib/desktop-provider-config";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
+import { readModelsConfig } from "@/lib/models-config-store";
 import { parseModelSpec } from "@/lib/automode-settings/model";
 
 export const dynamic = "force-dynamic";
@@ -32,7 +35,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const body = await req.json() as { model?: unknown; timeoutMs?: unknown };
+    const body = await req.json() as { model?: unknown; timeoutMs?: unknown; modelIdentityVersion?: unknown };
     const spec = typeof body.model === "string" ? body.model.trim() : "";
     const parsed = parseModelSpec(spec);
     if (!parsed) {
@@ -45,14 +48,14 @@ export async function POST(req: Request) {
 
     const agentDir = getAgentDir();
     const modelsPath = join(agentDir, "models.json");
-    const runtime = await ModelRuntime.create({
+    const runtime = await createDesktopModelRuntime({
       ...(existsSync(modelsPath) ? { modelsPath } : {}),
       authPath: join(agentDir, "auth.json"),
     });
     const loadError = runtime.getError();
     if (loadError) return NextResponse.json({ ok: false, error: loadError });
 
-    const model = runtime.getModel(parsed.provider, parsed.id);
+    const model = runtime.getModel(resolveDesktopModelReference(readModelsConfig(), { provider: parsed.provider, modelId: parsed.id }, body.modelIdentityVersion === 1 || parsed.identityVersion === 1).provider, parsed.id);
     if (!model) {
       return NextResponse.json({
         ok: false,

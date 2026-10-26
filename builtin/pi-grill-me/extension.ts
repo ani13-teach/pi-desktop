@@ -18,6 +18,7 @@ const CLARIFY_CALLS = `调用前先区分操作,以下示例中的 questions 代
 - 确实要更换为另一项需求：grill_clarify({query:"新的完整需求",reason:"为何更换需求并重新澄清",questions})，省略旧 session_id；若旧流程仍在进行，工具会先请用户决定是否放弃旧需求及问答。
 - 不确定当前流程或恢复上下文后：先单独调用 grill_clarify({mode:"status"})，从返回值读取当前 session_id、query 和状态，不猜测 id；status 不混用 query/reason/questions/scope_change 等变更参数。
 发送前检查：有新 query 就配非空 reason；继续流程只传 session_id、不传 query/reason。若确需同时传 session_id 与 query，query 去除首尾空白后必须与该流程保存的原文逐字一致，不能使用重写后的摘要。
+已批准/已归档流程的处理：原 query、已答问答和 question_id 已冻结。若只是继续已批准需求，不要再次调用 grill_clarify，直接实施；若要增加范围或授权，继续使用原 session_id 传 scope_change，再调用 grill_confirm({session_id,boundary}) 让用户确认完整边界；若要修改已答内容，先由用户执行 /grill-me 恢复当前分支；若要处理全新需求，省略旧 session_id，提供新的完整 query 和 reason。
 若报“启动新需求必须提供 reason”，补全新建需求的 query/reason，不编造 session_id；若报“session_id 与 query 不匹配”，先单独查 status，再按真实意图选择继续或更换，不能反复改写 query 猜匹配，也不能为消除报错而丢弃现有流程。暂停、取消、中止不属于参数错误恢复，必须结束本轮。`;
 const RULE = `需求澄清：识别到影响目标、范围、行为或授权的歧义/冲突时立即停止实施。只用 read/grep/find/ls 查事实，事实自己查，决策才问用户；将全部可确定的问题一次带入 grill_clarify，工具会真实询问并自动推进依赖。没有歧义且用户没启动时正常执行。
 ${CLARIFY_CALLS}
@@ -221,7 +222,7 @@ ${QUESTION_RULES}
     questions: Type.Optional(Type.Array(questionSchema, { maxItems: 64, description: '本次全部可确定的问题；继续流程时用 session_id 搭配本数组补充或修改未答题，不改写 query。' })), question_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
     stages: Type.Optional(Type.Array(schema({ stage_id: Type.String({ minLength: 1, maxLength: 80 }), title: Type.String({ minLength: 1, maxLength: 80 }), questions_complete: Type.Optional(Type.Boolean()) }), { maxItems: 32 })),
     requirements_complete: Type.Optional(Type.Boolean()),
-    input_only: Type.Optional(Type.Boolean()), scope_change: Type.Optional(Type.String({ minLength: 1, maxLength: 2000, description: '声明当前需求新增的范围或授权，不是改写 query；继续流程搭配 session_id，新建需求仍须 query/reason。非空值要求后续 grill_confirm 人工确认。' })),
+    input_only: Type.Optional(Type.Boolean()), scope_change: Type.Optional(Type.String({ minLength: 1, maxLength: 2000, description: '声明当前需求新增的范围或授权，不是改写 query；继续或已批准流程都搭配原 session_id 使用，新建需求仍须 query/reason。非空值会重新打开门禁，要求后续 grill_confirm 人工确认完整边界。' })),
   }), async (p, signal, ctx) => {
     strict(p, ['session_id', 'query', 'reason', 'mode', 'questions', 'question_id', 'input_only', 'scope_change', 'stages', 'requirements_complete']);
     if (p.session_id !== undefined) text(p.session_id, 'session_id');
@@ -245,7 +246,7 @@ ${QUESTION_RULES}
     if (!starting && !view.snapshot) throw new Error('请提供 query/reason 启动澄清。');
     let candidate = starting ? newSnapshot(view, query!, p.reason!) : view.snapshot!;
     if (!starting && (candidate.status === 'settled' || candidate.status === 'archived')) {
-      if (p.questions !== undefined || p.question_id !== undefined) throw new Error('已批准问答已冻结；新需求请提供新的 query/reason。');
+      if (p.questions !== undefined || p.question_id !== undefined) throw new Error('当前流程已人工确认并归档：原 query、已答问答和 question_id 已冻结。只是继续该需求时不要再调用 grill_clarify，直接实施；需要修改已答内容先由用户执行 /grill-me；需要新增范围用原 session_id 传 scope_change 并随后调用 grill_confirm；全新需求请省略旧 session_id，提供新的完整 query 和 reason。');
       if (p.scope_change !== undefined) candidate = reopen(candidate);
       else {
         if (candidate.status === 'settled') view = await commit(pi, ctx, view, { ...candidate, status: 'archived' });

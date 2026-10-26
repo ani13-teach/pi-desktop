@@ -1,3 +1,4 @@
+import { createDesktopModelRuntime } from "../lib/desktop-model-runtime";
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
@@ -34,7 +35,8 @@ async function runtimeDependencies(): Promise<BackupRuntimeDependencies> {
   ]);
   return {
     cwd: process.cwd(),
-    loadServices: (cwd) => sdk.createAgentSessionServices({
+    loadServices: async (cwd) => sdk.createAgentSessionServices({
+      modelRuntime: await createDesktopModelRuntime({ agentDir: sdk.getAgentDir() }),
       cwd, agentDir: sdk.getAgentDir(),
       resourceLoaderReloadOptions: trust.projectTrustReloadOptions(cwd, sdk.getAgentDir()),
     }),

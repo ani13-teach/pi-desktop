@@ -1,3 +1,7 @@
+import { desktopProviderLabel, resolveDesktopModelReference } from "@/lib/desktop-provider-config";
+import { isConfirmedRpcModelDefault } from "@/lib/model-default-identity";
+import { readModelsConfig } from "@/lib/models-config-store";
+import { createDesktopModelRuntime } from "@/lib/desktop-model-runtime";
 import { stat } from "fs/promises";
 import { resolve } from "path";
 import { createAgentSessionServices, getAgentDir, type SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -42,13 +46,15 @@ async function loadModels(cwd: string): Promise<ModelsData> {
   const services = await createAgentSessionServices({
     cwd,
     agentDir,
+    modelRuntime: await createDesktopModelRuntime({ agentDir }),
     ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
   });
   const modelError = services.modelRuntime.getError();
   const settings: SettingsManager = services.settingsManager;
   // `enabledModels` supports globs and fuzzy patterns, so resolve it the same
   // way the CLI does instead of comparing pattern strings literally (#307).
-  const selections = getDesktopModelSelections();
+  const identityConfig = readModelsConfig();
+  const selections = getDesktopModelSelections(identityConfig);
   const legacyScope = await resolveVisibleModels(
     services.modelRuntime,
     settings.getEnabledModels(),
@@ -60,6 +66,7 @@ async function loadModels(cwd: string): Promise<ModelsData> {
     id: m.id,
     name: m.name,
     provider: m.provider,
+    providerLabel: `${desktopProviderLabel(identityConfig, m.provider)}${m.provider.startsWith("desktop-custom-") ? " · Custom" : ""}`,
     input: m.input,
   })).sort(compareModelEntries);
   for (const m of visible) {
@@ -72,13 +79,13 @@ async function loadModels(cwd: string): Promise<ModelsData> {
 
   const defaultProvider = settings.getDefaultProvider();
   const defaultModelId = settings.getDefaultModel();
-  const initial = selectInitialModelScope(scope, {
-    ...(defaultProvider && defaultModelId
-      ? { defaultModel: { provider: defaultProvider, modelId: defaultModelId } }
-      : {}),
-  });
-  if (initial.model) {
-    defaultModel = { provider: initial.model.provider, modelId: initial.model.id };
+  try {
+    const ref = defaultProvider && defaultModelId ? { provider: defaultProvider, modelId: defaultModelId } : undefined;
+    const safeDefault = ref ? resolveDesktopModelReference(identityConfig, ref, isConfirmedRpcModelDefault(agentDir, ref)) : undefined;
+    const initial = selectInitialModelScope(scope, { ...(safeDefault ? { defaultModel: safeDefault } : {}) });
+    if (initial.model) defaultModel = { provider: initial.model.provider, modelId: initial.model.id };
+  } catch {
+    warnings.push("Model provider identity is ambiguous. Select the built-in or custom model again.");
   }
 
   return withModelRuntimeError(

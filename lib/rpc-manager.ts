@@ -19,6 +19,9 @@ import {
 import { cacheSessionPath, getLatestModelChange, invalidateSessionListCache, resolveSessionPath } from "./session-reader";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
 import { persistExplicitStartupPreferences } from "./startup-preferences";
+import { createDesktopModelRuntime } from "./desktop-model-runtime";
+import { hasDesktopSessionIdentity, MODEL_IDENTITY_ENTRY, resolveDesktopModelReference } from "./desktop-provider-config";
+import { readModelsConfig } from "./models-config-store";
 import { notifySessionComplete } from "./web-push";
 import { hasActiveSessionLivenessProvider } from "./session-liveness";
 import type { SlashCommandInfo } from "@earendil-works/pi-coding-agent";
@@ -59,6 +62,9 @@ import {
   readSessionToolSelection,
   validateSessionToolSelection,
 } from "./session-tool-selection";
+
+import { confirmRpcModelDefault, isConfirmedRpcModelDefault } from "./model-default-identity";
+export { confirmRpcModelDefault, isConfirmedRpcModelDefault } from "./model-default-identity";
 
 // ============================================================================
 // Types
@@ -177,6 +183,7 @@ export interface RpcSessionStartOptions {
   toolNames?: string[];
   initialModel?: { provider: string; modelId: string };
   allowInitialModelFallback?: boolean;
+  modelIdentityVersion?: 1;
   thinkingLevel?: ThinkingLevel;
 }
 
@@ -833,7 +840,8 @@ export class AgentSessionWrapper {
       }
 
       case "set_model": {
-        const { provider, modelId } = command as { provider: string; modelId: string };
+        const incoming = command as { provider: string; modelId: string; modelIdentityVersion?: number };
+        const { provider, modelId } = resolveDesktopModelReference(readModelsConfig(), incoming, incoming.modelIdentityVersion === 1);
         const selections = this.managedSubagent || this.suppressCompletionNotifications ? {} : getDesktopModelSelections();
         // Normal desktop sessions must reload context-only overrides too, even
         // when this provider has no explicit desktop model list. Internal child
@@ -844,6 +852,7 @@ export class AgentSessionWrapper {
             throw new Error(`Model is hidden by desktop selection: ${provider}/${modelId}. Enable it in model settings first.`);
           }
         }
+        if (this.inner.modelRuntime.getError?.()) throw new Error(this.inner.modelRuntime.getError());
         let model = this.inner.modelRuntime.getModel(provider, modelId);
         if (!model) {
           await this.inner.modelRuntime.refresh({ allowNetwork: false });
@@ -851,6 +860,10 @@ export class AgentSessionWrapper {
         }
         if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
         await this.inner.setModel(model);
+        this.inner.sessionManager.appendCustomEntry(MODEL_IDENTITY_ENTRY, { provider, modelId });
+        this.inner.settingsManager.setDefaultModelAndProvider(provider, modelId);
+        await this.inner.settingsManager.flush();
+        await confirmRpcModelDefault(getAgentDir(), { provider, modelId });
         invalidateModelsCache();
         invalidateSessionListCache();
         return { id: model.id, provider: model.provider };
@@ -2364,9 +2377,11 @@ export async function startRpcSession(
       cwd: configCwd,
       agentDir,
       settingsManager,
+      modelRuntime: await createDesktopModelRuntime({ agentDir }),
       resourceLoaderOptions: filteredLoaderOptions,
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
     });
+    if (services.modelRuntime.getError()) throw new Error(services.modelRuntime.getError());
     // The SDK reloads this stable wrapper for RPC and extension-command reloads.
     // Re-resolve the original policy rather than replaying a frozen explicit list.
     services.resourceLoader = new FilteredResourceLoader(resourceLoaderOptions, {
@@ -2380,11 +2395,13 @@ export async function startRpcSession(
     );
     const scope = applyDesktopModelSelections(legacyScope, selections,
       Object.keys(selections).length ? await services.modelRuntime.getAvailable() : legacyScope.visible);
-    const effectiveInitialModel = initialModel && (
+    const identityConfig = readModelsConfig();
+    const requestedIdentity = initialModel ? resolveDesktopModelReference(identityConfig, initialModel, options.modelIdentityVersion === 1) : undefined;
+    const effectiveInitialModel = requestedIdentity && (
       !allowInitialModelFallback
-      || scope.visible.some((model) => model.provider === initialModel.provider && model.id === initialModel.modelId)
+      || scope.visible.some((model) => model.provider === requestedIdentity.provider && model.id === requestedIdentity.modelId)
     )
-      ? initialModel
+      ? requestedIdentity
       : undefined;
     const defaultProvider = services.settingsManager.getDefaultProvider();
     const defaultModelId = services.settingsManager.getDefaultModel();
@@ -2393,22 +2410,41 @@ export async function startRpcSession(
     if (!hasExistingMessages && !subagentResources && scope.visible.length === 0) {
       throw new Error("No enabled models are available. Enable a model in model settings and configure its credentials before starting a new session.");
     }
-    const savedModel = hasExistingMessages
+    const savedRef = hasExistingMessages
       ? getLatestModelChange(branch as unknown as SessionEntry[])
       : null;
+    if (hasExistingMessages && !effectiveInitialModel && !savedRef) {
+      throw new Error("This session has no confirmed model identity. Select the built-in or custom model again before continuing.");
+    }
+    const savedModel = effectiveInitialModel ?? (savedRef ? resolveDesktopModelReference(identityConfig, savedRef,
+      hasDesktopSessionIdentity(branch, savedRef)) : null);
+    const defaultRef = defaultProvider && defaultModelId ? { provider: defaultProvider, modelId: defaultModelId } : undefined;
+    const safeDefault = !effectiveInitialModel && !hasExistingMessages && defaultRef
+      ? resolveDesktopModelReference(identityConfig, defaultRef, isConfirmedRpcModelDefault(agentDir, defaultRef)) : undefined;
+    if (safeDefault?.provider.startsWith("desktop-custom-")) {
+      const model = services.modelRuntime.getModel(safeDefault.provider, safeDefault.modelId);
+      if (!model || !services.modelRuntime.hasConfiguredAuth(model.provider)) {
+        throw new Error("The custom default model is unavailable or has no independent credentials. Configure its credentials or select a model again.");
+      }
+    }
     const restoredModel = savedModel
       ? services.modelRuntime.getModel(savedModel.provider, savedModel.modelId)
       : undefined;
-    const initial = hasExistingMessages ? null : selectInitialModelScope(scope, {
+    if (savedModel && !restoredModel) {
+      throw new Error(`Saved model is no longer available: ${savedModel.provider}/${savedModel.modelId}. Select a model again.`);
+    }
+    if (restoredModel && !services.modelRuntime.hasConfiguredAuth(restoredModel.provider)) {
+      throw new Error(`Model credentials are not configured: ${restoredModel.provider}/${restoredModel.id}. Configure this provider's credentials or select another model.`);
+    }
+    if (!hasExistingMessages && !effectiveInitialModel && !safeDefault && Object.keys(identityConfig.desktopLegacyProviderAliases ?? {}).some(provider => {
+      try { resolveDesktopModelReference(identityConfig, { provider, modelId: "" }); return false; } catch { return true; }
+    })) throw new Error("Model provider identity is ambiguous. Select the built-in or custom model again.");
+    const initial = hasExistingMessages && !effectiveInitialModel ? null : selectInitialModelScope(scope, {
         ...(effectiveInitialModel ? { requestedModel: effectiveInitialModel } : {}),
-        ...(defaultProvider && defaultModelId
-          ? { defaultModel: { provider: defaultProvider, modelId: defaultModelId } }
-          : {}),
+        ...(safeDefault ? { defaultModel: safeDefault } : {}),
         ...(thinkingLevel ? { thinkingLevel } : {}),
       });
-    const startupModel = restoredModel && services.modelRuntime.hasConfiguredAuth(restoredModel.provider)
-      ? restoredModel
-      : initial?.model;
+    const startupModel = restoredModel ?? initial?.model;
     const { session: inner } = await createAgentSessionFromServices({
       // Resource discovery uses the saved configuration root, while tools and
       // the conversation remain bound to the actual working directory.
@@ -2475,6 +2511,12 @@ export async function startRpcSession(
       } : undefined,
       suppressCompletionNotifications: Boolean(subagentResources),
     });
+    if (inner.model && (!hasExistingMessages || effectiveInitialModel)) {
+      inner.sessionManager.appendCustomEntry(MODEL_IDENTITY_ENTRY, { provider: inner.model.provider, modelId: inner.model.id });
+    }
+    if (effectiveInitialModel && inner.model) {
+      await confirmRpcModelDefault(agentDir, { provider: inner.model.provider, modelId: inner.model.id });
+    }
     const realSessionId = inner.sessionId as string;
     registerRpcWrapper(wrapper);
 

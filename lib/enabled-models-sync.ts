@@ -1,13 +1,14 @@
 import { join } from "node:path";
 import {
   getAgentDir,
-  ModelRuntime,
+  type ModelRuntime,
   resolveModelScopeWithDiagnostics,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { getModelsConfigPath, readModelsConfig } from "./models-config-store";
 import { invalidateModelsCache } from "./models-cache";
+import { createDesktopModelRuntime } from "./desktop-model-runtime";
 import { getDesktopModelSelections, isRecord } from "./auth-model-settings";
 
 /**
@@ -205,7 +206,7 @@ export async function planEnabledModelsSync(
   const kept = patterns.filter((pattern) => !isRemovable(pattern));
   const added = new Set<string>();
   for (const model of availableModels) {
-    if (!defined.has(model.provider) || managed.has(model.provider)) continue;
+    if (!defined.get(model.provider)?.has(model.id) || managed.has(model.provider)) continue;
     const reference = `${model.provider}/${model.id}`;
     if (matched.has(reference) || kept.includes(reference)) continue;
     added.add(reference);
@@ -263,7 +264,7 @@ async function reconcileEnabledModels(
   // entire catalog (or prune its legacy references).
   const overrideOnlyProviderIds = isRecord(config.providers)
     ? Object.entries(config.providers).filter(([, provider]) => isRecord(provider)
-      && isRecord(provider.modelOverrides) && (!Array.isArray(provider.models) || provider.models.length === 0)).map(([id]) => id)
+      && isRecord(provider.modelOverrides) && !Array.isArray(provider.models)).map(([id]) => id)
     : [];
   const managedProviderIds = [...Object.keys(getDesktopModelSelections(config)), ...overrideOnlyProviderIds];
   if (Object.keys(definedModels).length === 0) {
@@ -287,7 +288,8 @@ async function reconcileEnabledModels(
     return skipped("enabledModels is empty, so every available model is visible");
   }
 
-  const modelRuntime = await ModelRuntime.create({
+  const modelRuntime = await createDesktopModelRuntime({
+    agentDir,
     authPath: join(agentDir, "auth.json"),
     modelsPath,
     signal: AbortSignal.timeout(MODEL_AVAILABILITY_TIMEOUT_MS),

@@ -86,7 +86,9 @@ function editableProfile(profile: SubagentProfile): EditableProfile {
     loadExtensions: profile.loadExtensions,
     promptMode: profile.promptMode,
     ...(profile.model ? { model: profile.model } : {}),
+    modelIdentityVersion: profile.modelIdentityVersion,
     fallbackModel: profile.fallbackModel ?? "",
+    fallbackModelIdentityVersion: profile.fallbackModelIdentityVersion,
     ...(profile.thinking ? { thinking: profile.thinking } : {}),
     ...(profile.maxTurns !== undefined ? { maxTurns: profile.maxTurns } : {}),
     extensionTools: profile.extensionTools ? [...profile.extensionTools] : undefined,
@@ -98,6 +100,11 @@ function editableProfile(profile: SubagentProfile): EditableProfile {
     runInBackground: profile.runInBackground,
     enabled: profile.enabled,
   };
+}
+
+function withProfileModelSelection(profile: EditableProfile, field: "model" | "fallbackModel", spec?: string): EditableProfile {
+  const versionField = field === "model" ? "modelIdentityVersion" : "fallbackModelIdentityVersion";
+  return { ...profile, [field]: spec ?? (field === "model" ? undefined : ""), [versionField]: spec ? 1 : undefined };
 }
 
 function modelSelectorValue(spec?: string): { provider: string; modelId: string } | null {
@@ -207,6 +214,7 @@ export function AgentsConfig({
   );
   const modelSelectorOptions = useMemo(() => modelOptions.map((model) => ({
     provider: model.provider,
+    providerLabel: model.providerLabel,
     modelId: model.id,
     name: model.name,
   })), [modelOptions]);
@@ -617,8 +625,9 @@ export function AgentsConfig({
                         <ModelSelector
                           options={modelSelectorOptions}
                           value={selectedModel}
-                          onChange={(provider, modelId) => update("model", `${provider}/${modelId}`)}
-                          onClear={() => update("model", undefined)}
+                          isAutoSelection={draft.modelIdentityVersion !== 1}
+                          onChange={(provider, modelId) => setDraft((current) => withProfileModelSelection(current, "model", `${provider}/${modelId}`))}
+                          onClear={() => setDraft((current) => withProfileModelSelection(current, "model"))}
                           emptyLabel={modelsLoading ? t("agents.modelsLoading") : t("agents.inherit")}
                           selectedLabel={draft.model && !selectedModelAvailable ? t("agents.modelUnavailable", { model: formatModelSpecLabel(draft.model) }) : undefined}
                           disabled={disabled || modelsLoading || (modelOptions.length === 0 && !draft.model)}
@@ -634,8 +643,9 @@ export function AgentsConfig({
                         <ModelSelector
                           options={modelSelectorOptions}
                           value={selectedFallbackModel}
-                          onChange={(provider, modelId) => update("fallbackModel", `${provider}/${modelId}`)}
-                          onClear={() => update("fallbackModel", "")}
+                          isAutoSelection={draft.fallbackModelIdentityVersion !== 1}
+                          onChange={(provider, modelId) => setDraft((current) => withProfileModelSelection(current, "fallbackModel", `${provider}/${modelId}`))}
+                          onClear={() => setDraft((current) => withProfileModelSelection(current, "fallbackModel"))}
                           emptyLabel={modelsLoading ? t("agents.modelsLoading") : t("agents.noFallback")}
                           selectedLabel={draft.fallbackModel && !fallbackModelAvailable ? t("agents.modelUnavailable", { model: formatModelSpecLabel(draft.fallbackModel) }) : undefined}
                           disabled={disabled || modelsLoading || (modelOptions.length === 0 && !draft.fallbackModel)}

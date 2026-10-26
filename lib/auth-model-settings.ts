@@ -59,9 +59,10 @@ export async function resolveCatalogPatterns(patterns: readonly string[], catalo
 }
 
 /**
- * Rewrite only patterns touching edited providers. A shared glob is replaced by
- * exact matches for its OTHER providers, with its thinking pin intact. Unmatched
- * unrelated patterns survive; explicit selections are never pruned by availability.
+ * Preserve rules qualified by an unedited provider. The SDK also matches bare
+ * model IDs, so a rule like anthropic/* can match routed models on other providers.
+ * Only unqualified shared globs are materialized for their OTHER providers.
+ * Explicit selections are never pruned by availability.
  */
 export async function planAuthModelEnabledPatterns(
   patterns: readonly string[],
@@ -71,6 +72,10 @@ export async function planAuthModelEnabledPatterns(
 ): Promise<string[]> {
   const edited = new Set(Object.keys(selections));
   if (edited.size === 0) return [...patterns];
+  const editedQualifiers = new Set([...edited].map((provider) => provider.toLowerCase()));
+  const knownQualifiers = new Set([
+    ...catalog.map((model) => model.provider), ...Object.keys(existingSelections), ...edited,
+  ].map((provider) => provider.toLowerCase()));
   const result: string[] = [];
   const pins = new Map<string, string>();
   // Resolve the original list together: SDK uses the FIRST matching pattern's
@@ -92,12 +97,17 @@ export async function planAuthModelEnabledPatterns(
     }
   } else {
     for (const pattern of patterns) {
+      const normalized = pattern.trim();
+      const slash = normalized.indexOf("/");
+      const qualifier = slash >= 0 ? normalized.slice(0, slash).toLowerCase() : undefined;
+      if (qualifier !== undefined && knownQualifiers.has(qualifier) && !editedQualifiers.has(qualifier)) {
+        result.push(pattern);
+        continue;
+      }
       const { scopedModels } = await resolveCatalogPatterns([pattern], catalog);
       // Also remove a dead exact provider reference instead of keeping a future
       // wildcard that could re-enable models the user has explicitly hidden.
-      const slash = pattern.indexOf("/");
-      const qualifier = slash >= 0 ? pattern.slice(0, slash) : undefined;
-      const touches = (qualifier !== undefined && edited.has(qualifier)) || scopedModels.some(({ model }) => edited.has(model.provider));
+      const touches = (qualifier !== undefined && editedQualifiers.has(qualifier)) || scopedModels.some(({ model }) => edited.has(model.provider));
       if (!touches) result.push(pattern);
       else result.push(...scopedModels.filter(({ model }) => !edited.has(model.provider)).map(materialize));
     }

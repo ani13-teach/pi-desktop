@@ -20,6 +20,7 @@
 /** One pickable model. Structurally the same as `ModelSelectorOption`. */
 export interface ModelOption {
   provider: string;
+  providerLabel?: string;
   modelId: string;
   name: string;
 }
@@ -48,7 +49,11 @@ function modelsConfigOptions(modelsConfig: unknown): ModelOption[] {
     if (!isRecord(provider) || !Array.isArray(provider.models)) continue;
     for (const model of provider.models) {
       const option = isRecord(model) ? optionFrom(providerId, model.id, model.name) : null;
-      if (option) options.push(option);
+      if (option) {
+        const names = isRecord(modelsConfig) && isRecord(modelsConfig.desktopProviderNames) ? modelsConfig.desktopProviderNames : {};
+        if (typeof names[providerId] === "string") option.providerLabel = `${names[providerId]} · Custom`;
+        options.push(option);
+      }
     }
   }
   return options;
@@ -62,7 +67,10 @@ function registryOptions(modelsResponse: unknown): ModelOption[] {
   const options: ModelOption[] = [];
   for (const model of list) {
     const option = isRecord(model) ? optionFrom(text(model.provider), model.id, model.name) : null;
-    if (option) options.push(option);
+    if (option) {
+      if (isRecord(model) && typeof model.providerLabel === "string") option.providerLabel = model.providerLabel;
+      options.push(option);
+    }
   }
   return options;
 }
@@ -91,12 +99,12 @@ export function collectModelOptions(modelsConfig: unknown, modelsResponse: unkno
  * `null` means "nothing is chosen here", which is the state an empty field has.
  */
 export function splitModelSpec(spec: string): { provider: string; modelId: string } | null {
-  const trimmed = spec.trim();
+  const trimmed = spec.trim().replace(/^desktop-v1:/, "");
   const slash = trimmed.indexOf("/");
   if (slash <= 0 || slash >= trimmed.length - 1) return null;
   return { provider: trimmed.slice(0, slash), modelId: trimmed.slice(slash + 1) };
 }
 
-export function modelSpecOf(provider: string, modelId: string): string {
-  return `${provider}/${modelId}`;
+export function modelSpecOf(provider: string, modelId: string, identityVersion?: 1): string {
+  return `${identityVersion === 1 ? "desktop-v1:" : ""}${provider}/${modelId}`;
 }

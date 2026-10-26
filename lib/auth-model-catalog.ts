@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AuthModelCatalog } from "./auth-model-types";
 import { getDesktopModelSelections, isDesktopModelEnabled, isRecord, resolveCatalogPatterns } from "./auth-model-settings";
 import { getModelsConfigPath, normalizeModelsConfigCosts, readModelsConfig } from "./models-config-store";
+
+import { createDesktopModelRuntime } from "./desktop-model-runtime";
 
 const TIMEOUT_MS = 15_000;
 
@@ -31,7 +31,8 @@ export async function loadAuthModelRuntime(modelsPath = getModelsConfigPath(), a
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   let runtime: ModelRuntime;
   try {
-    runtime = await withAuthModelTimeout(() => ModelRuntime.create({
+    runtime = await withAuthModelTimeout(() => createDesktopModelRuntime({
+      agentDir,
       modelsPath,
       authPath: join(agentDir, "auth.json"),
       allowModelNetwork: false,
@@ -42,6 +43,9 @@ export async function loadAuthModelRuntime(modelsPath = getModelsConfigPath(), a
     if (signal.aborted || (error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name))) {
       throw new AuthModelConfigError("Model catalog timed out; no model request was made", 504);
     }
+    if (error instanceof Error && error.message === "Model configuration could not be loaded; check models.json") {
+      throw new AuthModelConfigError(error.message, 422);
+    }
     throw error;
   }
   // SDK returns a usable builtin fallback plus getError() on invalid config.
@@ -51,10 +55,7 @@ export async function loadAuthModelRuntime(modelsPath = getModelsConfigPath(), a
 }
 
 /** Validate candidate through the real SDK without writing the user's models.json. */
-export async function loadCandidateAuthModelRuntime(config: Record<string, unknown>) {
-  const dir = mkdtempSync(join(tmpdir(), "pi-auth-model-config-"));
-  try {
-    const path = join(dir, "models.json");
+export async function loadCandidateAuthModelRuntime(config: Record<string, unknown>, agentDir = getAgentDir()) {
     const normalized = normalizeModelsConfigCosts(config);
     // Match the existing store's blank-draft-row cleanup before SDK validation,
     // so the legacy settings form can still save while it has an empty new row.
@@ -65,11 +66,10 @@ export async function loadCandidateAuthModelRuntime(config: Record<string, unkno
         }
       }
     }
-    writeFileSync(path, JSON.stringify(normalized), { mode: 0o600 });
-    return await loadAuthModelRuntime(path);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+    const runtime = await withAuthModelTimeout(() => createDesktopModelRuntime({ config: normalized, agentDir,
+      allowModelNetwork: false, refreshOnCreate: false, signal: AbortSignal.timeout(TIMEOUT_MS) }));
+    if (runtime.getError()) throw new AuthModelConfigError("Model configuration could not be loaded; check models.json", 422);
+    return runtime;
 }
 
 export function loadGlobalModelSettings() {

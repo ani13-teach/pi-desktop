@@ -117,8 +117,8 @@ test("fallback model picker is beside the primary, uses scoped options and expli
   const fallback = fields.slice(fields.indexOf('<Field label={t("agents.fallbackModel")}'));
   assert.match(fallback, /options=\{modelSelectorOptions\}/);
   assert.match(fallback, /value=\{selectedFallbackModel\}/);
-  assert.match(fallback, /onChange=\{\(provider, modelId\) => update\("fallbackModel", `\$\{provider\}\/\$\{modelId\}`\)\}/);
-  assert.match(fallback, /onClear=\{\(\) => update\("fallbackModel", ""\)\}/);
+  assert.match(fallback, /onChange=\{\(provider, modelId\) => setDraft\(\(current\) => withProfileModelSelection\(current, "fallbackModel", `\$\{provider\}\/\$\{modelId\}`\)\)\}/);
+  assert.match(fallback, /onClear=\{\(\) => setDraft\(\(current\) => withProfileModelSelection\(current, "fallbackModel"\)\)\}/);
   assert.match(fallback, /disabled=\{disabled \|\| modelsLoading/);
   assert.match(fallback, /!fallbackModelAvailable.*agents\.modelUnavailable/);
   assert.match(source, /className="agents-field-grid"/);
@@ -137,6 +137,41 @@ test("editor serialization preserves configured fallback and includes an explici
   assert.deepEqual(modelSelectorValue(profile.fallbackModel), { provider: "backup", modelId: "models/id" });
   assert.deepEqual(modelSelectorValue("short-id"), { provider: "", modelId: "short-id" });
   assert.equal(modelSelectorValue(""), null);
+});
+
+test("only explicit picker changes confirm the independent model identity fields", async () => {
+  const { transform } = await import("esbuild");
+  const helpers = source.slice(source.indexOf("function editableProfile("), source.indexOf("function profileKey("));
+  const { code } = await transform(`${helpers}\nexport { editableProfile, withProfileModelSelection };`, { loader: "tsx", format: "esm" });
+  const { editableProfile, withProfileModelSelection } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+  const old = { name: "test", tools: [], model: "openrouter/shared", fallbackModel: "openrouter/shared" };
+  const draft = editableProfile(old);
+  assert.equal(draft.modelIdentityVersion, undefined);
+  assert.equal(draft.fallbackModelIdentityVersion, undefined);
+  // The shared selector normally skips an already-active string; unconfirmed
+  // identities must still dispatch that same-string click as a fresh choice.
+  assert.match(source, /value=\{selectedModel\}\s*isAutoSelection=\{draft\.modelIdentityVersion !== 1\}/);
+  assert.match(source, /value=\{selectedFallbackModel\}\s*isAutoSelection=\{draft\.fallbackModelIdentityVersion !== 1\}/);
+  const { code: chooseCode } = await transform(modelSelectorSource.slice(modelSelectorSource.indexOf("  const choose ="), modelSelectorSource.indexOf("\n\n  return (", modelSelectorSource.indexOf("  const choose ="))), { loader: "tsx" });
+  const choose = new Function("value", "isAutoSelection", "onChange", "setOpen", "setFilter", `${chooseCode}; return choose;`);
+  let selected = 0;
+  choose({ provider: "openrouter", modelId: "shared" }, draft.modelIdentityVersion !== 1, () => selected++, () => {}, () => {})({ provider: "openrouter", modelId: "shared" });
+  assert.equal(selected, 1);
+  const main = withProfileModelSelection(draft, "model", old.model);
+  assert.equal(main.modelIdentityVersion, 1);
+  assert.equal(main.fallbackModelIdentityVersion, undefined);
+  const both = withProfileModelSelection(main, "fallbackModel", old.fallbackModel);
+  assert.equal(both.fallbackModelIdentityVersion, 1);
+  assert.equal(editableProfile(both).modelIdentityVersion, 1);
+  assert.equal(editableProfile(both).fallbackModelIdentityVersion, 1);
+  const clearMain = withProfileModelSelection(both, "model");
+  assert.equal(clearMain.model, undefined);
+  assert.equal(clearMain.modelIdentityVersion, undefined);
+  assert.equal(clearMain.fallbackModelIdentityVersion, 1);
+  const clearFallback = withProfileModelSelection(both, "fallbackModel");
+  assert.equal(clearFallback.fallbackModel, "");
+  assert.equal(clearFallback.fallbackModelIdentityVersion, undefined);
+  assert.match(source, /withProfileModelSelection\(current, "model", `\$\{provider\}\/\$\{modelId\}`\)/);
 });
 
 test("fallback picker labels exist in all three locales", async () => {

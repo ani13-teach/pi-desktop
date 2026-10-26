@@ -16,6 +16,7 @@ import type {
 import { isBlockingExtensionUiRequest } from "@/lib/browser-notifications";
 import { normalizeToolCalls } from "@/lib/normalize";
 import { isPromptRejectedError, runWithAgentReadinessDeadline, sendAgentCommand } from "@/lib/agent-client";
+import { GRILL_TASK_STATUS_KEY, parseGrillTaskStatus, type GrillTaskStatus } from "@/lib/grill-ui";
 import { clearDraft, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { getPresetFromToolNames, getToolNamesForPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
@@ -256,6 +257,7 @@ type SelectedModel = { provider: string; modelId: string };
 type ModelEntry = { id: string; name: string; provider: string; providerLabel?: string };
 type ModelsResponse = {
   models: Record<string, string>;
+  providerNames?: Record<string, string>;
   modelList?: ModelEntry[];
   defaultModel?: SelectedModel | null;
   thinkingLevels?: Record<string, string[]>;
@@ -291,6 +293,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [bashRunning, setBashRunning] = useState(false);
   const [pendingBash, setPendingBash] = useState<{ command: string; excludeFromContext: boolean } | null>(null);
   const [modelNames, setModelNames] = useState<Record<string, string>>({});
+  const [providerNames, setProviderNames] = useState<Record<string, string>>({});
   const [modelList, setModelList] = useState<ModelEntry[]>([]);
   const [modelError, setModelError] = useState<string | null>(null);
   const [modelScopeWarnings, setModelScopeWarnings] = useState<string[]>([]);
@@ -319,6 +322,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [extensionDialog, setExtensionDialog] = useState<ExtensionUiDialogRequest | null>(null);
   const [extensionCustomUi, setExtensionCustomUi] = useState<ExtensionUiCustomRequest | null>(null);
   const [extensionStatuses, setExtensionStatuses] = useState<ExtensionStatusItem[]>([]);
+  const grillTask = useMemo(() => parseGrillTaskStatus(extensionStatuses.find(item => item.key === GRILL_TASK_STATUS_KEY)?.text), [extensionStatuses]);
+  const visibleExtensionStatuses = useMemo(() => extensionStatuses.some(item => item.key === GRILL_TASK_STATUS_KEY)
+    ? extensionStatuses.filter(item => item.key !== GRILL_TASK_STATUS_KEY) : extensionStatuses, [extensionStatuses]);
+  const grillTaskActionRef = useRef<string | null>(null);
   const [extensionWidgets, setExtensionWidgets] = useState<ExtensionWidgetItem[]>([]);
   const [todoUpdatedInThisView, setTodoUpdatedInThisView] = useState(false);
   const extensionStatusRevisionRef = useRef(0);
@@ -939,16 +946,33 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     response: { value: string } | { confirmed: boolean } | { cancelled: true },
   ) => {
     const sid = sessionIdRef.current;
-    setExtensionDialog((current) => current?.id === request.id ? null : current);
-    if (!sid) return;
+    if (!sid) return false;
     try {
-      await sendAgentCommand(sid, {
+      const result = await sendAgentCommand<{ accepted: boolean } | null>(sid, {
         type: "extension_ui_response",
         id: request.id,
         ...response,
       });
-    } catch (e) {
-      console.error("Failed to send extension UI response:", e);
+      if (result?.accepted === false) return false;
+      if (sessionIdRef.current === sid) setExtensionDialog((current) => current?.id === request.id ? null : current);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const handleGrillTaskAction = useCallback(async (task: GrillTaskStatus, action: "resume" | "cancel") => {
+    const sid = sessionIdRef.current;
+    if (!sid || agentRunningRef.current || bashRunningRef.current || grillTaskActionRef.current) throw new Error("Task is busy");
+    const token = JSON.stringify([sid, task.sessionId, task.revision, action]);
+    grillTaskActionRef.current = token;
+    try {
+      const result = await sendAgentCommand<{ accepted: boolean }>(sid, {
+        type: "grill_task_action", action, taskId: task.sessionId, revision: task.revision,
+      });
+      if (!result?.accepted) throw new Error("Task has changed");
+    } finally {
+      if (grillTaskActionRef.current === token) grillTaskActionRef.current = null;
     }
   }, []);
 
@@ -1854,6 +1878,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setModelThinkingLevelMaps(d.thinkingLevelMaps ?? {});
     const nextModelList = d.modelList ?? [];
     setModelList(nextModelList);
+    setProviderNames({
+      ...Object.fromEntries(nextModelList.map((m) => [m.provider, m.providerLabel ?? m.provider])),
+      ...d.providerNames,
+    });
     const displayDefaultModel = d.defaultModel
       ? nextModelList.find((m) => m.id === d.defaultModel?.modelId && m.provider === d.defaultModel?.provider)
       : undefined;
@@ -2321,11 +2349,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   return {
     // State
     data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, streamState,
-    agentRunning, modelNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
+    agentRunning, modelNames, providerNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
     retryInfo, contextUsage, systemPrompt, forkingEntryId,
     isCompacting, compactError, compactResult, currentModel, displayModel, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
-    notices: noticeState.visible, extensionDialog, extensionCustomUi, extensionStatuses, extensionWidgets, todoUpdatedInThisView, respondToExtensionUi, sendExtensionCustomInput,
+    notices: noticeState.visible, extensionDialog, extensionCustomUi, extensionStatuses: visibleExtensionStatuses, extensionWidgets, todoUpdatedInThisView, respondToExtensionUi, sendExtensionCustomInput,
+    grillTask, handleGrillTaskAction,
     isAutoModelSelection: isNew && newSessionModel === null,
     agentPhase,
     isNew,

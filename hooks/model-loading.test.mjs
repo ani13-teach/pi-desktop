@@ -41,7 +41,7 @@ function setup(fetchImpl) {
     MODELS_RETRY_DELAYS_MS: script(schedule.initializer.getText(source)).runInNewContext(),
     delay: async (ms) => { delays.push(ms); },
   };
-  for (const name of ["ModelError", "ModelNames", "ModelScopeWarnings", "ModelThinkingLevels", "ModelThinkingLevelMaps", "ModelList", "NewSessionDefaultModel", "ThinkingLevel"]) {
+  for (const name of ["ModelError", "ModelNames", "ProviderNames", "ModelScopeWarnings", "ModelThinkingLevels", "ModelThinkingLevelMaps", "ModelList", "NewSessionDefaultModel", "ThinkingLevel"]) {
     context[`set${name}`] = (value) => writes.push([name, value]);
   }
   context.loadModels = loadScript.runInNewContext(context);
@@ -78,6 +78,25 @@ test("model-load failures stay visible through bounded retries and clear on reco
   assert.ok(recovered.writes.some(([name, value]) => name === "ModelList" && value[0].id === "test"));
   assert.ok(recovered.writes.some(([name, value]) => name === "NewSessionDefaultModel" && value.modelId === "test"));
   assert.ok(recovered.writes.some(([name, value]) => name === "ThinkingLevel" && value === "high"));
+});
+
+test("model loads retain channel names outside the selectable model list", async () => {
+  const state = setup(async () => Response.json({
+    models: {},
+    modelList: [{ provider: "custom", id: "test", name: "Test", providerLabel: "当前渠道" }],
+    providerNames: { custom: "重命名渠道", "hidden-channel": "历史渠道" },
+  }));
+  await state.run();
+  const names = state.writes.find(([name]) => name === "ProviderNames")?.[1];
+  assert.equal(names?.custom, "重命名渠道");
+  assert.equal(names?.["hidden-channel"], "历史渠道");
+
+  const legacy = setup(async () => Response.json({
+    models: {},
+    modelList: [{ provider: "custom", id: "test", name: "Test", providerLabel: "当前渠道" }],
+  }));
+  await legacy.run();
+  assert.equal(legacy.writes.find(([name]) => name === "ProviderNames")?.[1]?.custom, "当前渠道");
 });
 
 test("cancelling model loads prevents state writes and further retries", async () => {

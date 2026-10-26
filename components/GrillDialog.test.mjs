@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,9 +13,13 @@ const fixture = `
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {GrillDialog} from './components/GrillDialog';
+import {GrillTaskBar} from './components/GrillTaskBar';
 import {I18nProvider} from './hooks/useI18n';
+localStorage.setItem('pi-locale','zh-CN');
 const root=createRoot(document.getElementById('root'));
-window.results=[];window.renderErrors=[];
+window.results=[];window.renderErrors=[];window.respondMode='ok';window.pending=[];
+const onRespond=(request,response)=>{window.results.push({id:request.id,...response});if(window.respondMode==='throw')throw Error('fixture');if(window.respondMode==='false')return Promise.resolve(false);if(window.respondMode==='reject')return Promise.reject(Error('fixture'));if(window.respondMode==='defer')return new Promise(resolve=>window.pending.push(resolve));};
+window.showTask=(overrides={})=>{const task={kind:'pi-grill-me/task',version:1,sessionId:'s',revision:'1',status:'paused',title:'整理本地工作流程',...overrides.task};root.render(<I18nProvider><GrillTaskBar task={task} busy={overrides.busy} onAction={async action=>{window.results.push({action});if(window.respondMode==='reject')throw Error('fixture');if(window.respondMode==='defer')await new Promise(resolve=>window.pending.push(resolve));}}/></I18nProvider>);};
 window.addEventListener('error', e=>window.renderErrors.push(e.message));
 window.addEventListener('unhandledrejection', e=>window.renderErrors.push(String(e.reason)));
 const actions=[{kind:'answer',option:'只在我电脑上用'},{kind:'answer',option:'同事也要用'},{kind:'custom',option:'我来补充'},{kind:'edit',option:'返回上一项',targetId:'q0'},{kind:'pause',option:'暂停'}];
@@ -23,7 +27,7 @@ window.show=(overrides={})=>{
  const metadata={kind:'pi-grill-me',version:1,sessionId:'s',revision:'1',screen:'question',stages:[{id:'scope',title:'使用方式',status:'active'},{id:'flow',title:'整理流程',status:'pending'},{id:'review',title:'确认',status:'pending'}],stageId:'scope',questionId:'q1',body:'只在自己电脑上用，还是和同事一起用？\\n推荐：只在本地使用。',actions,...overrides.grill};
  const request={type:'extension_ui_request',method:'select',id:overrides.id||'q1',title:'先定使用方式',options:metadata.actions.map(a=>a.option),...overrides,grill:metadata};
  window.current=request;
- root.render(<I18nProvider><GrillDialog request={request} grill={metadata} onRespond={(request,response)=>window.results.push({id:request.id,...response})}/></I18nProvider>);
+ root.render(<I18nProvider><GrillDialog request={request} grill={metadata} draftScope={overrides.draftScope||'chat-a'} onRespond={onRespond}/></I18nProvider>);
 };window.unmount=()=>root.render(null);window.show();
 `;
 
@@ -103,22 +107,137 @@ async function checks() {
 
 async function narrowChecks() {
   window.results.length=0;
-  window.show({id:'narrow',grill:{stages:Array.from({length:12},(_,i)=>({id:String(i),title:'动态阶段标题'+i,status:i===2?'active':'pending'})),body:'上下文'.repeat(900),actions:[{kind:'answer',option:'长选项'.repeat(40)},{kind:'pause',option:'暂停'},{kind:'edit',option:'返回上一项',targetId:'q0'}]}});
+  window.show({id:'narrow',grill:{interaction:'inline-v1',stages:Array.from({length:12},(_,i)=>({id:String(i),title:'动态阶段标题'+i,status:i===2?'active':'pending'})),body:'上下文'.repeat(900),actions:[{kind:'answer',option:'长选项'.repeat(40)},{kind:'pause',option:'暂停'},{kind:'edit',option:'返回上一项',targetId:'q0'}]}});
   await new Promise(r=>setTimeout(r,100));
   const dialog=document.querySelector('[role=dialog]'),footer=document.querySelector('[data-grill-footer]'),scroll=document.querySelector('[data-grill-scroll]');
+  if(innerWidth!==320)throw Error('Narrow viewport must be exactly 320px, got '+innerWidth);
   if(document.documentElement.scrollWidth>innerWidth||dialog.scrollWidth>dialog.clientWidth+1)throw Error('Narrow horizontal overflow');
   const rect=footer.getBoundingClientRect();if(rect.bottom>innerHeight||rect.top<0)throw Error('Narrow footer invisible');
   if(scroll.scrollHeight<=scroll.clientHeight)throw Error('Narrow content not scrollable');
   return {width:innerWidth,height:innerHeight,stages:document.querySelectorAll('[data-grill-stage]').length};
 }
 
+async function inlineChecks() {
+  const results=[];
+  const assert=(ok,message)=>{if(!ok)throw Error(message);};
+  const tick=()=>new Promise(r=>setTimeout(r,50));
+  const q=s=>document.querySelector(s);
+  const all=s=>Array.from(document.querySelectorAll(s));
+  const key=(target,value,extra={})=>target.dispatchEvent(new KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true,...extra}));
+  const input=async text=>{const el=q('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,text);el.dispatchEvent(new Event('input',{bubbles:true}));await tick();};
+  const fresh=async(id,extra={})=>{window.results.length=0;window.respondMode='ok';window.show({id,...extra,grill:{interaction:'inline-v1',questionId:id,...extra.grill}});await tick();};
+  const decoded=()=>JSON.parse(window.results.at(-1).value.slice('pi-grill-response:'.length));
+  await fresh('text');
+  assert(q('textarea')&&q('label').textContent==='或者，写下你的想法','Persistent inline field');
+  await input('只需要管理本地文件');
+  const enter=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});q('textarea').dispatchEvent(enter);
+  assert(!enter.defaultPrevented,'Textarea Enter allows newline');
+  q('[data-grill-submit-answer]').click();await tick();
+  assert(decoded().intent==='answer'&&decoded().text==='只需要管理本地文件'&&!decoded().option,'Pure text answer');
+  await fresh('inline-raw');q('[role=radio]').click();await tick();q('[data-grill-submit-answer]').click();await tick();
+  assert(window.results[0].value==='只在我电脑上用','Inline option without extra text remains the exact option');
+  await fresh('combined',{grill:{actions:[{kind:'answer',option:'machine-value',label:'本地优先（推荐）'},{kind:'pause',option:'暂停'}]}});
+  assert(q('[role=radio]').textContent.includes('本地优先（推荐）')&&!q('[role=radio]').textContent.includes('machine-value'),'Display label, recommendation visible');
+  q('[role=radio]').click();await tick();await input('同时保留导出能力');
+  assert(!window.results.length,'Selection plus text still needs explicit click');
+  q('[data-grill-submit-answer]').click();await tick();
+  assert(decoded().option==='machine-value'&&decoded().text==='同时保留导出能力','Original option plus free text');
+  await fresh('limit');q('[role=radio]').click();await tick();await input('字'.repeat(4000));
+  assert(q('[data-grill-submit-answer]').disabled&&q('[role=alert]'),'Combined limit, not only textarea limit');
+  q('[data-grill-submit-answer]').click();assert(!window.results.length,'Over-limit blocked');
+  await input('补充');
+  const overlay=q('[data-grill-overlay]');overlay.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+  key(q('textarea'),'Escape',{isComposing:true});q('[data-grill-submit-answer]').click();await tick();
+  assert(!window.results.length&&q('[role=dialog]'),'Inline IME neither submits nor collapses');
+  overlay.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+  const buttons=all('button:not(:disabled)');buttons.at(-1).focus();key(buttons.at(-1),'Tab');
+  assert(document.activeElement===buttons[0],'Tab loops with textarea present');
+  q('textarea').focus();key(q('textarea'),'Tab');assert(!window.results.length,'Textarea participates in focus order');
+  key(q('textarea'),'Escape');await tick();assert(!q('[role=dialog]')&&!window.results.length,'Inline Escape only collapses');
+  q('[aria-expanded=false]').click();await tick();assert(q('textarea').value==='补充','Collapse preserves text');
+  results.push('pure text / option+text / labels / 4000 combined limit / inline IME / textarea Enter / focus trap / Escape collapse');
+
+  const sections=[{title:'使用范围',body:'完整范围\n不省略末尾'},{title:'验收方案',body:'<script>不可执行</script>\n完整验收'}];
+  await fresh('review',{grill:{screen:'final-review',heading:'很长的终审标题不应重复',sections,body:sections.map(s=>s.title+'：\n'+s.body).join('\n\n'),actions:[{kind:'confirm',option:'原始最终批准'},{kind:'pause',option:'暂停'}]}});
+  assert(q('h2').textContent==='确认方案'&&q('[data-grill-action=confirm]').textContent==='确认并继续','Short final title and explicit confirmation');
+  assert(all('[data-grill-body] section').length===2&&q('[data-grill-body]').textContent.includes('完整验收')&&!q('[data-grill-body] script'),'Complete safe grouped content');
+  assert(q('label').textContent==='需要调整？直接补充','Persistent review feedback');
+  await input('请调整验收条件');
+  assert(!q('[data-grill-action=confirm]')&&q('[data-grill-submit-feedback]'),'Feedback cannot be ignored by approval');
+  key(q('textarea'),'Enter');assert(!window.results.length,'Feedback is not Enter-submit');
+  q('[data-grill-submit-feedback]').click();await tick();assert(decoded().intent==='feedback'&&decoded().text==='请调整验收条件','Feedback intent, never approval');
+  results.push('grouped complete safe body; final title; review feedback replaces approval');
+
+  const shared={draftScope:'chat-a',grill:{questionId:'draft-question',body:'草稿对应同一题目'}};
+  await fresh('draft-first',shared);q('[role=radio]').click();await tick();await input('暂停后应恢复的草稿');
+  q('[data-grill-action=pause]').click();await tick();assert(decoded().intent==='pause','Pause is structured intent');
+  window.unmount();await tick();
+  await fresh('draft-scope-b',{...shared,draftScope:'chat-b',grill:{...shared.grill,revision:'2'}});
+  assert(q('textarea').value===''&&!q('[role=radio][aria-checked=true]'),'Real chat scope isolates drafts');
+  await fresh('draft-resume',{...shared,grill:{...shared.grill,revision:'3'}});
+  assert(q('textarea').value==='暂停后应恢复的草稿'&&q('[role=radio][aria-checked=true]'),'Unmount and revision restore exact draft');
+  await fresh('draft-changed',{...shared,grill:{...shared.grill,body:'题目已经改变'}});
+  assert(q('textarea').value===''&&!q('[role=radio][aria-checked=true]'),'Changed content cannot reuse old draft');
+  await fresh('draft-resume-again',{...shared,grill:{...shared.grill,revision:'4'}});
+  q('[data-grill-submit-answer]').click();await tick();
+  await fresh('draft-after-success',{...shared,grill:{...shared.grill,revision:'5'}});
+  assert(q('textarea').value==='','Successful explicit submit clears draft');
+  results.push('pause/unmount/revision restore; chat scope and content isolation; success-only clearing');
+
+  for(const mode of ['false','throw','reject']) {
+    await fresh('failure-'+mode);await input('失败后仍可重试');window.respondMode=mode;
+    q('[data-grill-submit-answer]').click();await tick();
+    assert(q('[role=alert]')&&q('textarea').value==='失败后仍可重试'&&!q('[data-grill-submit-answer]').disabled,'Failed response restores retry: '+mode);
+    window.respondMode='ok';q('[data-grill-submit-answer]').click();await tick();assert(window.results.length===2,'Retry works: '+mode);
+  }
+  await fresh('late-old');await input('旧题');window.respondMode='defer';q('[data-grill-submit-answer]').click();q('[data-grill-submit-answer]').click();await tick();assert(window.results.length===1,'Async duplicate prevented');
+  await fresh('late-new');await input('新题草稿');window.pending.shift()(true);await tick();
+  window.unmount();await tick();await fresh('late-new-request',{grill:{questionId:'late-new'}});
+  assert(q('textarea').value==='新题草稿','Late old completion cannot clear new question');
+  await fresh('same-content-old',{grill:{questionId:'same-content'}});await input('同题旧草稿');window.respondMode='defer';q('[data-grill-submit-answer]').click();await tick();
+  await fresh('same-content-new',{grill:{questionId:'same-content',revision:'2'}});await input('同题更新草稿');window.pending.shift()(true);await tick();
+  window.unmount();await tick();await fresh('same-content-check',{grill:{questionId:'same-content',revision:'3'}});
+  assert(q('textarea').value==='同题更新草稿','Late completion compare-and-delete protects newer edit');
+  await fresh('same-unedited-old',{grill:{questionId:'same-unedited'}});await input('新修订恢复的草稿');window.respondMode='defer';q('[data-grill-submit-answer]').click();await tick();
+  await fresh('same-unedited-new',{grill:{questionId:'same-unedited',revision:'2'}});window.pending.shift()(true);await tick();window.unmount();await tick();
+  await fresh('same-unedited-check',{grill:{questionId:'same-unedited',revision:'3'}});assert(q('textarea').value==='新修订恢复的草稿','Unmounted response cannot clear a resumed draft even without edits');
+  results.push('async false/rejection/sync throw retry; duplicate suppression; stale completion isolation');
+  await fresh('accepted-before-close',{grill:{questionId:'accepted-before-close'}});await input('已提交的草稿');window.respondMode='defer';q('[data-grill-submit-answer]').click();await tick();
+  window.unmount();await tick();window.pending.shift()(true);await tick();
+  await fresh('accepted-after-close',{grill:{questionId:'accepted-before-close',revision:'2'}});
+  assert(q('textarea').value==='','Successful server response clears the old draft even if SSE closed the dialog first');
+
+  await fresh('end');q('[data-grill-end]').click();await tick();assert(!window.results.length&&q('[data-grill-confirm-end]'),'End needs confirmation');
+  q('[data-grill-confirm-end]').click();await tick();assert(decoded().intent==='cancel'&&!window.results[0].cancelled,'Explicit end uses cancel intent');
+  await fresh('normal-shot',{grill:{taskTitle:'本地资料整理',stages:[{id:'scope',title:'确认使用范围',status:'active'}],heading:'谁会使用这项工具？',body:'先确定使用范围，再细化整理与导出流程。\n推荐：从本地单人使用开始，保留后续协作空间。',actions:[{kind:'answer',option:'只在我电脑上用',label:'只在我的电脑上使用（推荐）'},{kind:'answer',option:'同事也要用',label:'需要和同事一起使用'},{kind:'pause',option:'暂停'}]}});
+  q('[role=radio]').click();await tick();await input('需要保留按项目导出的能力。');
+  assert(!window.renderErrors.length,window.renderErrors.join(';'));
+  return results;
+}
+
+async function taskBarChecks() {
+  const tick=()=>new Promise(r=>setTimeout(r,50));const q=s=>document.querySelector(s);
+  const assert=(ok,message)=>{if(!ok)throw Error(message);};
+  window.results.length=0;window.respondMode='ok';window.showTask({task:{status:'open'}});await tick();assert(!q('[data-grill-task-bar]'),'Open task bar hidden');
+  window.showTask({busy:true});await tick();assert(q('[data-grill-task-action=resume]').disabled&&q('[data-grill-task-action=cancel]').disabled,'Busy disables both actions');
+  q('[data-grill-task-action=resume]').click();assert(!window.results.length,'Busy does not resume');
+  window.showTask();await tick();window.respondMode='reject';q('[data-grill-task-action=resume]').click();await tick();assert(q('[role=alert]')&&!q('[data-grill-task-action=resume]').disabled,'Task bar error and retry');
+  window.respondMode='defer';q('[data-grill-task-action=resume]').click();q('[data-grill-task-action=resume]').click();await tick();assert(window.results.length===2&&q('[data-grill-task-action=cancel]').disabled,'Pending task action duplicate blocked');
+  window.pending.shift()();await tick();window.respondMode='ok';q('[data-grill-task-action=cancel]').click();await tick();assert(window.results.at(-1).action==='cancel','Task bar delegates single lightweight end confirmation to backend');
+  assert(q('[data-grill-task-bar]').textContent.includes('任务已暂停，可继续讨论')&&!q('[data-grill-task-bar]').textContent.includes('sessionId'),'Paused status has no wire JSON');
+  assert(document.documentElement.scrollWidth<=innerWidth,'Paused narrow layout has no horizontal overflow');
+  assert(!window.renderErrors.length,window.renderErrors.join(';'));
+  return ['open hidden; busy/pending disabled; error retry; resume/cancel delegated; paused text and narrow layout'];
+}
+
 test('native GrillDialog real Electron events, reviews and narrow layout', {timeout:60000}, async()=>{
   const temporary=await mkdtemp(join(tmpdir(),'pi-grill-dialog-'));let child;
+  const screenshots=join(root,'output','grill-ui-validation');await mkdir(screenshots,{recursive:true});
   try {
     const bundle=await build({stdin:{contents:fixture,resolveDir:root,loader:'tsx'},bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':root},define:{'process.env.NODE_ENV':'"production"'}});
     await writeFile(join(temporary,'fixture.js'),bundle.outputFiles[0].text);
-    await writeFile(join(temporary,'index.html'),`<!doctype html><meta charset="utf-8"><style>*{box-sizing:border-box}html,body,#root{height:100%;width:100%;margin:0}body{font:14px Arial;--bg:#18202b;--bg-panel:#263140;--text:#eee;--text-dim:#aaa;--text-muted:#bbb;--border:#465363;--accent:#27c4a0;--accent-contrast:#10241d}#root{position:relative}button:focus-visible{outline:2px solid var(--accent)}</style><div id="root"></div><script src="fixture.js"></script>`);
-    const runner=`const {app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(join(temporary,'user-data'))});app.setPath('sessionData',${JSON.stringify(join(temporary,'session-data'))});app.disableHardwareAcceleration();app.whenReady().then(async()=>{let win;try{win=new BrowserWindow({width:1000,height:760,show:false,webPreferences:{contextIsolation:true,backgroundThrottling:false,offscreen:true}});const network=[];win.webContents.session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(d,cb)=>{network.push(d.url);cb({cancel:true})});await win.loadFile(${JSON.stringify(join(temporary,'index.html'))});const results=await win.webContents.executeJavaScript('('+${JSON.stringify(checks.toString())}+')()');win.setContentSize(320,540);const narrow=await win.webContents.executeJavaScript('('+${JSON.stringify(narrowChecks.toString())}+')()');if(network.length)throw Error('Unexpected network');console.log('GRILL_UI_RESULTS '+JSON.stringify({results,narrow,network}));app.exit(0);}catch(e){console.error(e.stack);app.exit(1);}finally{win?.destroy();}});`;
+    await writeFile(join(temporary,'index.html'),`<!doctype html><meta charset="utf-8"><style>*{box-sizing:border-box}html,body,#root{height:100%;width:100%;margin:0}body{background:#263140;font:14px system-ui;--bg:#18202b;--bg-panel:#263140;--text:#eee;--text-dim:#aaa;--text-muted:#bbb;--border:#465363;--accent:#27c4a0;--accent-contrast:#10241d}#root{position:relative}button:focus-visible{outline:2px solid var(--accent)}</style><div id="root"></div><script src="fixture.js"></script>`);
+    const runner=`const {app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(join(temporary,'user-data'))});app.setPath('sessionData',${JSON.stringify(join(temporary,'session-data'))});app.disableHardwareAcceleration();app.whenReady().then(async()=>{let win;try{win=new BrowserWindow({width:1000,height:760,show:false,webPreferences:{contextIsolation:true,backgroundThrottling:false,offscreen:true}});const network=[];win.webContents.session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(d,cb)=>{network.push(d.url);cb({cancel:true})});await win.loadFile(${JSON.stringify(join(temporary,'index.html'))});const results=await win.webContents.executeJavaScript('('+${JSON.stringify(checks.toString())}+')()');const inline=await win.webContents.executeJavaScript('('+${JSON.stringify(inlineChecks.toString())}+')()');require('fs').writeFileSync(${JSON.stringify(join(root,'output','grill-ui-validation','normal.png'))},(await win.webContents.capturePage()).toPNG());win.setContentSize(320,540);const measured=await win.webContents.executeJavaScript('({width:innerWidth,height:innerHeight})');if(measured.width!==320||measured.height!==540)win.setContentSize(640-measured.width,1080-measured.height);const narrow=await win.webContents.executeJavaScript('('+${JSON.stringify(narrowChecks.toString())}+')()');require('fs').writeFileSync(${JSON.stringify(join(root,'output','grill-ui-validation','narrow.png'))},(await win.webContents.capturePage()).toPNG());const taskBar=await win.webContents.executeJavaScript('('+${JSON.stringify(taskBarChecks.toString())}+')()');require('fs').writeFileSync(${JSON.stringify(join(root,'output','grill-ui-validation','paused.png'))},(await win.webContents.capturePage()).toPNG());if(network.length)throw Error('Unexpected network');console.log('GRILL_UI_RESULTS '+JSON.stringify({results,inline,narrow,taskBar,network}));app.exit(0);}catch(e){console.error(e.stack);app.exit(1);}finally{win?.destroy();}});`;
     await writeFile(join(temporary,'runner.cjs'),runner);
     const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
     const run=await new Promise((resolve,reject)=>{

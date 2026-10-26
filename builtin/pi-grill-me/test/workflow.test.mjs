@@ -5,6 +5,9 @@ import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/prom
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { stream as streamAnthropic } from '../../../node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js';
+import { convertToLlm } from '../../../node_modules/@earendil-works/pi-coding-agent/dist/core/messages.js';
+import { buildSystemPromptSections, diffSystemPromptSections, normalizeBuildSystemPromptOptions } from '../../../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const sandbox = await mkdtemp(join(directory, '.grill-test-'));
@@ -16,6 +19,7 @@ const stateBundle = join(sandbox, 'state.mjs');
 await build({ entryPoints: [join(directory, '..', 'src', 'state.ts')], bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile: stateBundle, logLevel: 'silent' });
 const state = await import(pathToFileURL(stateBundle).href);
 const first = (_title, choices) => choices[0];
+const contextState = result => JSON.parse(result.message.content.split('\n当前分支：')[1]);
 const question = (id = 'scope', extra = {}) => ({ question_id: id, question: `选择 ${id}`, options: ['全部', '部分'], recommendation: '全部', ...extra });
 
 async function harness() {
@@ -34,7 +38,7 @@ async function harness() {
           assert.equal(new Set(args[1]).size, args[1].length);
           assert.equal(metadata.sessionId, h.latest().id); assert.equal(metadata.revision, h.latest().revision);
         }
-        if (metadata?.actions[0]?.option === '确认完整边界并继续实施' && h.confirms.length) {
+        if (metadata?.actions[0]?.option === '确认并继续' && h.latest().checkpoint?.confirmation === 'required' && h.confirms.length) {
           const next = h.confirms.shift(); const result = typeof next === 'function' ? await next(...args) : next;
           return result === true ? args[1][0] : result === false ? args[1].at(-1) : undefined;
         }
@@ -87,7 +91,7 @@ test('registers only two model-only sequential tools, five commands; ordinary re
     assert.equal(t.defaultActive, true); assert.equal(t.parameters.additionalProperties, false);
   }
   const event = { prompt: '修正拼写', systemPrompt: 'original', systemPromptOptions: { sections: { existing: '保留' } } };
-  assert.equal(h.hook('before_agent_start', event), undefined);
+  assert.equal(contextState(h.hook('before_agent_start', event)).status, 'none');
   const sections = event.systemPromptOptions.sections;
   assert.match(sections.grill_rules, /全部可确定的问题一次带入 grill_clarify/);
   assert.match(sections.grill_rules, /没有歧义且用户没启动时正常执行/);
@@ -118,8 +122,8 @@ test('prompt and tool descriptions distinguish starting, continuing, replacing a
   assert.match(fields.mode.description, /不要混用变更参数/);
   assert.match(fields.questions.description, /不改写 query/);
   assert.match(fields.scope_change.description, /新建需求仍须 query\/reason/);
-  const id = await h.begin(); h.hook('before_agent_start', event);
-  const current = JSON.parse(event.systemPromptOptions.sections.grill_state.slice('当前分支：'.length));
+  const id = await h.begin();
+  const current = contextState(h.hook('before_agent_start', event));
   assert.equal(current.session_id, id);
   assert.match(current.detail_tool, /省略 query\/reason，不改写当前 query/);
 });
@@ -177,7 +181,7 @@ test('one call starts, atomically batches, advances dependencies and receives ge
   h.inputs.push('下周交付');
   const result = await h.clarify({ query: '选择交付范围', reason: '交付不明确', questions: [question(), question('delivery', { prerequisites: ['scope'], recommendation_reason: '保持交付一致' })] });
   assert.equal(result.value.status, 'archived'); assert.equal(h.latest().schema, 1);
-  assert.equal(h.branch[0].data.questions.length, 2); assert.equal(h.branch.length, 4);
+  assert.equal(h.branch[0].data.questions.length, 2); assert.equal(h.branch.length, 7);
   assert.deepEqual(h.latest().questions.map(q => q.answer), ['全部', '下周交付']);
   assert.equal(h.latest().approvalKind, 'scope-review'); assert.ok(h.latest().approvedAt);
   assert.equal(h.latest().boundary, state.decisionBoundary(h.latest()));
@@ -185,7 +189,7 @@ test('one call starts, atomically batches, advances dependencies and receives ge
   assert.equal(h.dialogs.filter(d => d[0] === 'confirm').length, 0);
   const scopeTitle = h.dialogs.at(-1)[1];
   for (const content of ['选择交付范围', '选择 scope', '选择 delivery', '全部', '下周交付']) assert.ok(scopeTitle.includes(content));
-  assert.ok(scopeTitle.indexOf('当前需求') < scopeTitle.indexOf('累计问答')); assert.ok(scopeTitle.indexOf('累计问答') < scopeTitle.indexOf('本次动作'));
+  assert.ok(scopeTitle.indexOf('当前需求') < scopeTitle.indexOf('累计问答')); assert.ok(scopeTitle.indexOf('累计问答') < scopeTitle.indexOf('确认方案'));
   const revisions = await readdir(join(h.ctx.cwd, '.grill-me')); assert.equal(revisions.length, h.branch.length);
   const disk = JSON.parse(await readFile(join(h.ctx.cwd, '.grill-me', h.latest().revision, 'session.json'), 'utf8')); assert.deepEqual(disk, h.latest());
 });
@@ -298,7 +302,7 @@ test('scope change forces final confirmation; business answers alone cannot rele
   h.confirms.push(() => { assert.equal(h.guard('write').block, true); return true; });
   const result = await h.confirm(id, '只交付本地插件，允许新增联网操作。');
   assert.equal(result.value.status, 'archived'); assert.equal(h.latest().approvalKind, 'boundary-confirm'); assert.equal(h.guard('write'), undefined);
-  assert.match(h.dialogs.at(-1)[1], /插件[\s\S]*选择 scope[\s\S]*全部[\s\S]*本次动作/);
+  assert.match(h.dialogs.at(-1)[1], /插件[\s\S]*选择 scope[\s\S]*全部[\s\S]*确认方案/);
   assert.match(h.dialogs.at(-1)[3].grill.body, /只交付本地插件，允许新增联网操作。/);
 });
 
@@ -350,7 +354,8 @@ test('skip persists paused, asks other independent questions in same round, and 
   const before = structuredClone(h.branch);
   await h.clarify({ query: '选择交付范围', reason: '绕过暂停', questions: [question('d')] });
   await h.clarify({ session_id: id }); await h.confirm(id); assert.deepEqual(h.branch, before); assert.equal(h.dialogs.length, 2);
-  await h.command('grill-resume'); h.selections.push(first, first, first); await h.clarify({ session_id: id });
+  assert.equal(h.latest().checkpoint.questionId, 'a');
+  h.selections.push(first, first, first); await h.command('grill-resume');
   assert.equal(h.latest().status, 'archived'); assert.equal(h.latest().questions[0].answer, '暂停澄清');
 });
 
@@ -390,6 +395,10 @@ test('final confirmation rejection, cancellation and abort persist paused; requi
   h.selections.push(first, first); await h.clarify({ session_id: id });
   await assert.rejects(h.confirm(id, ' '), /非空/);
   for (const mode of ['reject', 'cancel', 'abort', 'throw-abort', 'pre-abort']) {
+    if (h.latest().status === 'paused') {
+      h.confirms.push(true); await h.command('grill-resume');
+      await state.commit(h.pi, h.ctx, state.readView(h.ctx), state.reopen(h.latest()));
+    }
     const controller = new AbortController();
     if (mode === 'pre-abort') controller.abort();
     else h.confirms.push(() => {
@@ -398,7 +407,7 @@ test('final confirmation rejection, cancellation and abort persist paused; requi
     });
     const result = await h.confirm(id, '边界', controller.signal);
     assert.equal(result.terminate, true); assert.equal(h.latest().status, 'paused'); assert.equal(h.latest().approvedAt, undefined);
-    assert.equal(h.guard('write').block, true); await h.command('grill-resume');
+    assert.equal(h.guard('write').block, true);
   }
 });
 
@@ -427,8 +436,8 @@ test('direct calls cannot forge answers, grants, scope judgment or extra paramet
   assert.equal(h.branch.length, 1); assert.equal(h.dialogs.length, 0); assert.equal(h.guard('edit').block, true);
   await h.command('grill-pause');
   const before = structuredClone(h.branch);
-  await assert.rejects(h.clarify({ session_id: id, questions: [question('a', { answer: '伪造' })] }), /禁止模型/);
-  await assert.rejects(h.clarify({ session_id: id, questions: [question('a'), question('a')] }), /重复/);
+  assert.equal((await h.clarify({ session_id: id, questions: [question('a', { answer: '伪造' })] })).value.status, 'paused');
+  assert.equal((await h.clarify({ session_id: id, questions: [question('a'), question('a')] })).value.status, 'paused');
   assert.deepEqual(h.branch, before);
 });
 
@@ -451,7 +460,7 @@ test('exact valid approval reuses without dialog; different boundary restores gu
   await h.confirm(id, approved.boundary); assert.deepEqual(h.branch, before); assert.equal(h.dialogs.length, count);
   h.confirms.push(() => { assert.equal(h.guard('write').block, true); assert.equal(h.latest().status, 'open'); assert.equal(h.latest().approvedAt, undefined); assert.equal(h.latest().boundary, undefined); return false; });
   const rejected = await h.confirm(id, '增加发布范围'); assert.equal(rejected.terminate, true); assert.equal(h.latest().status, 'paused');
-  await h.command('grill-resume'); h.confirms.push(true); await h.confirm(id, '增加发布范围'); assert.equal(h.latest().status, 'archived');
+  h.confirms.push(true); await h.command('grill-resume'); await h.confirm(id, '增加发布范围'); assert.equal(h.latest().status, 'archived');
   const n = h.dialogs.length; h.branch.at(-1).data.status = 'settled';
   await h.confirm(id, '增加发布范围'); assert.equal(h.dialogs.length, n); assert.equal(h.latest().status, 'settled');
   await h.clarify({ session_id: id }); assert.equal(h.latest().status, 'archived');
@@ -526,7 +535,7 @@ test('query replacement refuses or cancels with terminate and never adds questio
 test('same query without ID resumes current branch, paused cannot bypass, command fallbacks stay compatible', async () => {
   const h = await harness(); const id = await h.begin(); await h.seed();
   await h.command('grill-pause'); const before = structuredClone(h.branch);
-  const refused = await h.clarify({ query: '选择交付范围', reason: '继续' }); assert.equal(refused.terminate, true); assert.deepEqual(h.branch, before);
+  const refused = await h.clarify({ query: '选择交付范围', reason: '继续' }); assert.equal(refused.terminate, undefined); assert.deepEqual(h.branch, before);
   await h.command('grill-me'); assert.equal(h.latest().status, 'open');
   h.selections.push(first, first); const done = await h.clarify({ query: '选择交付范围', reason: '继续' }); assert.equal(done.value.session_id, id); assert.equal(h.latest().status, 'archived');
   const h2 = await harness(); h2.branch.push({ id: 'user', type: 'message', message: { role: 'user', content: [{ type: 'text', text: '最近需求' }] } });
@@ -551,13 +560,13 @@ test('answer, scope review and confirm UI stale revisions or branch changes neve
   const h = await harness(); const id = await h.begin(); await h.seed();
   h.inputs.push(async () => { await h.command('grill-pause'); return '不能保存'; });
   await assert.rejects(h.clarify({ session_id: id, question_id: 'scope', input_only: true }), /版本变化/); assert.equal(h.latest().questions[0].answer, undefined);
-  await h.command('grill-resume'); h.inputs.push('真实答案');
-  h.selections.push(async (_t, choices) => { await h.command('grill-pause'); return choices[0]; });
-  await assert.rejects(h.clarify({ session_id: id, question_id: 'scope', input_only: true }), /版本变化/); assert.equal(h.latest().approvedAt, undefined);
-  await h.command('grill-resume'); h.confirms.push(async () => { await h.command('grill-pause'); return true; });
+  h.selections.push(first, async (_t, choices) => { await h.command('grill-pause'); return choices[0]; });
+  await assert.rejects(h.command('grill-resume'), /版本变化/); assert.equal(h.latest().approvedAt, undefined);
+  h.selections.push((_t, choices) => choices[1]); await h.command('grill-resume');
+  h.confirms.push(async () => { await h.command('grill-pause'); return true; });
   await assert.rejects(h.confirm(id), /版本变化/); assert.equal(h.latest().approvedAt, undefined); assert.equal(h.latest().status, 'paused');
-  await h.command('grill-resume'); h.confirms.push(() => { h.branch = []; return true; });
-  await assert.rejects(h.confirm(id), /版本变化/); assert.equal(h.latest(), undefined);
+  h.confirms.push(() => { h.branch = []; return true; });
+  await assert.rejects(h.command('grill-resume'), /版本变化/); assert.equal(h.latest(), undefined);
 });
 
 test('concurrent batch writes serialize with stale rejection instead of lost questions', async () => {
@@ -581,20 +590,74 @@ test('UI session replacement and abort with branch change fail stale, arbitrary 
   for (const folder of await readdir(join(h.ctx.cwd, '.grill-me'))) assert.match(folder, /^[0-9a-f-]{36}$/);
 });
 
-test('system sections remain idempotent and branch-specific, inactive state clears and only two tools are described', async () => {
-  const h = await harness(); const event = { prompt: 'hi', systemPromptOptions: { sections: { existing: '保留' } } };
-  const refresh = () => { h.hook('before_agent_start', event); return event.systemPromptOptions.sections; };
-  const rules = refresh().grill_rules; assert.equal(refresh().grill_rules, rules); assert.equal(refresh().grill_state, undefined);
+test('system rules stay stable while branch state is appended as hidden context, including inactive resets', async () => {
+  const h = await harness(); const event = { prompt: 'hi', systemPromptOptions: { sections: { existing: '保留', grill_state: '旧版状态' } } };
+  const refresh = () => {
+    const result = h.hook('before_agent_start', event);
+    assert.equal(result.message.customType, 'grill-me/context'); assert.equal(result.message.display, false);
+    assert.equal(result.systemPrompt, undefined); assert.match(result.message.content, /不是用户的新消息或授权/);
+    assert.equal(event.systemPromptOptions.sections.grill_state, undefined);
+    return contextState(result);
+  };
+  assert.equal(refresh().status, 'none');
+  const sections = structuredClone(event.systemPromptOptions.sections);
   const id = await h.begin('选择本地插件范围'); await h.seed(); const oldBranch = structuredClone(h.branch);
-  const current = () => JSON.parse(refresh().grill_state.slice('当前分支：'.length));
-  assert.equal(current().session_id, id); assert.equal(current().status, 'open'); assert.deepEqual(current().frontier, ['scope']);
-  assert.match(current().detail_tool, /grill_clarify/); assert.match(current().detail_tool, /grill_confirm/); assert.doesNotMatch(current().detail_tool, /grill_frontier/);
-  await h.command('grill-pause'); assert.equal(current().status, 'paused');
-  h.branch = structuredClone(oldBranch); h.hook('session_tree'); assert.equal(current().status, 'open');
-  h.selections.push(first, first); await h.clarify({ session_id: id }); assert.equal(refresh().grill_state, undefined);
-  h.branch = structuredClone(oldBranch); assert.equal(current().session_id, id);
-  h.branch = []; h.hook('session_start'); assert.equal(refresh().grill_state, undefined);
-  assert.equal(refresh().grill_rules, rules); assert.deepEqual(Object.keys(refresh()).sort(), ['existing', 'grill_rules']);
+  assert.equal(refresh().session_id, id); assert.equal(refresh().status, 'open'); assert.deepEqual(refresh().frontier, ['scope']);
+  assert.match(refresh().detail_tool, /grill_clarify/); assert.match(refresh().detail_tool, /grill_confirm/); assert.doesNotMatch(refresh().detail_tool, /grill_frontier/);
+  const snapshot = structuredClone(h.branch); assert.deepEqual(refresh(), refresh()); assert.deepEqual(h.branch, snapshot);
+  await h.command('grill-pause'); assert.equal(refresh().status, 'paused'); assert.equal(h.guard('write').block, true);
+  h.branch = structuredClone(oldBranch); h.hook('session_tree'); assert.equal(refresh().status, 'open');
+  h.selections.push(first, first); await h.clarify({ session_id: id }); assert.equal(refresh().status, 'archived'); assert.equal(h.guard('write'), undefined);
+  h.branch = structuredClone(oldBranch); assert.equal(refresh().session_id, id);
+  h.confirms.push(true); await h.command('grill-cancel'); assert.equal(refresh().status, 'cancelled'); assert.equal(h.guard('write'), undefined);
+  h.branch = []; h.hook('session_start'); assert.deepEqual(refresh(), { status: 'none' });
+  assert.deepEqual(event.systemPromptOptions.sections, sections);
+});
+
+test('Anthropic payloads preserve system, tools and historical prefix across appended workflow state changes', async () => {
+  const h = await harness(); const history = []; let previous, networkCalls = 0;
+  const model = { id: 'grill-cache-fixture', provider: 'offline-fixture', api: 'anthropic-messages',
+    baseUrl: 'https://unused.invalid', reasoning: false, input: ['text'], contextWindow: 200000, maxTokens: 16,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+  const tools = [...h.tools.values()].map(({ name, description, parameters }) => ({ name, description, parameters }));
+  const withoutBreakpoints = value => JSON.parse(JSON.stringify(value, (key, item) => key === 'cache_control' ? undefined : item));
+  const capture = async expectedStatus => {
+    const before = structuredClone(history);
+    const event = { systemPromptOptions: normalizeBuildSystemPromptOptions({ cwd: h.ctx.cwd, selectedTools: [] }) };
+    const result = h.hook('before_agent_start', event);
+    assert.equal(contextState(result).status, expectedStatus);
+    const sections = buildSystemPromptSections(event.systemPromptOptions);
+    if (history.length) assert.equal(diffSystemPromptSections(history[0].sections, sections), undefined);
+    else history.push({ role: 'system', content: '', sections, toolsAdded: tools, timestamp: 0 });
+    history.push({ role: 'user', content: '下一步', timestamp: 0 }, { role: 'custom', ...result.message, timestamp: 0 });
+    assert.deepEqual(history.slice(0, before.length), before);
+    let payload;
+    const response = await streamAnthropic(model, { messages: convertToLlm(history) }, {
+      apiKey: 'offline-fixture', maxRetries: 0, cacheRetention: 'short',
+      onPayload(value) { payload = structuredClone(value); throw new Error('OFFLINE_CAPTURE_DONE'); },
+      fetch() { networkCalls++; throw new Error('NETWORK_FORBIDDEN'); },
+    }).result();
+    assert.ok(payload, response.errorMessage); assert.equal(response.stopReason, 'error'); assert.match(response.errorMessage, /OFFLINE_CAPTURE_DONE/);
+    assert.doesNotMatch(JSON.stringify(payload.system), /<grill_state>/);
+    assert.ok(payload.messages.some(message => JSON.stringify(message.content).includes('当前分支：')));
+    if (previous) {
+      assert.deepEqual(payload.system, previous.system); assert.deepEqual(payload.tools, previous.tools);
+      assert.deepEqual(withoutBreakpoints(payload.messages.slice(0, previous.messages.length)), withoutBreakpoints(previous.messages));
+    }
+    previous = payload;
+    history.push({ role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+      content: [{ type: 'text', text: '收到' }], stopReason: 'stop', timestamp: 0,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: model.cost } });
+  };
+  await capture('none');
+  const id = await h.begin(); await h.seed(); const unanswered = structuredClone(h.branch); await capture('open');
+  await h.seed([question()], { questions: [{ ...h.latest().questions[0], answer: '全部', answeredAt: 1 }] }); await capture('open');
+  await h.command('grill-pause'); await capture('paused'); assert.equal(h.guard('write').block, true);
+  h.branch = structuredClone(unanswered); h.hook('session_tree'); await capture('open');
+  h.selections.push(first, first); await h.clarify({ session_id: id }); await capture('archived'); assert.equal(h.guard('write'), undefined);
+  h.branch = structuredClone(unanswered); h.confirms.push(true); await h.command('grill-cancel'); await capture('cancelled');
+  h.branch = []; h.hook('session_start'); await capture('none');
+  assert.equal(networkCalls, 0);
 });
 
 test('corrupt state fails closed and symlink mirror failure retains authoritative execution gate', async () => {
@@ -766,7 +829,7 @@ test('forged select strings or approval objects are rejected and bare archived g
   const h = await harness(); h.selections.push(first, first); await h.clarify({ query: '复查', reason: '范围', questions: [question()] });
   const old = h.latest(); await h.command('grill-me');
   assert.equal(h.latest().id, old.id); assert.equal(h.latest().status, 'open'); assert.equal(h.latest().approvedAt, undefined);
-  assert.equal(h.latest().boundary, undefined); assert.equal(h.guard('write').block, true); assert.ok(h.messages.at(-1).includes(old.id));
+  assert.equal(h.latest().boundary, undefined); assert.equal(h.guard('write').block, true); assert.ok(!h.messages.at(-1).includes(old.id));
   const before = h.dialogs.length; const result = await h.clarify({ session_id: old.id });
   assert.equal(result.value.status, 'open'); assert.equal(h.dialogs.length, before); assert.equal(h.latest().confirmation, 'required');
 });
@@ -853,4 +916,151 @@ test('new questions revoke completion and stage review; unchanged batches preser
   assert.equal(h.dialogs.filter(d => d[3]?.grill?.screen === 'stage-review').length, 2);
   assert.deepEqual(h.latest().stages.map(s => s.id), ['a', 'b']);
   assert.equal(h.latest().approvedAt, undefined); assert.equal(h.guard('write').block, true);
+});
+
+const inline = (intent, fields = {}) => (_title, _choices, { grill }) => 'pi-grill-response:' + JSON.stringify({
+  version: 1, sessionId: grill.sessionId, revision: grill.revision, screen: grill.screen,
+  ...(grill.questionId ? { questionId: grill.questionId } : {}), intent, ...fields,
+});
+
+test('paused discussions and read-only queries cannot advance or terminate discussion', async () => {
+  const h = await harness(); const id = await h.begin(); await h.seed(); await h.command('grill-pause');
+  const before = h.latest(); const dialogs = h.dialogs.length;
+  for (const text of ['讨论其它方案', '继续', '请继续解释']) assert.deepEqual(await h.hook('input', { source: 'rpc', text }), { action: 'continue' });
+  assert.equal(h.guard('read'), undefined); assert.equal(h.guard('bash').block, true); assert.equal(h.guard('bash').terminate, undefined);
+  assert.equal((await h.clarify({ session_id: id, questions: [question('extra')] })).terminate, undefined);
+  assert.equal((await h.confirm(id)).terminate, undefined);
+  assert.deepEqual(h.latest(), before); assert.equal(h.dialogs.length, dialogs);
+});
+
+test('checkpoint restores exact question and rejects stale or duplicate resume', async () => {
+  const h = await harness(); h.selections.push(first, inline('pause'));
+  await h.clarify({ query: '保留位置', reason: '选择', questions: [question('a'), question('b')] });
+  const paused = h.latest(); assert.equal(paused.checkpoint.questionId, 'b'); const dialogs = h.dialogs.length;
+  await h.command('grill-resume', paused.id + ' ' + randomUUID()); await h.command('grill-resume', paused.id);
+  assert.equal(h.dialogs.length, dialogs); assert.equal(h.latest().status, 'paused');
+  h.selections.push((_title, choices, { grill }) => { assert.equal(grill.questionId, 'b'); return choices[0]; }, first);
+  await h.command('grill-resume', paused.id + ' ' + paused.revision);
+  assert.equal(h.latest().status, 'archived'); assert.deepEqual(h.latest().questions.map(q => q.answer), ['全部', '全部']);
+  const terminal = h.latest(); await h.command('grill-resume', paused.id + ' ' + paused.revision); await h.command('grill-resume');
+  assert.deepEqual(h.latest(), terminal); assert.ok(h.messages.every(m => !m.includes(paused.id)));
+});
+
+test('checkpoint directly restores stage review and exact full final boundary', async () => {
+  const h = await harness(); h.selections.push(first, inline('pause'));
+  await h.clarify({ query: '阶段恢复', reason: '分阶段', stages: [stage('a'), stage('b')], requirements_complete: true,
+    questions: [staged('a1', 'a'), staged('b1', 'b')] });
+  assert.equal(h.latest().checkpoint.screen, 'stage-review');
+  h.selections.push((_t, choices, { grill }) => { assert.equal(grill.screen, 'stage-review'); return choices[0]; }, first, first);
+  await h.command('grill-resume'); assert.equal(h.latest().status, 'archived');
+  await h.clarify({ session_id: h.latest().id, scope_change: '增加交付' });
+  h.confirms.push(false); await h.confirm(h.latest().id, '完整边界：只交付本地工具');
+  const paused = h.latest(); assert.equal(paused.checkpoint.screen, 'final-review');
+  h.confirms.push((_title, _choices, { grill }) => { assert.equal(grill.heading, '确认方案'); assert.match(grill.body, /完整边界：只交付本地工具/); return true; });
+  await h.command('grill-resume', paused.id + ' ' + paused.revision);
+  assert.equal(h.latest().boundary, '完整边界：只交付本地工具'); assert.equal(h.latest().status, 'archived');
+});
+
+test('only explicit independent genuine input resumes, not injected messages or generic continue', async () => {
+  for (const phrase of ['继续刚才的任务', '继续任务', '恢复任务', '继续刚才的需求']) {
+    const h = await harness(); await h.begin(); await h.command('grill-pause'); const before = h.latest();
+    for (const source of ['extension', 'assistant', 'toolResult', undefined]) assert.deepEqual(await h.hook('input', { source, text: phrase }), { action: 'continue' });
+    for (const text of ['继续', '如果说继续任务会怎样', '解释后继续任务', '继续任务并实施']) assert.deepEqual(await h.hook('input', { source: 'interactive', text }), { action: 'continue' });
+    assert.deepEqual(h.latest(), before);
+    assert.deepEqual(await h.hook('input', { source: 'rpc', text: phrase }), { action: 'handled' });
+    assert.equal(h.latest().status, 'open'); assert.equal(h.latest().approvedAt, undefined);
+  }
+});
+
+test('inline text and option supplements preserve provenance and enforce combined length', async () => {
+  for (const [fields, answer, kind] of [[{ text: '另行决定' }, '另行决定', 'custom'],
+    [{ option: '1. 全部（推荐）' }, '全部', 'option'], [{ option: '1. 全部（推荐）', text: '但不发布' }, '全部\n但不发布', 'custom']]) {
+    const h = await harness(); h.selections.push(inline('answer', fields), first);
+    await h.clarify({ query: '行内输入', reason: '决策', questions: [question()] });
+    assert.equal(h.latest().questions[0].answer, answer); assert.equal(h.latest().questions[0].answerKind, kind);
+    assert.equal(h.dialogs.some(d => d[0] === 'input'), false);
+  }
+  const h = await harness(); h.selections.push(inline('answer', { option: '1. 全部（推荐）', text: '字'.repeat(4000) }));
+  await assert.rejects(h.clarify({ query: '长度检查', reason: '决策', questions: [question()] }), /4000/);
+  assert.equal(h.latest().questions[0].answer, undefined);
+});
+
+test('review feedback is durable and revokes old approval without overwriting unrelated answers', async () => {
+  const h = await harness(); h.selections.push(first, first, first);
+  await h.clarify({ query: '反馈任务', reason: '范围', questions: [question('a'), question('b')] });
+  const archived = h.latest(); h.selections.push(inline('feedback', { text: '核实导出，仅修改交付格式' }));
+  const result = await h.confirm(archived.id, '新边界');
+  assert.equal(result.value.status, 'open'); assert.match(result.value.instruction, /先核对反馈及事实/);
+  assert.equal(h.latest().approvedAt, undefined); assert.equal(h.latest().decisionHash, undefined);
+  assert.deepEqual(h.latest().questions, archived.questions); assert.equal(h.latest().feedback[0].text, '核实导出，仅修改交付格式');
+  h.reload(); assert.equal((await h.status()).value.feedback.length, 1);
+  h.confirms.push(true); await h.confirm(archived.id, '核实后的交付格式'); assert.equal(h.latest().status, 'archived');
+});
+
+test('inline end cancels, close pauses and status updates follow lifecycle with stale cancel rejected', async () => {
+  const h = await harness(); const statuses = []; h.ctx.ui.setStatus = (key, value) => statuses.push([key, value && JSON.parse(value)]);
+  h.selections.push(inline('pause')); await h.clarify({ query: '结束暂停', reason: '选择', questions: [question()] });
+  const paused = h.latest(); assert.equal(statuses.at(-1)[1].status, 'paused');
+  h.hook('session_start'); assert.equal(statuses.at(-1)[1].revision, paused.revision);
+  await h.command('grill-cancel', paused.id + ' ' + randomUUID()); assert.equal(h.latest().status, 'paused');
+  h.selections.push(inline('cancel')); await h.command('grill-resume', paused.id + ' ' + paused.revision);
+  assert.equal(h.latest().status, 'cancelled'); assert.equal(statuses.at(-1)[1], undefined); assert.equal(h.guard('write'), undefined);
+  const count = h.messages.length; await h.command('grill-resume'); assert.equal(h.messages.length, count);
+  h.hook('session_tree'); assert.equal(statuses.at(-1)[0], 'pi-grill-me/task'); assert.equal(statuses.at(-1)[1], undefined);
+});
+
+test('strict checkpoint validation rejects unknown keys and mismatched target or stage', async () => {
+  const h = await harness(); h.selections.push(inline('pause'));
+  await h.clarify({ query: '校验位置', reason: '选择', questions: [question()] }); const paused = h.latest();
+  for (const patch of [{ unknown: true }, { questionId: 'missing' }, { stageId: 'missing' }, { boundary: '伪造' }, { editTarget: 'other' }])
+    assert.throws(() => state.validateSnapshot({ ...paused, checkpoint: { ...paused.checkpoint, ...patch } }), /恢复/);
+});
+
+test('inline envelopes cannot cross session, revision, screen or question binding', async () => {
+  for (const patch of [{ sessionId: randomUUID() }, { revision: randomUUID() }, { screen: 'final-review' }, { questionId: 'other' }]) {
+    const h = await harness(); h.selections.push((_t, _choices, { grill }) => 'pi-grill-response:' + JSON.stringify({
+      version: 1, sessionId: grill.sessionId, revision: grill.revision, screen: grill.screen, questionId: grill.questionId,
+      intent: 'answer', text: '拒绝采用', ...patch,
+    }));
+    await assert.rejects(h.clarify({ query: '绑定检查', reason: '选择', questions: [question()] }), /未知选项/);
+    assert.equal(h.latest().questions[0].answer, undefined); assert.equal(h.latest().approvedAt, undefined);
+  }
+});
+
+test('stage feedback returns to model verification without advancing review or losing answers', async () => {
+  const h = await harness(); h.selections.push(first, inline('feedback', { text: '先核实本阶段设备能力' }));
+  const result = await h.clarify({ query: '阶段反馈', reason: '分阶段', stages: [stage('a'), stage('b')], requirements_complete: true,
+    questions: [staged('a1', 'a'), staged('b1', 'b')] });
+  assert.match(result.value.instruction, /核对反馈/); assert.equal(h.latest().feedback[0].stageId, 'a');
+  assert.equal(h.latest().questions[0].answer, '全部'); assert.equal(h.latest().questions[1].answer, undefined);
+  assert.notEqual(h.latest().stages[0].reviewed, true); assert.equal(h.latest().confirmation, 'required');
+});
+
+test('changed final answer invalidates the old execution boundary before a new manual approval', async () => {
+  const h = await harness(); h.selections.push(first);
+  const initial = await h.clarify({ query: '修改最终答案', reason: '确认范围', requirements_complete: true,
+    scope_change: '需要明确执行范围', questions: [question()] });
+  h.selections.push(action('edit', 'scope'), (_title, options) => options[1]);
+  const edited = await h.confirm(initial.value.session_id, '处理全部内容');
+  assert.equal(edited.value.status, 'open'); assert.match(edited.value.instruction, /更新执行方案/);
+  assert.equal(h.latest().questions[0].answer, '部分'); assert.equal(h.latest().approvedAt, undefined);
+  assert.equal(h.guard('write').block, true);
+  h.selections.push(action('confirm'));
+  await h.confirm(initial.value.session_id, '只处理选定的部分内容');
+  assert.equal(h.latest().status, 'archived'); assert.equal(h.guard('write'), undefined);
+});
+
+test('submitted feedback remains in the approved record and is bound against later tampering', async () => {
+  const h = await harness(); h.selections.push(first);
+  const initial = await h.clarify({ query: '保留反馈', reason: '确认交付', requirements_complete: true,
+    scope_change: '需要完整确认', questions: [question()] });
+  h.selections.push(inline('feedback', { text: '同时交付清单' }));
+  await h.confirm(initial.value.session_id, '只处理本地资料');
+  h.selections.push(action('confirm'));
+  await h.confirm(initial.value.session_id, '处理本地资料，同时交付清单');
+  const approved = h.latest();
+  assert.equal(approved.status, 'archived'); assert.equal(approved.feedback[0].text, '同时交付清单');
+  assert.equal(state.validateSnapshot(approved).status, 'archived');
+  approved.feedback[0].text = '伪造的新要求';
+  assert.throws(() => state.validateSnapshot(approved), /批准问答内容已变化/);
 });

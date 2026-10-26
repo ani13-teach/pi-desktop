@@ -9,7 +9,7 @@ import { applyDesktopSessionExtensionPolicy, createAgentExtensionPolicy } from "
 import { createToolScopeGuard, installExtensionToolScope, isToolInSessionScope, parseExtSelectors, parseExtensionsSpec } from "./subagent-core/resource-policy";
 import { BUILTIN_TOOL_NAMES } from "./subagent-core/agent-types";
 import { validateAgentImages } from "./image-attachments";
-import { normalizeGrillUi } from "./grill-ui";
+import { normalizeGrillUi, acceptsGrillResponse, GRILL_TASK_STATUS_KEY, parseGrillTaskStatus } from "./grill-ui";
 import { invalidateModelsCache } from "./models-cache";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
 import { applyDesktopModelSelections, getDesktopModelSelections, isDesktopModelEnabled } from "./auth-model-settings";
@@ -253,6 +253,7 @@ export class AgentSessionWrapper {
   private activeCustomUis = new Map<string, ActiveCustomUi>();
   private extensionUiAbortController = new AbortController();
   private extensionStatuses = new Map<string, string>();
+  private grillTaskActionPending = false;
   private extensionWidgets = new Map<string, ExtensionWidgetItem>();
   private activeExtensionWidgets = new Map<string, ActiveExtensionWidget>();
   private extensionWidgetGenerations = new Map<string, number>();
@@ -483,6 +484,7 @@ export class AgentSessionWrapper {
 
   private shouldWaitForExtensions(type: string): boolean {
     return type === "prompt"
+      || type === "grill_task_action"
       || type === "steer"
       || type === "follow_up"
       || type === "get_commands"
@@ -1096,9 +1098,23 @@ export class AgentSessionWrapper {
         return null;
       }
 
+      case "grill_task_action": {
+        const action = command.action;
+        if ((action !== "resume" && action !== "cancel") || typeof command.taskId !== "string" || typeof command.revision !== "string") {
+          throw new Error("Invalid task action");
+        }
+        const task = parseGrillTaskStatus(this.extensionStatuses.get(GRILL_TASK_STATUS_KEY));
+        if (!task || task.status !== "paused" || task.sessionId !== command.taskId || task.revision !== command.revision) return { accepted: false };
+        if (this.grillTaskActionPending || this.isRunning() || this.pendingUiRequests.size > 0) throw new Error("Task is busy");
+        this.grillTaskActionPending = true;
+        try {
+          await this.send({ type: "prompt", message: `/grill-${action} ${task.sessionId} ${task.revision}` });
+          return { accepted: true };
+        } finally { this.grillTaskActionPending = false; }
+      }
+
       case "extension_ui_response": {
-        this.resolveExtensionUiResponse(command as ExtensionUiResponse);
-        return null;
+        return { accepted: this.resolveExtensionUiResponse(command as ExtensionUiResponse) };
       }
 
       case "extension_ui_input": {
@@ -1247,10 +1263,16 @@ export class AgentSessionWrapper {
     } finally { if (timer) clearTimeout(timer); }
   }
 
-  private resolveExtensionUiResponse(response: ExtensionUiResponse): void {
+  private resolveExtensionUiResponse(response: ExtensionUiResponse): boolean {
     const pending = this.pendingUiResponses.get(response.id);
-    if (!pending) return;
+    if (!pending) return false;
+    const request = this.pendingUiRequests.get(response.id);
+    if (request?.method === "select" && request.grill) {
+      const grill = normalizeGrillUi(request.grill, request.options as string[]);
+      if (!grill || (!("cancelled" in response && response.cancelled === true) && (!("value" in response) || !acceptsGrillResponse(response.value, grill)))) return false;
+    }
     pending.resolve(response);
+    return true;
   }
 
   private getExtensionStatuses(): Array<{ key: string; text: string }> {
@@ -1655,7 +1677,7 @@ export class AgentSessionWrapper {
         return this.requestExtensionUi(
           { method: "select", title, options, ...(grill ? { grill } : {}), ...(opts?.timeout ? { timeout: opts.timeout } : {}) },
           undefined,
-          (response) => "value" in response && (!grill || options.includes(response.value)) ? response.value : undefined,
+          (response) => "value" in response && (!grill || acceptsGrillResponse(response.value, grill)) ? response.value : undefined,
           opts?.timeout,
           opts?.signal,
         );

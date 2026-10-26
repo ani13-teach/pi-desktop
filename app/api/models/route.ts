@@ -66,7 +66,7 @@ async function loadModels(cwd: string): Promise<ModelsData> {
     id: m.id,
     name: m.name,
     provider: m.provider,
-    providerLabel: `${desktopProviderLabel(identityConfig, m.provider)}${m.provider.startsWith("desktop-custom-") ? " · Custom" : ""}`,
+    providerLabel: desktopProviderLabel(identityConfig, m.provider),
     input: m.input,
   })).sort(compareModelEntries);
   for (const m of visible) {
@@ -91,6 +91,8 @@ async function loadModels(cwd: string): Promise<ModelsData> {
   return withModelRuntimeError(
     {
       models: Object.fromEntries(nameMap),
+      providerNames: Object.fromEntries(Object.keys(identityConfig.desktopProviderNames ?? {}).map((id) =>
+        [id, desktopProviderLabel(identityConfig, id)])),
       modelList,
       defaultModel,
       thinkingLevels,

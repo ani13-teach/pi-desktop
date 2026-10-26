@@ -4,7 +4,15 @@ import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 
+import { GRILL_TASK_STATUS_KEY, type GrillTaskStatus } from './ui-wire.ts';
+
 export const ENTRY = 'grill-me/state';
+export interface Checkpoint {
+  screen: 'question' | 'stage-review' | 'final-review';
+  questionId?: string; stageId?: string; editTarget?: string;
+  boundary?: string; confirmation?: 'scope-review' | 'required';
+}
+export interface Feedback { text: string; screen: 'stage-review' | 'final-review'; stageId?: string; createdAt: number }
 export type Status = 'open' | 'paused' | 'settled' | 'archived' | 'cancelled';
 export interface Condition { questionId: string; op: 'eq' | 'oneOf'; values: string[] }
 export interface Stage { id: string; title: string; questionsComplete: boolean; reviewed?: boolean }
@@ -42,6 +50,8 @@ export interface Snapshot {
   stages?: Stage[];
   requirementsComplete?: boolean;
   scopeChanges?: string[];
+  checkpoint?: Checkpoint;
+  feedback?: Feedback[];
 }
 export interface View {
   owner: Snapshot['owner'];
@@ -70,7 +80,7 @@ export function text(value: unknown, name: string, max = 8000): string {
 }
 export function active(s?: Snapshot): boolean { return s?.status === 'open' || s?.status === 'paused'; }
 export function requireOpen(s?: Snapshot): Snapshot {
-  if (!s || s.status !== 'open') throw new Error('需要进行中的澄清；暂停时请用户使用 /grill-resume。');
+  if (!s || s.status !== 'open') throw new Error('需要进行中的澄清；暂停时请用户通过界面继续，或明确说恢复任务。');
   return s;
 }
 export function frontier(s: Snapshot): Question[] {
@@ -118,7 +128,7 @@ export function recordAnswer(s: Snapshot, id: string, answer: string, answerKind
   if (!frontier(s).some(q => q.id === id)) throw new Error('仅可回答前置条件已满足的未答问题。');
   const clean = text(answer, '用户答案', 4000);
   if (answerKind === 'option' && !s.questions.find(q => q.id === id)!.options.includes(clean)) throw new Error('答案不是本题选项。');
-  return { ...s, questions: s.questions.map(q => q.id === id ? { ...q, answer: clean, answeredAt: Date.now(), answerKind } : q) };
+  return { ...s, checkpoint: undefined, questions: s.questions.map(q => q.id === id ? { ...q, answer: clean, answeredAt: Date.now(), answerKind } : q) };
 }
 export function boundaryHash(boundary: string): string { return createHash('sha256').update(boundary).digest('hex'); }
 export function decisionBoundary(s: Snapshot): string {
@@ -129,14 +139,15 @@ export function decisionBoundary(s: Snapshot): string {
   return `当前需求：\n${s.query}\n\n累计问答：\n${s.questions.map((q, i) => `${i + 1}. ${q.question}\n答：${q.answer ?? '未答'}`).join('\n\n') || '无问题'}`;
 }
 export function decisionHash(s: Snapshot): string {
-  if (s.flowVersion === 2) return boundaryHash(JSON.stringify([2, s.query, s.stages ?? [], s.requirementsComplete ?? false,
+  const base = s.flowVersion === 2 ? boundaryHash(JSON.stringify([2, s.query, s.stages ?? [], s.requirementsComplete ?? false,
     s.scopeChanges ?? [], s.questions.map(q => [q.id, q.question, q.options, q.recommendation, q.recommendationReason ?? null,
-      q.prerequisites, q.stageId ?? null, q.when ?? [], q.answer ?? null, q.answerKind ?? null])]));
-  return boundaryHash(JSON.stringify([s.query, s.questions.map(q => [q.id, q.question, q.options,
-    q.recommendation, q.recommendationReason ?? null, q.prerequisites, q.answer ?? null])]));
+      q.prerequisites, q.stageId ?? null, q.when ?? [], q.answer ?? null, q.answerKind ?? null])]))
+    : boundaryHash(JSON.stringify([s.query, s.questions.map(q => [q.id, q.question, q.options,
+      q.recommendation, q.recommendationReason ?? null, q.prerequisites, q.answer ?? null])]));
+  return s.feedback?.length ? boundaryHash(JSON.stringify([base, s.feedback])) : base;
 }
 export function reopen(s: Snapshot): Snapshot {
-  const { boundary: _boundary, boundaryHash: _hash, approvedAt: _at, approvalKind: _kind, decisionHash: _decision, ...rest } = s;
+  const { boundary: _boundary, boundaryHash: _hash, approvedAt: _at, approvalKind: _kind, decisionHash: _decision, checkpoint: _checkpoint, ...rest } = s;
   return { ...rest, status: 'open', confirmation: 'required' };
 }
 export function validateSnapshot(value: unknown): Snapshot {
@@ -154,6 +165,40 @@ export function validateSnapshot(value: unknown): Snapshot {
   if (s.decisionHash !== undefined && s.decisionHash !== decisionHash(s)) throw new Error('批准问答内容已变化。');
   if (s.flowVersion !== undefined && s.flowVersion !== 2) throw new Error('流程版本无效。');
   if (s.flowVersion === 2) validateFlow(s);
+  if (s.checkpoint !== undefined) {
+    const c = s.checkpoint;
+    if (!c || typeof c !== 'object' || Array.isArray(c)
+      || Object.keys(c).some(k => !['screen', 'questionId', 'stageId', 'editTarget', 'boundary', 'confirmation'].includes(k))
+      || !['question', 'stage-review', 'final-review'].includes(c.screen)) throw new Error('恢复位置无效。');
+    if (c.stageId !== undefined && !s.stages?.some(stage => stage.id === c.stageId)) throw new Error('恢复阶段无效。');
+    if (c.editTarget !== undefined && (c.screen !== 'question' || c.editTarget !== c.questionId)) throw new Error('恢复修改目标无效。');
+    if (c.screen === 'question') {
+      const q = s.questions.find(q => q.id === c.questionId);
+      if (!q || q.answer !== undefined || q.stageId !== c.stageId || c.boundary !== undefined || c.confirmation !== undefined
+        || !frontier({ ...s, status: 'open', ...(c.editTarget && q.stageId ? { stages: s.stages?.filter(stage => stage.id === q.stageId).map(stage => ({ ...stage, reviewed: false })) } : {}) }).some(item => item.id === q.id)) throw new Error('恢复问题无效。');
+    } else if (c.questionId !== undefined || c.editTarget !== undefined) throw new Error('恢复位置不应包含问题。');
+    if (c.screen === 'stage-review') {
+      const stage = s.stages?.find(stage => !stage.reviewed);
+      const states = branchStates(s);
+      if (!c.stageId || stage?.id !== c.stageId || !stage.questionsComplete || c.boundary !== undefined || c.confirmation !== undefined
+        || s.questions.some(q => q.stageId === c.stageId && (states[q.id] === 'pending' || (states[q.id] === 'active' && q.answer === undefined)))) throw new Error('恢复回顾无效。');
+    }
+    if (c.screen === 'final-review') {
+      text(c.boundary, '恢复边界', Number.MAX_SAFE_INTEGER);
+      if (!['scope-review', 'required'].includes(c.confirmation!) || c.confirmation !== (s.confirmation ?? 'required') || c.stageId !== undefined
+        || !readyForFinal(s) || (c.confirmation === 'scope-review' && c.boundary !== decisionBoundary(s))) throw new Error('恢复确认无效。');
+    }
+    if (!active(s)) throw new Error('终态不应保留恢复位置。');
+  }
+  if (s.feedback !== undefined) {
+    if (!Array.isArray(s.feedback) || s.feedback.length > 64) throw new Error('反馈记录无效。');
+    for (const f of s.feedback) {
+      if (!f || typeof f !== 'object' || Object.keys(f).some(k => !['text', 'screen', 'stageId', 'createdAt'].includes(k))
+        || !['stage-review', 'final-review'].includes(f.screen) || !Number.isFinite(f.createdAt)
+        || (f.stageId !== undefined && !s.stages?.some(stage => stage.id === f.stageId))) throw new Error('反馈记录无效。');
+      text(f.text, '用户反馈', 4000);
+    }
+  }
   const ids = new Set<string>();
   for (const q of s.questions) {
     text(q.id, 'question_id', 80); text(q.question, 'question', 1500);
@@ -339,6 +384,7 @@ export async function commit(pi: ExtensionAPI, ctx: ExtensionContext, expected: 
       || appended.snapshot?.id !== snapshot.id || appended.snapshot.revision !== snapshot.revision) {
       throw new Error('保存期间会话或分支变化；状态已写入原分支，本次操作未在当前分支完成。');
     }
+    publishTaskStatus(ctx, appended.snapshot);
     await writeMirror(snapshot);
     const saved = readView(ctx);
     if (saved.token !== appended.token || JSON.stringify(saved.owner) !== JSON.stringify(actual.owner)
@@ -347,6 +393,12 @@ export async function commit(pi: ExtensionAPI, ctx: ExtensionContext, expected: 
     }
     return saved;
   });
+}
+export function publishTaskStatus(ctx: ExtensionContext, s?: Snapshot): void {
+  const status: GrillTaskStatus | undefined = active(s) ? { kind: GRILL_TASK_STATUS_KEY, version: 1,
+    sessionId: s!.id, revision: s!.revision, status: s!.status as 'open' | 'paused', title: s!.query,
+    ...(s!.feedback?.length ? { hasFeedback: true } : {}) } : undefined;
+  ctx.ui?.setStatus?.(GRILL_TASK_STATUS_KEY, status ? JSON.stringify(status) : undefined);
 }
 export function summary(s?: Snapshot): unknown {
   if (!s) return { status: 'none' };
@@ -358,8 +410,8 @@ export function summary(s?: Snapshot): unknown {
       when: q.when?.map(c => ({ question_id: c.questionId, op: c.op, values: c.values })) })),
     frontier: frontier(s).map(q => q.id), remaining: s.questions.filter(q => branchStates(s)[q.id] !== 'inactive' && q.answer === undefined).length,
     stages: s.stages, requirements_complete: s.requirementsComplete, scope_changes: s.scopeChanges,
-    branch_states: branchStates(s),
+    branch_states: branchStates(s), checkpoint: s.checkpoint, feedback: s.feedback,
     boundary: s.boundary, approved_at: s.approvedAt, confirmation: s.confirmation ?? 'required',
-    detail_tool: 'grill_clarify({mode:"status"}) 只读完整状态；未答题用 grill_clarify 批量提问并自动推进。已答后由真实人工范围判断，或用 grill_confirm 确认完整边界；暂停须 /grill-resume。',
+    detail_tool: 'grill_clarify({mode:"status"}) 只读完整状态；未答题用 grill_clarify 批量提问并自动推进。已答后由真实人工范围判断，或用 grill_confirm 确认完整边界；暂停可正常讨论及只读查事实，不得推进或实施；用户可在界面继续/结束，或明确说恢复任务。',
   };
 }

@@ -51,7 +51,7 @@ function modelsConfigOptions(modelsConfig: unknown): ModelOption[] {
       const option = isRecord(model) ? optionFrom(providerId, model.id, model.name) : null;
       if (option) {
         const names = isRecord(modelsConfig) && isRecord(modelsConfig.desktopProviderNames) ? modelsConfig.desktopProviderNames : {};
-        if (typeof names[providerId] === "string") option.providerLabel = `${names[providerId]} · Custom`;
+        if (typeof names[providerId] === "string") option.providerLabel = names[providerId];
         options.push(option);
       }
     }

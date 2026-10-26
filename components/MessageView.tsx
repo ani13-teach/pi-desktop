@@ -190,6 +190,7 @@ interface Props {
   toolResults?: Map<string, ToolResultMessage>;
   hideSubagentActivity?: boolean;
   modelNames?: Record<string, string>;
+  providerNames?: Record<string, string>;
   cwd?: string;
   onOpenFile?: LocalFileOpenHandler;
   onOpenSession?: (sessionId: string) => void;
@@ -265,13 +266,13 @@ function haveSameRelevantToolResults(
   return true;
 }
 
-export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, hideSubagentActivity = false, modelNames, cwd, onOpenFile, onOpenSession, entryId, searchBlock, onFork, forking, onNavigate, onEditContent, showTimestamp, prevTimestamp, sessionId, writtenFiles }: Props) {
+export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, hideSubagentActivity = false, modelNames, providerNames, cwd, onOpenFile, onOpenSession, entryId, searchBlock, onFork, forking, onNavigate, onEditContent, showTimestamp, prevTimestamp, sessionId, writtenFiles }: Props) {
   if (hideSubagentActivity && isSubagentInternalMessage(message)) return null;
   if (message.role === "user") {
     return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onFork={onFork} forking={forking} onNavigate={onNavigate} onEditContent={onEditContent} />;
   }
   if (message.role === "assistant") {
-    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} hideSubagentActivity={hideSubagentActivity} modelNames={modelNames} cwd={cwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} writtenFiles={writtenFiles} />;
+    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} hideSubagentActivity={hideSubagentActivity} modelNames={modelNames} providerNames={providerNames} cwd={cwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} writtenFiles={writtenFiles} />;
   }
   if (message.role === "toolResult") {
     // Rendered inline under its toolCall — skip standalone rendering if paired
@@ -293,6 +294,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     && prev.hideSubagentActivity === next.hideSubagentActivity
     && haveSameRelevantToolResults(prev.message, prev.toolResults, next.toolResults)
     && prev.modelNames === next.modelNames
+    && prev.providerNames === next.providerNames
     && prev.cwd === next.cwd
     && prev.onOpenFile === next.onOpenFile
     && prev.onOpenSession === next.onOpenSession
@@ -596,6 +598,7 @@ function AssistantMessageView({
   toolResults,
   hideSubagentActivity,
   modelNames,
+  providerNames,
   cwd,
   onOpenFile,
   onOpenSession,
@@ -611,6 +614,7 @@ function AssistantMessageView({
   toolResults?: Map<string, ToolResultMessage>;
   hideSubagentActivity?: boolean;
   modelNames?: Record<string, string>;
+  providerNames?: Record<string, string>;
   cwd?: string;
   onOpenFile?: LocalFileOpenHandler;
   onOpenSession?: (sessionId: string) => void;
@@ -763,7 +767,7 @@ function AssistantMessageView({
         }}
       >
         {message.model && (
-          <ModelLabel name={getModelDisplayName(message.provider, message.model, modelNames)} provider={message.provider} />
+          <ModelLabel name={getModelDisplayName(message.provider, message.model, modelNames)} provider={message.provider ? providerNames?.[message.provider] ?? message.provider : undefined} />
         )}
         {isStreaming && (() => {
           const est = Math.round(estimatedTokens);

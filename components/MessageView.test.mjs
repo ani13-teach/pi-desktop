@@ -63,6 +63,26 @@ test("model labels keep the message channel when the current configuration chang
   assert.doesNotMatch(legacy, /\(undefined\)|old-channel/);
 });
 
+test("reply labels resolve internal channel IDs for saved and streaming messages", () => {
+  const provider = "desktop-custom-legacy-bbccb9c002d5ed5994789fd8";
+  const message = Object.freeze({ role: "assistant", provider, model: "gpt-6.1", content: [{ type: "text", text: "你好" }] });
+  const props = {
+    modelNames: { [provider + ":gpt-6.1"]: "GPT-6.1 Sol" },
+    providerNames: { [provider]: "哈尔", "other-channel": "另一个渠道" },
+  };
+  for (const isStreaming of [false, true]) {
+    const html = renderMessage(message, { ...props, isStreaming });
+    assert.match(html, /title="GPT-6.1 Sol \(哈尔\)"/);
+    assert.match(html, />\(哈尔\)<\/span>/);
+    assert.doesNotMatch(html, /desktop-custom-|另一个渠道/);
+  }
+  assert.equal(message.provider, provider);
+  const changed = { ...props, providerNames: { [provider]: "新名称" } };
+  assert.equal(MessageView.compare({ message, ...props }, { message, ...changed }), false);
+  assert.match(renderMessage(message, changed), /title="GPT-6.1 Sol \(新名称\)"/);
+  assert.match(renderMessage({ ...message, provider: undefined }, props), /title="gpt-6.1"/);
+});
+
 test("previews the first thinking line and reveals the full text with the saved default", () => {
   const previousWindow = globalThis.window;
   try {

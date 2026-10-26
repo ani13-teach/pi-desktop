@@ -15,6 +15,7 @@ import type { LocalFileOpenHandler } from "@/lib/file-links";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import { ChatMinimap, type MinimapQuestion } from "./ChatMinimap";
 import { ExtensionStatusBar } from "./ExtensionStatusBar";
+import { GrillTaskBar } from "./GrillTaskBar";
 import { GrillDialog } from "./GrillDialog";
 import { normalizeGrillUi } from "@/lib/grill-ui";
 import { AnsiText } from "./AnsiText";
@@ -207,11 +208,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, sessi
 
   const {
     loading, error, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, streamState,
-    agentRunning, bashRunning, pendingBash, modelNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
+    agentRunning, bashRunning, pendingBash, modelNames, providerNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId,
     isCompacting, compactError, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
     notices, extensionDialog, extensionCustomUi, extensionStatuses, extensionWidgets, todoUpdatedInThisView, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused,
+    grillTask, handleGrillTaskAction,
     isAutoModelSelection,
     agentPhase,
     isNew,
@@ -805,8 +807,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, sessi
       </div>
 
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        {!extensionDialog && grillTask && <GrillTaskBar task={grillTask} busy={sessionBusy} onAction={action => handleGrillTaskAction(grillTask, action)} />}
         {extensionDialog && (
-          <ExtensionDialog key={extensionDialog.id} request={extensionDialog} onRespond={respondToExtensionUi} />
+          <ExtensionDialog key={extensionDialog.id} request={extensionDialog} draftScope={session?.id ?? ""} onRespond={respondToExtensionUi} />
         )}
         {extensionCustomUi && (
           <ExtensionCustomPanel key={extensionCustomUi.id} request={extensionCustomUi} onInput={sendExtensionCustomInput} />
@@ -861,6 +864,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, sessi
                     toolResults={toolResultsMap}
                     hideSubagentActivity={hideSubagentActivity}
                     modelNames={modelNames}
+                    providerNames={providerNames}
                     cwd={messageCwd}
                     onOpenFile={onOpenFile}
                     onOpenSession={onOpenSession}
@@ -975,7 +979,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, sessi
                 if (liveSubagentEnd >= 0 && streamState.isStreaming && hasStreamingContent && streamingMessage?.role === "assistant") {
                   const streamingSplit = splitFinalAssistantBlocks(streamingMessage, { ...displayOptions, isStreaming: true });
                   if (streamingSplit.processBlocks.length > 0) {
-                    processViews.push(<MessageView key="live-process" message={withAssistantBlocks(streamingMessage, streamingSplit.processBlocks)} toolResults={toolResultsMap} hideSubagentActivity={hideSubagentActivity} isStreaming modelNames={modelNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} />);
+                    processViews.push(<MessageView key="live-process" message={withAssistantBlocks(streamingMessage, streamingSplit.processBlocks)} toolResults={toolResultsMap} hideSubagentActivity={hideSubagentActivity} isStreaming modelNames={modelNames} providerNames={providerNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} />);
                     streamingInProcess = true;
                     if (streamingSplit.answerBlocks.length > 0) {
                       streamingProcessAnswer = withAssistantBlocks(streamingMessage, streamingSplit.answerBlocks);
@@ -1030,7 +1034,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, sessi
                   {visibleRendered.slice(startIndex)}
                   {streamState.isStreaming && hasStreamingContent && streamState.streamingMessage && (!streamingInProcess || streamingProcessAnswer) && (
                     <div data-scroll-key="streaming-tail">
-                      <MessageView message={streamingProcessAnswer ?? streamState.streamingMessage as AgentMessage} toolResults={toolResultsMap} hideSubagentActivity={hideSubagentActivity} isStreaming modelNames={modelNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} />
+                      <MessageView message={streamingProcessAnswer ?? streamState.streamingMessage as AgentMessage} toolResults={toolResultsMap} hideSubagentActivity={hideSubagentActivity} isStreaming modelNames={modelNames} providerNames={providerNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} />
                     </div>
                   )}
                 </>
@@ -1296,10 +1300,12 @@ function getExtensionDialogSummary(request: ExtensionDialogRequest): string | un
 
 function ExtensionDialog({
   request,
+  draftScope,
   onRespond,
 }: {
   request: ExtensionDialogRequest;
-  onRespond: (request: ExtensionDialogRequest, response: { value: string } | { confirmed: boolean } | { cancelled: true }) => void;
+  draftScope: string;
+  onRespond: (request: ExtensionDialogRequest, response: { value: string } | { confirmed: boolean } | { cancelled: true }) => Promise<boolean>;
 }) {
   const { t } = useI18n();
   const [value, setValue] = useState(request.method === "editor" ? request.prefill ?? "" : "");
@@ -1326,7 +1332,7 @@ function ExtensionDialog({
 
   if (request.method === "select") {
     const grill = normalizeGrillUi(request.grill, request.options);
-    if (grill) return <GrillDialog key={request.id} request={request} grill={grill} onRespond={onRespond} />;
+    if (grill) return <GrillDialog key={request.id} request={request} grill={grill} draftScope={draftScope} onRespond={onRespond} />;
   }
 
   const submitValue = () => {

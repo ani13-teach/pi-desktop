@@ -59,7 +59,7 @@ test("models.json and the registry are merged, models.json first, without duplic
 test("custom labels do not replace stable routing identities", () => {
   const options = collectModelOptions({ providers: { "desktop-custom-unit": { models: [{ id: "manual" }] } }, desktopProviderNames: { "desktop-custom-unit": "openrouter" } }, null);
   assert.equal(options[0].provider, "desktop-custom-unit");
-  assert.equal(options[0].providerLabel, "openrouter · Custom");
+  assert.equal(options[0].providerLabel, "openrouter");
   assert.equal(spec(options[0]), "desktop-custom-unit/manual");
 });
 

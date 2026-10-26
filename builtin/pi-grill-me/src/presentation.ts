@@ -26,5 +26,6 @@ export function editActions(s: Snapshot, stageId?: string): GrillAction[] {
     .map(q => ({ kind: 'edit', option: `修改 ${q.id}：${q.question}`, label: `修改：${q.question}`, targetId: q.id }));
 }
 export function finalBody(s: Snapshot, boundary: string): string {
-  return `${decisionBoundary(s)}${s.feedback?.length ? `\n\n待核对反馈：\n${s.feedback.map(f => f.text).join('\n\n')}` : ''}\n\n完整边界：\n${boundary}`;
+  const decision = decisionBoundary(s);
+  return `${decision}${s.feedback?.length ? `\n\n待核对反馈：\n${s.feedback.map(f => f.text).join('\n\n')}` : ''}${boundary === decision ? '' : `\n\n完整边界：\n${boundary}`}`;
 }

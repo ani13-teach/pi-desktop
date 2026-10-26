@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { grillDraftStore } from "@/lib/grill-draft-store";
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -150,7 +151,8 @@ export async function DELETE(
 ) {
   const { id } = await params;
   try {
-    const filePath = await resolveSessionPath(id);
+    const rpc = getRpcSession(id);
+    const filePath = (rpc?.isAlive() ? rpc.sessionFile : undefined) || await resolveSessionPath(id);
     if (!filePath) {
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
@@ -302,6 +304,19 @@ export async function DELETE(
       invalidateSessionPathCache(deletedId);
     }
     invalidateSessionListCache();
+    const cleanupFailedSessionIds: string[] = [];
+    for (const deletedId of deletedSessionIds) {
+      try { await grillDraftStore.clearScope(deletedId); }
+      catch (error) {
+        cleanupFailedSessionIds.push(deletedId);
+        console.error("[grill-draft] session deleted; draft cleanup failed", { sessionId: deletedId, error: String(error) });
+      }
+    }
+    if (cleanupFailedSessionIds.length) {
+      return NextResponse.json({ code: "session_deleted_draft_cleanup_failed", sessionDeleted: true,
+        deletedSessionIds: [...deletedSessionIds], cleanupFailedSessionIds,
+        error: "Session deleted, but draft cleanup failed. Do not retry session deletion." }, { status: 500 });
+    }
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });

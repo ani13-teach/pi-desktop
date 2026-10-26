@@ -10,6 +10,8 @@ import { createToolScopeGuard, installExtensionToolScope, isToolInSessionScope, 
 import { BUILTIN_TOOL_NAMES } from "./subagent-core/agent-types";
 import { validateAgentImages } from "./image-attachments";
 import { normalizeGrillUi, acceptsGrillResponse, GRILL_TASK_STATUS_KEY, parseGrillTaskStatus } from "./grill-ui";
+import { draftTarget, grillDraftStore, type DraftTarget } from "./grill-draft-store";
+import type { GrillDraftCommand } from "./grill-draft-contract";
 import { invalidateModelsCache } from "./models-cache";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
 import { applyDesktopModelSelections, getDesktopModelSelections, isDesktopModelEnabled } from "./auth-model-settings";
@@ -254,6 +256,7 @@ export class AgentSessionWrapper {
   private extensionUiAbortController = new AbortController();
   private extensionStatuses = new Map<string, string>();
   private grillTaskActionPending = false;
+  private acceptedDraftRequests = new Map<string, { revision: string; target: DraftTarget }>();
   private extensionWidgets = new Map<string, ExtensionWidgetItem>();
   private activeExtensionWidgets = new Map<string, ActiveExtensionWidget>();
   private extensionWidgetGenerations = new Map<string, number>();
@@ -1098,6 +1101,26 @@ export class AgentSessionWrapper {
         return null;
       }
 
+      case "grill_draft": {
+        if (!["read", "write", "clear"].includes(command.action as string) || typeof command.requestId !== "string"
+          || typeof command.revision !== "string" || typeof command.clientId !== "string" || !command.clientId || command.clientId.length > 128
+          || !Number.isSafeInteger(command.editSeq) || (command.editSeq as number) < 0
+          || !(command.expectedStamp === null || typeof command.expectedStamp === "string")) throw new Error("Invalid draft command");
+        return grillDraftStore.execute(command as unknown as GrillDraftCommand, () => {
+          const request = this.pendingUiRequests.get(command.requestId as string);
+          const grill = request?.method === "select" ? normalizeGrillUi(request.grill, request.options as string[]) : undefined;
+          if (grill && grill.revision === command.revision && !(typeof request?.expiresAt === "number" && Date.now() >= request.expiresAt)) {
+            const entry = [...this.inner.sessionManager.getBranch()].reverse().find(e => e.type === "custom" && e.customType === "grill-me/state");
+            const state = entry?.type === "custom" ? entry.data as { id?: string; revision?: string; status?: string } : undefined;
+            if (state && (state.id !== grill.sessionId || state.revision !== grill.revision || state.status !== "open")) return undefined;
+            return draftTarget(this.sessionId, request!.title as string, grill);
+          }
+          // An accepted response consumes its pending request before the client can CAS-clear.
+          const receipt = this.acceptedDraftRequests.get(command.requestId as string);
+          return command.action === "clear" && receipt && receipt.revision === command.revision ? receipt.target : undefined;
+        });
+      }
+
       case "grill_task_action": {
         const action = command.action;
         if ((action !== "resume" && action !== "cancel") || typeof command.taskId !== "string" || typeof command.revision !== "string") {
@@ -1270,6 +1293,13 @@ export class AgentSessionWrapper {
     if (request?.method === "select" && request.grill) {
       const grill = normalizeGrillUi(request.grill, request.options as string[]);
       if (!grill || (!("cancelled" in response && response.cancelled === true) && (!("value" in response) || !acceptsGrillResponse(response.value, grill)))) return false;
+    }
+    if (request?.method === "select") {
+      const grill = normalizeGrillUi(request.grill, request.options as string[]);
+      if (grill) {
+        this.acceptedDraftRequests.set(response.id, { revision: grill.revision, target: draftTarget(this.sessionId, request.title as string, grill) });
+        if (this.acceptedDraftRequests.size > 500) this.acceptedDraftRequests.delete(this.acceptedDraftRequests.keys().next().value!);
+      }
     }
     pending.resolve(response);
     return true;
@@ -1661,6 +1691,10 @@ export class AgentSessionWrapper {
       if (timeout) timeoutId = setTimeout(() => settle(defaultValue), timeout);
       abortSignal.addEventListener("abort", onAbort, { once: true });
 
+      if (request.method === "select") {
+        const grill = normalizeGrillUi(request.grill, request.options as string[]);
+        if (grill) void grillDraftStore.observe(draftTarget(this.sessionId, request.title as string, grill)).catch(error => console.error("[grill-draft]", error));
+      }
       this.pendingUiRequests.set(id, fullRequest as AgentEvent);
       this.pendingUiResponses.set(id, {
         resolve: (response) => settle(parseResponse(response)),
@@ -1714,6 +1748,19 @@ export class AgentSessionWrapper {
       },
       onTerminalInput: () => () => {},
       setStatus: (key, text) => {
+        if (key === GRILL_TASK_STATUS_KEY) {
+          // Status is only a trigger: the persisted branch ENTRY is the authority.
+          const seen = new Set<string>();
+          for (const entry of [...this.inner.sessionManager.getBranch()].reverse()) {
+            if (entry.type !== "custom" || entry.customType !== "grill-me/state") continue;
+            const data = entry.data as { id?: string; status?: string } | undefined;
+            if (!data || typeof data.id !== "string" || seen.has(data.id)) continue;
+            seen.add(data.id);
+            if (data.status === "cancelled" || data.status === "archived") {
+              void grillDraftStore.clearScope(this.sessionId, data.id).catch(error => console.error("[grill-draft]", error));
+            }
+          }
+        }
         if (text === undefined) this.extensionStatuses.delete(key);
         else this.extensionStatuses.set(key, text);
         this.emit({

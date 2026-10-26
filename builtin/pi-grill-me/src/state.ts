@@ -1,7 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
-import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
+import { resolve } from 'node:path';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 
 import { GRILL_TASK_STATUS_KEY, type GrillTaskStatus } from './ui-wire.ts';
@@ -338,46 +336,11 @@ export function newSnapshot(view: View, query: string, reason: string): Snapshot
   return { schema: 1, id: randomUUID(), revision: randomUUID(), owner: view.owner,
     query: text(query, 'query'), reason: text(reason, 'reason', 2000), status: 'open', confirmation: 'scope-review', questions: [], createdAt: now, updatedAt: now };
 }
-async function safeDirectory(path: string): Promise<void> {
-  try { await mkdir(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-  const stat = await lstat(path);
-  if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('拒绝符号链接或非目录状态路径。');
-}
-function contained(parent: string, child: string): boolean {
-  const diff = relative(parent, child);
-  return diff !== '' && diff !== '..' && !diff.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(diff);
-}
-export async function writeMirror(snapshot: Snapshot): Promise<string> {
-  if (!uuid.test(snapshot.revision)) throw new Error('状态路径标识无效。');
-  const workspace = await realpath(snapshot.owner.workspace);
-  const root = join(workspace, '.grill-me');
-  await safeDirectory(root);
-  if (!contained(workspace, await realpath(root))) throw new Error('状态目录超出工作目录。');
-  // Each revision has a new directory: old branches never share a mutable disk file.
-  const folder = join(root, snapshot.revision);
-  await mkdir(folder, { mode: 0o700 });
-  const target = join(folder, 'session.json');
-  const temporary = join(folder, `${randomUUID()}.tmp`);
-  let created = false;
-  try {
-    if (!(await lstat(folder)).isDirectory() || (await lstat(folder)).isSymbolicLink()
-      || !contained(root, await realpath(folder))) throw new Error('状态目录不安全。');
-    const handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0), 0o600);
-    created = true;
-    try { await handle.writeFile(`${JSON.stringify(snapshot)}\n`, 'utf8'); await handle.sync(); } finally { await handle.close(); }
-    if ((await lstat(root)).isSymbolicLink() || (await lstat(folder)).isSymbolicLink()
-      || dirname(await realpath(folder)) !== await realpath(root)) throw new Error('状态目录发生变化。');
-    await rename(temporary, target);
-    created = false;
-    return target;
-  } finally { if (created) await unlink(temporary).catch(() => undefined); }
-}
 export async function commit(pi: ExtensionAPI, ctx: ExtensionContext, expected: View, next: Snapshot): Promise<View> {
   return serial(JSON.stringify(expected.owner), async () => {
     const actual = readView(ctx);
     if (actual.token !== expected.token || actual.snapshot?.revision !== expected.snapshot?.revision) throw new Error('澄清分支或版本已变化，未保存本次操作。');
     const snapshot = validateSnapshot({ ...next, owner: actual.owner, revision: randomUUID(), updatedAt: Date.now() });
-    // Append first: even a failed mirror leaves the authoritative execution guard in place.
     pi.appendEntry(ENTRY, snapshot);
     const appended = readView(ctx);
     if (JSON.stringify(appended.owner) !== JSON.stringify(actual.owner)
@@ -385,7 +348,6 @@ export async function commit(pi: ExtensionAPI, ctx: ExtensionContext, expected: 
       throw new Error('保存期间会话或分支变化；状态已写入原分支，本次操作未在当前分支完成。');
     }
     publishTaskStatus(ctx, appended.snapshot);
-    await writeMirror(snapshot);
     const saved = readView(ctx);
     if (saved.token !== appended.token || JSON.stringify(saved.owner) !== JSON.stringify(actual.owner)
       || saved.snapshot?.id !== snapshot.id || saved.snapshot.revision !== snapshot.revision) {

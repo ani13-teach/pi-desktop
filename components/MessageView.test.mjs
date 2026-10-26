@@ -29,6 +29,13 @@ function renderMessage(message, props = {}) {
   );
 }
 
+test("hidden custom messages never render, including compaction summaries", () => {
+  for (const customType of ["grill-me/state", "compaction", "other"]) {
+    assert.equal(renderMessage({ role: "custom", customType, display: false, content: "PRIVATE CONTENT" }), "");
+  }
+  assert.notEqual(renderMessage({ role: "custom", customType: "compaction", display: true, content: "Visible summary" }), "");
+});
+
 test("updates a reused message when its written files change", () => {
   const props = { message: { role: "assistant", content: [] } };
   assert.equal(MessageView.compare(props, props), true);

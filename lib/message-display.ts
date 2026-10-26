@@ -15,6 +15,7 @@ export function isDisplayableAssistantBlock(block: AssistantContentBlock, option
 
 /** A display projection only; never remove internal results from model context. */
 export function isDisplayableMessage(message: AgentMessage, options: DisplayOptions = {}): boolean {
+  if (message.role === "custom" && message.display === false) return false;
   if (options.hideSubagentActivity && isSubagentInternalMessage(message)) return false;
   if (message.role === "assistant") {
     return getDisplayableAssistantBlocks(message, options).length > 0 || !!getAssistantErrorMessage(message, options);
@@ -26,9 +27,9 @@ export function getThinkingPreview(thinking: string): string {
   return thinking.trimStart().match(/^[^\r\n]{0,240}/u)?.[0].trimEnd() ?? "";
 }
 
-export function isMessageGroupAnchor(message: { role?: AgentMessage["role"]; customType?: string }): boolean {
+export function isMessageGroupAnchor(message: { role?: AgentMessage["role"]; customType?: string; display?: boolean }): boolean {
   return message.role === "user"
-    || (message.role === "custom" && message.customType === "compaction");
+    || (message.role === "custom" && message.display !== false && message.customType === "compaction");
 }
 
 export function isEmptyThinkingBlock(block: AssistantContentBlock, options: DisplayOptions = {}): block is ThinkingContent {

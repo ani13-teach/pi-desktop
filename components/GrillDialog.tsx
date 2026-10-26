@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { grillKeyboardIntent, type GrillUiMetadata } from "@/lib/grill-ui";
-import { clearGrillDraft, grillDraftKey, grillDraftStamp, readGrillDraft, writeGrillDraft, type GrillDraft } from "@/lib/grill-drafts";
+import { createGrillDraftClient, type GrillDraft } from "@/lib/grill-drafts";
 import { encodeGrillResponse } from "@/builtin/pi-grill-me/src/ui-wire";
 import type { ExtensionUiRequest } from "@/lib/types";
 
@@ -30,21 +30,24 @@ const prose: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere",
 
 export function GrillDialog(props: Props) {
   const { grill, request, draftScope } = props;
-  const draftKey = grillDraftKey({ scope: draftScope ?? "", taskId: grill.sessionId, screen: grill.screen,
-    questionId: grill.questionId, content: JSON.stringify([grill.heading ?? request.title, grill.body, grill.sections,
-      grill.actions.filter(a => a.kind === "answer").map(a => [a.option, a.label])]) });
-  return <GrillPanel key={JSON.stringify([draftScope, request.id, grill.revision, draftKey])} {...props} draftKey={draftKey} />;
+  return <GrillPanel key={JSON.stringify([draftScope, request.id, grill])} {...props} />;
 }
 
-function GrillPanel({ request, grill, onRespond, draftKey }: Props & { draftKey: string }) {
+function GrillPanel({ request, grill, onRespond, draftScope }: Props) {
   const { t } = useI18n();
   const inline = grill.interaction === "inline-v1";
   const question = grill.screen === "question";
-  const [draft, setDraft] = useState<GrillDraft>(() => {
-    const value = readGrillDraft(draftKey);
-    if (value.text || value.option) writeGrillDraft(draftKey, value);
-    return value;
-  });
+  const [client] = useState(() => createGrillDraftClient(draftScope ?? "", request.id, grill.revision));
+  const [draft, setDraft] = useState<GrillDraft>({ text: "" });
+  const [loading, setLoading] = useState(true);
+  const [saveError, setSaveError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const edited = useRef(false);
+  const showSaveError = (error: unknown) => {
+    if (!mounted.current) return;
+    const collision = error instanceof Error && error.message === "conflict";
+    setConflict(collision); setSaveError(t(collision ? "grill.draftConflict" : "grill.draftFailed"));
+  };
   const [collapsed, setCollapsed] = useState(false);
   const [ending, setEnding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,38 +67,53 @@ function GrillPanel({ request, grill, onRespond, draftKey }: Props & { draftKey:
   const hasText = !!draft.text.trim();
   const length = draft.text.length + (question ? selected?.option.length ?? 0 : 0);
   const expired = request.expiresAt !== undefined && now >= request.expiresAt;
-  const blocked = busy || expired;
-  const updateDraft = (next: GrillDraft) => { writeGrillDraft(draftKey, next); setDraft(next); setError(""); };
+  const exitBlocked = busy || expired;
+  const blocked = exitBlocked || loading;
+  const updateDraft = (next: GrillDraft) => {
+    edited.current = true; setDraft(next); setError("");
+    void client.save(next).then(() => { if (mounted.current) setSaveError(""); }, showSaveError);
+  };
+  useEffect(() => {
+    let active = true;
+    void client.load().then(value => { if (active && !edited.current) setDraft(value); }, error => { if (active) showSaveError(error); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; client.dispose(); };
+  }, [client]);
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { composing.current = false; dialog.current?.focus({ preventScroll: true }); }, [collapsed]);
   useEffect(() => {
     if (request.expiresAt === undefined) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [request.expiresAt]);
+    const expiry = setTimeout(() => client.dispose(), Math.max(0, request.expiresAt - Date.now()));
+    return () => { clearInterval(timer); clearTimeout(expiry); };
+  }, [client, request.expiresAt]);
 
-  const respond = (response: { value: string } | { cancelled: true }, preserveDraft = false) => {
-    if (composing.current || sent.current || (request.expiresAt !== undefined && Date.now() >= request.expiresAt)) return;
-    const stamp = grillDraftStamp(draftKey);
+  const respond = async (response: { value: string } | { cancelled: true }, exit?: "pause" | "cancel") => {
+    const exiting = exit !== undefined || "cancelled" in response;
+    if ((!exiting && loading) || composing.current || sent.current || (request.expiresAt !== undefined && Date.now() >= request.expiresAt)) return;
     sent.current = true; setBusy(true); setError("");
-    const finish = (success: boolean) => {
-      if (success && !preserveDraft) clearGrillDraft(draftKey, stamp);
-      if (!mounted.current) return;
-      if (!success) { sent.current = false; setBusy(false); setError(t("grill.sendFailed")); }
-    };
+    let stamp: string | null | undefined;
+    try { stamp = await client.flush(); }
+    catch (error) {
+      showSaveError(error);
+      if (!exiting) { sent.current = false; if (mounted.current) setBusy(false); return; }
+    }
     try {
-      const result = onRespond(request, response);
-      if (result && typeof (result as Promise<unknown>).then === "function") {
-        void Promise.resolve(result).then(value => finish(value !== false), () => finish(false));
-      } else finish(result !== false);
-    } catch { finish(false); }
+      const accepted = await onRespond(request, response);
+      if (accepted === false) throw new Error("rejected");
+      client.dispose();
+      if (exit !== "pause" && stamp !== undefined) await client.clear(stamp).catch(showSaveError);
+    } catch {
+      sent.current = false;
+      if (mounted.current) { setBusy(false); setError(t("grill.sendFailed")); }
+    }
   };
   const intent = (value: "pause" | "cancel" | "feedback" | "answer") => {
     if ((value === "answer" || value === "feedback") && length > 4000) return;
     respond({ value: encodeGrillResponse(grill, { intent: value,
       ...(value === "answer" && selected ? { option: selected.option } : {}),
-      ...((value === "answer" || value === "feedback") && hasText ? { text: draft.text } : {}) }) }, value === "pause");
+      ...((value === "answer" || value === "feedback") && hasText ? { text: draft.text } : {}) }) }, value === "pause" || value === "cancel" ? value : undefined);
   };
   const answer = () => {
     if (!selected && !hasText) return;
@@ -126,7 +144,7 @@ function GrillPanel({ request, grill, onRespond, draftKey }: Props & { draftKey:
     style={{ position: "absolute", inset: 0, zIndex: 90, display: "flex", alignItems: collapsed ? "flex-start" : "center", justifyContent: "center", padding: "clamp(8px, 2vw, 20px)", pointerEvents: "none", fontFamily: "inherit", fontSize: 14 }}>
     {collapsed ? <button type="button" aria-expanded={false} onClick={() => setCollapsed(false)} style={{ ...buttonStyle, pointerEvents: "auto", width: "min(760px, 100%)" }}>
       Grill Me · {heading} · {t("chat.extensionExpand")} {countdown}
-    </button> : <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={heading} data-grill-screen={grill.screen}
+    </button> : <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-busy={loading || busy} aria-label={heading} data-grill-screen={grill.screen}
       style={{ pointerEvents: "auto", width: "min(760px, 100%)", maxHeight: "100%", minWidth: 0, display: "flex", flexDirection: "column", background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "0 20px 60px rgba(0,0,0,.28)", overflow: "hidden", outline: "none" }}>
       <header style={{ flexShrink: 0, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "10px 14px", borderBottom: "1px solid var(--border)" }}>
         <span style={{ color: "var(--accent)", fontSize: 12, fontWeight: 600 }}>Grill Me</span>
@@ -180,10 +198,18 @@ function GrillPanel({ request, grill, onRespond, draftKey }: Props & { draftKey:
         {edits.length > 0 && <div data-grill-edits style={{ display: "grid", gap: 8, marginTop: 12 }}>{edits.map((action) => <button key={action.option} type="button" disabled={blocked || (inline && hasText)} data-grill-action="edit" onClick={() => respond({ value: action.option })} style={{ ...button(blocked || (inline && hasText)), color: "var(--accent)" }}>{action.label ?? action.option}</button>)}</div>}
       </div>
       <footer data-grill-footer style={{ flexShrink: 0, display: "flex", flexWrap: "wrap", gap: 8, padding: "10px 14px", borderTop: "1px solid var(--border)", background: "var(--bg-panel)", maxHeight: "45vh", overflowY: "auto" }}>
+        {saveError && <div role="alert" style={{ width: "100%", color: "var(--error, #d9534f)" }}>
+          {saveError} <button type="button" disabled={loading || busy} onClick={() => {
+            setLoading(true);
+            const operation = conflict ? client.load().then(value => { if (mounted.current) { edited.current = false; setDraft(value); } }) : client.retry();
+            void operation.then(() => { if (mounted.current) { setSaveError(""); setConflict(false); } }, showSaveError)
+              .finally(() => { if (mounted.current) setLoading(false); });
+          }}>{t(conflict ? "grill.loadRemoteDraft" : "grill.retryDraft")}</button>
+        </div>}
         {error && <div role="alert" style={{ width: "100%", color: "var(--error, #d9534f)", overflowWrap: "anywhere" }}>{error}</div>}
         {ending ? <>
           <span style={{ width: "100%" }}>{t("grill.endConfirm")}</span>
-          <button type="button" data-grill-confirm-end disabled={blocked} onClick={() => intent("cancel")} style={button(blocked)}>{t("grill.endTask")}</button>
+          <button type="button" data-grill-confirm-end disabled={exitBlocked} onClick={() => intent("cancel")} style={button(exitBlocked)}>{t("grill.endTask")}</button>
           <button type="button" disabled={blocked} onClick={() => setEnding(false)} style={button(blocked)}>{t("grill.keepTask")}</button>
         </> : <>
           {question && (answers.length > 0 || inline) && <button type="button" data-grill-submit-answer disabled={blocked || (!selected && !(inline && hasText)) || (inline && length > 4000)} onClick={answer}
@@ -191,15 +217,15 @@ function GrillPanel({ request, grill, onRespond, draftKey }: Props & { draftKey:
           {inline && !question && hasText && <button type="button" data-grill-submit-feedback disabled={blocked || length > 4000} onClick={() => intent("feedback")} style={{ ...button(blocked || length > 4000), ...primary, order: 3, marginLeft: "auto", flex: "0 1 auto" }}>{t("grill.submitAdjustment")}</button>}
           {controls.map((action) => {
             if (inline && action.kind === "custom") return null;
-            const disabled = blocked || (inline && hasText && action.kind !== "pause");
+            const disabled = action.kind === "pause" ? exitBlocked : blocked || (inline && hasText);
             if (inline && !question && hasText && (action.kind === "confirm" || action.kind === "next")) return null;
             return <button key={action.option} type="button" disabled={disabled} data-grill-action={action.kind}
-              onClick={() => { if (inline && action.kind === "pause") intent("pause"); else respond({ value: action.option }); }}
+              onClick={() => { if (inline && action.kind === "pause") intent("pause"); else respond({ value: action.option }, action.kind === "pause" ? "pause" : undefined); }}
               style={{ ...button(disabled), ...(action.kind === "confirm" || action.kind === "next" ? { ...primary, order: 3, marginLeft: "auto", flex: "0 1 auto" } : {}) }}>
               {inline && action.kind === "confirm" ? t(grill.screen === "final-review" ? "grill.confirmContinue" : "grill.confirmStage") : action.label ?? action.option}
             </button>;
           })}
-          <button type="button" data-grill-end disabled={blocked} onClick={() => { if (inline) setEnding(true); else respond({ cancelled: true }); }} style={button(blocked)}>{t(inline ? "grill.endTask" : "chat.cancel")}</button>
+          <button type="button" data-grill-end disabled={exitBlocked} onClick={() => { if (inline) setEnding(true); else respond({ cancelled: true }); }} style={button(exitBlocked)}>{t(inline ? "grill.endTask" : "chat.cancel")}</button>
         </>}
       </footer>
     </div>}

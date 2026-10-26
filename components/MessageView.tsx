@@ -12,8 +12,7 @@ import { IncrementalTokenRate } from "@/lib/incremental-token-rate";
 import { copyText } from "@/lib/clipboard";
 import { useI18n } from "@/hooks/useI18n";
 import { parseCompactionSummary } from "@/lib/compaction-summary";
-import { getAssistantErrorMessage, getThinkingPreview, isDisplayableAssistantBlock } from "@/lib/message-display";
-import { isSubagentInternalMessage } from "@/lib/subagent-display";
+import { getAssistantErrorMessage, getThinkingPreview, isDisplayableAssistantBlock, isDisplayableMessage } from "@/lib/message-display";
 import { parseUnifiedPatch, type SplitDiffCell } from "@/lib/patch";
 import { isEditToolName } from "@/lib/tool-names";
 import { isThinkingExpandedByDefault, THINKING_EXPANDED_EVENT } from "@/lib/thinking-expansion-preference";
@@ -267,7 +266,7 @@ function haveSameRelevantToolResults(
 }
 
 export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, hideSubagentActivity = false, modelNames, providerNames, cwd, onOpenFile, onOpenSession, entryId, searchBlock, onFork, forking, onNavigate, onEditContent, showTimestamp, prevTimestamp, sessionId, writtenFiles }: Props) {
-  if (hideSubagentActivity && isSubagentInternalMessage(message)) return null;
+  if (!isDisplayableMessage(message, { isStreaming, hideSubagentActivity, toolResults })) return null;
   if (message.role === "user") {
     return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onFork={onFork} forking={forking} onNavigate={onNavigate} onEditContent={onEditContent} />;
   }

@@ -62,5 +62,6 @@ export function planBatch(s: Snapshot, questions: QuestionInput[], input: Planni
     next.requirementsComplete = input.requirements_complete;
   }
   if (changed) next = { ...reopen(next), confirmation: next.confirmation ?? 'required' };
-  return validateSnapshot(next);
+  const validated = validateSnapshot(next);
+  return changed ? validated : s;
 }

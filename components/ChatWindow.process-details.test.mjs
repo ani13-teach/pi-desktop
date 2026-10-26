@@ -18,6 +18,19 @@ test("groups live subagent calls without opening their process by default", () =
   assert.doesNotMatch(source, /onBeforeResize|onAfterResize|viewportAnchor/);
 });
 
+test("filters hidden messages before card creation and only creates nonempty process groups", () => {
+  const renderStart = source.indexOf("const renderMessage =");
+  const visibilityGuard = source.indexOf("if (!isDisplayableMessage(msg, displayOptions)) return null;", renderStart);
+  const cardStart = source.indexOf("<MessageView", renderStart);
+  assert.ok(visibilityGuard > renderStart && visibilityGuard < cardStart);
+  const customStart = source.indexOf('if (processMessage.role === "custom")');
+  const customGuard = source.indexOf("if (!isDisplayableMessage(processMessage, displayOptions)) continue;", customStart);
+  const append = source.indexOf("processViews.push", customStart);
+  assert.ok(customGuard > customStart && customGuard < append);
+  assert.match(source, /if \(processViews\.length > 0\) \{/);
+  assert.match(source, /messageKeyFor\(messages\[idx\], entryIds\[idx\]\)/);
+});
+
 test("expands process details when a completed turn has no final answer", () => {
   assert.match(source, /const \[expanded, setExpanded\] = useState\(defaultExpanded\)/);
   assert.match(source, /defaultExpanded=\{!isLiveTail && !finalAnswerMessage\}/);

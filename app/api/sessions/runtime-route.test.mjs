@@ -10,8 +10,17 @@ const listRoute = await readFile(new URL("./route.ts", import.meta.url), "utf8")
 const detailRoute = await readFile(new URL("./[id]/route.ts", import.meta.url), "utf8");
 const contextRoute = await readFile(new URL("./[id]/context/route.ts", import.meta.url), "utf8");
 const stateRoute = await readFile(new URL("./[id]/state/route.ts", import.meta.url), "utf8");
+const fixtureRoot = await mkdtemp(join(tmpdir(), "pi-runtime-routes-"));
+const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+process.env.PI_CODING_AGENT_DIR = fixtureRoot;
+test.after(async () => {
+  if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
+  await rm(fixtureRoot, { recursive: true, force: true });
+});
 const jiti = createJiti(import.meta.url, {
   alias: { "@": process.cwd() },
+  tsconfigPaths: true,
   interopDefault: true,
   moduleCache: false,
 });
@@ -126,6 +135,7 @@ test("deleting an unpersisted session shuts down its runtime and invalidates cac
     cacheSessionPath(id, filePath);
     let shutdownCalled = false;
     globalThis.__piSessions.set(id, {
+      isAlive: () => true, sessionFile: filePath, sessionId: id, cwd: dir, inner: { sessionManager: manager },
       isRunning: () => false,
       shutdown: async () => {
         shutdownCalled = true;
@@ -270,6 +280,7 @@ test("live detail and state routes work without a persisted JSONL file", async (
   globalThis.__piSessions = new Map([[id, {
     isAlive: () => true,
     isRunning: () => true,
+    isBackgroundActive: () => true,
     inner: { sessionManager },
     sessionFile: sessionManager.getSessionFile(),
     sessionId: id,
@@ -296,9 +307,10 @@ test("live detail and state routes work without a persisted JSONL file", async (
   assert.equal(detail.info.projectRoot, "/tmp");
   assert.equal(typeof detail.info.projectKey, "string");
   assert.deepEqual(detail.context.messages.map((message) => message.content), ["hello live"]);
-  assert.equal(stateResponse.status, 200);
-  assert.deepEqual(await stateResponse.json(), {
-    running: true,
+  const state = await stateResponse.json();
+  assert.equal(stateResponse.status, 200, JSON.stringify(state));
+  assert.deepEqual(state, {
+    running: true, runtimeActive: true, backgroundActive: true,
     state: { isStreaming: true },
   });
 });

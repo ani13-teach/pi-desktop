@@ -1,3 +1,4 @@
+import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentSession, DefaultResourceLoader, ExtensionAPI, ExtensionContext, ResourceLoader } from "@earendil-works/pi-coding-agent";
 
 // Derive loader options from the public SDK rather than private SDK subpaths.
@@ -45,6 +46,7 @@ export interface AgentRecordView {
   result?: string;
   error?: string;
   worktree?: { path: string; branch: string };
+  worktreeResult?: { hasChanges: boolean | null; branch?: string; path?: string; cleanupStatus: "removed" | "retained" | "missing"; error?: string };
 }
 
 export interface AgentManagerPort {
@@ -87,6 +89,8 @@ export interface DesktopHost {
   readonly cwd: string;
   readonly maxConcurrent?: number;
   onManager(manager: AgentManagerPort): void;
+  /** True only after synchronous durable accounting; false keeps legacy tool-result reporting. */
+  recordUsage?(sessionId: string, source: { provider: string; model: string; usage: Usage }): boolean;
   installRequestCoordinator?(sessionId: string, coordinator: RequestCoordinatorPort): boolean;
   bindChild(session: AgentSession, info: DesktopChildInfo): Promise<void>;
   shutdownChild(session: AgentSession): Promise<void>;

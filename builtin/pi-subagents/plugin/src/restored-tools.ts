@@ -38,7 +38,10 @@ export function createRestoredSubagentTools(
   if (typeof settings.disableDefaultAgents === "boolean") setDefaultsDisabled(settings.disableDefaultAgents);
   registerAgents(loadCustomAgents(policy.configCwd, settings.strictAgentFiles === true));
 
-  const manager = new AgentManager();
+  const usageHost = host;
+  const manager = new AgentManager(undefined, undefined, undefined, undefined, (_record, _usage, source) => {
+    if (settings.reportUsage && source) usageHost?.recordUsage?.(ownerId, source);
+  });
   if (typeof settings.maxConcurrent === "number") manager.setMaxConcurrent(settings.maxConcurrent);
   if (typeof settings.maxConcurrentForeground === "number") manager.setMaxConcurrentForeground(settings.maxConcurrentForeground);
   if (host?.maxConcurrent !== undefined) manager.setMaxConcurrent(host.maxConcurrent);

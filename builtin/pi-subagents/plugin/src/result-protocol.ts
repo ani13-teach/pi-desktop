@@ -71,8 +71,12 @@ function worktreeText(record: ResultRecord, full: boolean): string {
   const result = record.worktreeResult;
   if (!result) return "";
   const branch = result.branch === undefined ? "" : `；分支：${full ? result.branch : clip(result.branch, 160, "分支")}`;
-  // hasChanges alone cannot prove that best-effort cleanup actually succeeded.
-  return `工作树 cleanup 报告：hasChanges=${result.hasChanges}${branch}。清理是否成功需核对。`;
+  const location = result.path === undefined ? "" : `；恢复位置：${full ? result.path : clip(result.path, 320, "恢复位置")}`;
+  const error = result.error === undefined ? "" : `；收尾错误：${full ? result.error : clip(result.error, 240, "收尾错误")}`;
+  const status = result.cleanupStatus === undefined ? "清理是否成功需核对"
+    : result.cleanupStatus === "removed" ? "副本已清理"
+    : result.cleanupStatus === "retained" ? "副本已保留，需处理收尾失败" : "副本缺失，无法确认成果";
+  return `工作树 cleanup 报告：hasChanges=${result.hasChanges}${branch}${location}${error}。${status}。`;
 }
 
 function metadata(record: ResultRecord, full: boolean): string[] {

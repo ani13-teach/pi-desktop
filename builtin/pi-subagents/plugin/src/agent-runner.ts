@@ -33,7 +33,7 @@ import { extensionCanonicalNames, parseExtensionsSpec, parseExtSelectors, instal
 import { loadSettings } from "./settings.js";
 import { createStructuredCapture, createStructuredOutputTool, structuredRetryPrompt } from "./structured-output.js";
 import type { SubagentType, ThinkingLevel } from "./types.js";
-import type { LifetimeUsage } from "./usage.js";
+import type { AssistantUsageSource, LifetimeUsage } from "./usage.js";
 import type { CompiledSchema } from "./json-schema.js";
 
 /**
@@ -212,7 +212,7 @@ export interface RunOptions {
    * We never price anything ourselves; every dollar figure this extension shows
    * or reports traces back to this field.
    */
-  onAssistantUsage?: (usage: LifetimeUsage) => void;
+  onAssistantUsage?: (usage: LifetimeUsage, source?: AssistantUsageSource) => void;
   /**
    * Called when the session successfully compacts. `tokensBefore` is upstream's
    * pre-compaction context size estimate. Aborted compactions don't fire.
@@ -864,14 +864,14 @@ export async function runAgent(
       options.onToolActivity?.({ type: "end", toolName: event.toolName });
     }
     if (event.type === "message_end" && event.message.role === "assistant") {
-      const u = (event.message as any).usage;
+      const u = event.message.usage;
       if (u) options.onAssistantUsage?.({
         input: u.input ?? 0,
         output: u.output ?? 0,
         cacheWrite: u.cacheWrite ?? 0,
         cacheRead: u.cacheRead ?? 0,
         cost: u.cost?.total ?? 0,
-      });
+      }, { provider: event.message.provider, model: event.message.model, usage: u });
     }
     if (event.type === "compaction_end" && !event.aborted && event.result) {
       options.onCompaction?.({ reason: event.reason, tokensBefore: event.result.tokensBefore });
@@ -956,7 +956,7 @@ export async function resumeAgent(
   prompt: string,
   options: {
     onToolActivity?: (activity: ToolActivity) => void;
-    onAssistantUsage?: (usage: LifetimeUsage) => void;
+    onAssistantUsage?: (usage: LifetimeUsage, source?: AssistantUsageSource) => void;
     onCompaction?: (info: { reason: "manual" | "threshold" | "overflow"; tokensBefore: number }) => void;
     signal?: AbortSignal;
   } = {},
@@ -976,14 +976,14 @@ export async function resumeAgent(
         if (event.type === "tool_execution_start") options.onToolActivity?.({ type: "start", toolName: event.toolName });
         if (event.type === "tool_execution_end") options.onToolActivity?.({ type: "end", toolName: event.toolName });
         if (event.type === "message_end" && event.message.role === "assistant") {
-          const u = (event.message as any).usage;
+          const u = event.message.usage;
           if (u) options.onAssistantUsage?.({
             input: u.input ?? 0,
             output: u.output ?? 0,
             cacheWrite: u.cacheWrite ?? 0,
             cacheRead: u.cacheRead ?? 0,
             cost: u.cost?.total ?? 0,
-          });
+          }, { provider: event.message.provider, model: event.message.model, usage: u });
         }
         if (event.type === "compaction_end" && !event.aborted && event.result) {
           options.onCompaction?.({ reason: event.reason, tokensBefore: event.result.tokensBefore });

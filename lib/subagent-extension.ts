@@ -61,7 +61,8 @@ function runInfo(activation: Activation, record: AgentRecord): SubagentRunInfo {
     ...(record.completedAt ? { completedAt: new Date(record.completedAt).toISOString() } : {}),
     ...(record.result !== undefined ? { result: record.result } : {}),
     ...(record.error ? { error: record.error } : {}),
-    ...(record.worktree ? { worktreePath: record.worktree.path, worktreeBranch: record.worktree.branch } : {}),
+    ...(record.worktree ? { worktreePath: record.worktreeResult?.path ?? record.worktree.path } : {}),
+    ...(record.worktreeResult?.branch ? { worktreeBranch: record.worktreeResult.branch } : {}),
   };
 }
 
@@ -187,6 +188,13 @@ async function activateSubagentModule(
       const host: DesktopHost = {
         cwd,
         get maxConcurrent() { return resolveSubagentRuntimeMaxConcurrent(cwd); },
+        recordUsage(sessionId, source) {
+          const root = dependencies.getRootSession?.(sessionId);
+          if (!root) return false;
+          root.sessionManager.appendUsage("subagent", source.provider, source.model, source.usage);
+          dependencies.invalidate();
+          return true;
+        },
         onManager(manager) {
           if (activation.closed) { void manager.dispose().catch(() => {}); return; }
           activation.manager = manager;

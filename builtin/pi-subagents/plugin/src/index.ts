@@ -430,6 +430,8 @@ export default function (pi: ExtensionAPI) {
     persistSettings(ctx, `Viewer markdown set to ${mode}`);
   }
   const pendingUsage = new PendingUsagePool();
+  const usageHost = host;
+  let usageSessionId: string | undefined;
 
   // ---- Cancellable pending notifications ----
   // Holds notifications briefly so get_subagent_result can cancel them
@@ -635,12 +637,12 @@ export default function (pi: ExtensionAPI) {
       tokensBefore: info.tokensBefore,
       compactionCount: record.compactionCount,
     });
-  }, (_record, usage) => {
-    // Every assistant message from every agent — nested included, exactly once.
-    // Parked here until a tool result can carry it back to the parent session;
-    // see `PendingUsagePool`. Skipped entirely when the feature is off, so no
-    // pool grows in a session that will never drain it.
-    if (reportUsage) pendingUsage.add(usage);
+  }, (_record, usage, source) => {
+    if (!reportUsage) return;
+    // Desktop persists each message immediately, independent of result delivery.
+    // Acknowledged deltas must never enter the legacy tool-result pool as well.
+    if (source && usageSessionId && usageHost?.recordUsage?.(usageSessionId, source)) return;
+    pendingUsage.add(usage);
   });
   host?.onManager(manager);
 
@@ -789,6 +791,7 @@ export default function (pi: ExtensionAPI) {
     const maxConcurrent = host?.maxConcurrent;
     if (maxConcurrent !== undefined) manager.setMaxConcurrent(maxConcurrent);
     currentCtx = ctx;
+    usageSessionId = ctx.sessionManager.getSessionId();
     coordinationEnabled = host?.installRequestCoordinator?.(ctx.sessionManager.getSessionId(), coordinator) === true;
     if (ctx.hasUI) {
       widget.setUICtx(ctx.ui);

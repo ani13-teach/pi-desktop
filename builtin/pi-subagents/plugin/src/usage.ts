@@ -1,4 +1,7 @@
 /** usage.ts — Token usage: shapes, accumulator operators, session-stats readers. */
+import type { Usage } from "@earendil-works/pi-ai";
+
+export interface AssistantUsageSource { provider: string; model: string; usage: Usage }
 
 /**
  * Lifetime usage components, accumulated via `message_end` events. Survives

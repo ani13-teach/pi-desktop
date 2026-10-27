@@ -25,7 +25,7 @@ import { assignHandle, handleBase } from "./mention.js";
 import { describeModel } from "./model-resolver.js";
 import type { ModelFallbackInfo } from "./model-fallback.js";
 import type { AgentInvocation, AgentRecord, AgentTombstone, IsolationMode, MentionResolution, SubagentType, ThinkingLevel } from "./types.js";
-import { addUsage, type LifetimeUsage } from "./usage.js";
+import { addUsage, type AssistantUsageSource, type LifetimeUsage } from "./usage.js";
 import type { CompiledSchema } from "./json-schema.js";
 import { cleanupWorktree, createWorktree, isWorktreeIsolationEnabled, pruneWorktrees, } from "./worktree.js";
 
@@ -41,7 +41,7 @@ export type OnAgentCompact = (record: AgentRecord, info: CompactionInfo) => void
  * a basis for anything that must not count a message twice — parent-session
  * accounting above all.
  */
-export type OnAgentUsage = (record: AgentRecord, usage: LifetimeUsage) => void;
+export type OnAgentUsage = (record: AgentRecord, usage: LifetimeUsage, source?: AssistantUsageSource) => void;
 export type CompactionInfo = { reason: "manual" | "threshold" | "overflow"; tokensBefore: number };
 
 /**
@@ -729,7 +729,7 @@ export class AgentManager {
       // definition unchanged) worktree instead.
       if (record.status !== "running") {
         releaseSlot();
-        record.worktreeResult = await cleanupWorktree(pi, baseCwd, wt, options.description);
+        await this.finalizeWorktree(pi, baseCwd, record, options.description, customCwd !== undefined);
         this.drainQueue();
         return;
       }
@@ -779,9 +779,9 @@ export class AgentManager {
       },
       onTurnEnd: options.onTurnEnd,
       onTextDelta: options.onTextDelta,
-      onAssistantUsage: (usage) => {
+      onAssistantUsage: (usage, source) => {
         addUsage(record.lifetimeUsage, usage);
-        this.onUsage?.(record, usage);
+        this.onUsage?.(record, usage, source);
         options.onAssistantUsage?.(usage);
       },
       onCompaction: (info) => {
@@ -880,21 +880,7 @@ export class AgentManager {
           record.outputCleanup = undefined;
         }
 
-        // Clean up worktree if used
-        if (record.worktree) {
-          const wtResult = await cleanupWorktree(pi, baseCwd, record.worktree, options.description);
-          record.worktreeResult = wtResult;
-          if (wtResult.hasChanges && wtResult.branch) {
-            // With a caller-supplied cwd the branch lives in THAT repo, not the
-            // parent session's — say so, or the orchestrator merges in the wrong repo.
-            const repoNote = customCwd !== undefined ? ` in \`${baseCwd}\`` : "";
-            // Appended to the prose only. A structured child's caller parses
-            // `structuredJson`, which stays untouched — but `result` is also
-            // what a human reads, so the note still belongs on it.
-            record.result = (record.result ?? "") +
-              `\n\n---\nChanges saved to branch \`${wtResult.branch}\`${repoNote}. Merge with: \`git merge ${wtResult.branch}\`${customCwd !== undefined ? ` (run in \`${baseCwd}\`)` : ""}`;
-          }
-        }
+        if (record.worktree) await this.finalizeWorktree(pi, baseCwd, record, options.description, customCwd !== undefined);
 
         this.abortOwnedChildren(id);
 
@@ -917,13 +903,7 @@ export class AgentManager {
           record.outputCleanup = undefined;
         }
 
-        // Best-effort worktree cleanup on error
-        if (record.worktree) {
-          try {
-            const wtResult = await cleanupWorktree(pi, baseCwd, record.worktree, options.description);
-            record.worktreeResult = wtResult;
-          } catch { /* ignore cleanup errors */ }
-        }
+        if (record.worktree) await this.finalizeWorktree(pi, baseCwd, record, options.description, customCwd !== undefined);
 
         this.abortOwnedChildren(id);
 
@@ -992,14 +972,24 @@ export class AgentManager {
     }
   }
 
-  /**
-   * Start queued agents up to each pool's concurrency limit.
-   *
-   * `findIndex` on the entry's OWN pool rather than `shift`: with one queue
-   * serving two independent limits, a saturated foreground pool at the head
-   * would otherwise stall every background agent behind it. Taking the earliest
-   * eligible entry keeps FIFO within each pool, which is what callers see.
-   */
+  private async finalizeWorktree(pi: ExtensionAPI, cwd: string, record: AgentRecord, description: string, customCwd: boolean): Promise<void> {
+    const result = await cleanupWorktree(pi, cwd, record.worktree!, description);
+    record.worktreeResult = result;
+    const notes: string[] = [];
+    if (result.branch) {
+      const repoNote = customCwd ? " in " + cwd : "";
+      notes.push("Changes saved to branch " + result.branch + repoNote + ". Merge with: git merge " + result.branch + (customCwd ? " (run in " + cwd + ")" : ""));
+    }
+    if (result.error) {
+      if (record.status !== "stopped" && record.status !== "aborted") record.status = "error";
+      const error = "Worktree finalization failed: " + result.error;
+      record.error = record.error ? record.error + "\n" + error : error;
+      notes.push(error + "\n" + (result.cleanupStatus === "retained" ? "Worktree retained: " : "Worktree missing: ") + result.path);
+    }
+    if (notes.length) record.result = (record.result ?? "") + "\n\n---\n" + notes.join("\n");
+  }
+
+  /** Start the earliest queued entry whose own concurrency pool has room. */
   private drainQueue() {
     for (;;) {
       const i = this.queue.findIndex(e => this.poolHasRoom(e.pool));
@@ -1178,9 +1168,9 @@ export class AgentManager {
           if (activity.type === "end") record.toolUses++;
           options?.onToolActivity?.(activity);
         },
-        onAssistantUsage: (usage) => {
+        onAssistantUsage: (usage, source) => {
           addUsage(record.lifetimeUsage, usage);
-          this.onUsage?.(record, usage);
+          this.onUsage?.(record, usage, source);
           options?.onAssistantUsage?.(usage);
         },
         onCompaction: (info) => {
@@ -1274,9 +1264,9 @@ export class AgentManager {
         if (activity.type === "end") record.toolUses++;
         options.onToolActivity?.(activity);
       },
-      onAssistantUsage: (usage) => {
+      onAssistantUsage: (usage, source) => {
         addUsage(record.lifetimeUsage, usage);
-        this.onUsage?.(record, usage);
+        this.onUsage?.(record, usage, source);
         options.onAssistantUsage?.(usage);
       },
       onCompaction: (info) => {
@@ -1574,7 +1564,9 @@ export class AgentManager {
     this.onComplete = undefined;
     this.onStart = undefined;
     this.onCompact = undefined;
-    this.onUsage = undefined;
+    // Desktop accounting must still observe the final aborted message during shutdown.
+    // Other callbacks depend on the live extension runtime and are detached above.
+    if (!host?.recordUsage) this.onUsage = undefined;
     clearInterval(this.cleanupInterval);
     this.cleanupInterval = undefined;
     // Clear queue — via dequeue, so anyone blocked in spawnAndWait is woken
@@ -1608,6 +1600,7 @@ export class AgentManager {
     // here never runs at all. Bounded — each call carries its own ceiling, concurrently.
     this.worktreeRepos.clear();
     const results = await Promise.allSettled(sessions.map(session => shutdownChildSession(session)));
+    this.onUsage = undefined;
     const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
     if (failures.length) throw new AggregateError(failures.map(result => result.reason), "Subagent child shutdown failed");
   }

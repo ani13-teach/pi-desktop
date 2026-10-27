@@ -53,9 +53,11 @@ export function isWorktreeIsolationEnabled(): boolean {
 }
 
 export interface WorktreeCleanupResult {
-  /** Whether changes were found in the worktree. */
-  hasChanges: boolean;
-  /** Branch name if changes were committed. */
+  /** null when inspection failed before the presence of changes was known. */
+  hasChanges: boolean | null;
+  cleanupStatus: "removed" | "retained" | "missing";
+  error?: string;
+  /** Branch name only after a ref was successfully created. */
   branch?: string;
   /** Worktree path if it was kept. */
   path?: string;
@@ -129,14 +131,20 @@ export async function cleanupWorktree(
   agentDescription: string,
 ): Promise<WorktreeCleanupResult> {
   if (!existsSync(worktree.path)) {
-    return { hasChanges: false };
+    return { hasChanges: null, cleanupStatus: "missing", path: worktree.path, error: "Worktree directory is missing" };
   }
 
+  let hasChanges: boolean | null = null;
+  let savedBranch: string | undefined;
   try {
     // Check for uncommitted changes in the worktree
-    const status = await git(pi, worktree.path, ["status", "--porcelain"], 10000);
-
+    const status = await git(pi, worktree.path, ["status", "--porcelain", "--ignored"], 10000);
+    if (status.split("\n").some(line => line.startsWith("!! "))) {
+      hasChanges = true;
+      throw new Error("Worktree contains ignored files that have not been saved");
+    }
     if (status) {
+      hasChanges = true;
       // Changes exist — stage, commit, and create a branch
       await git(pi, worktree.path, ["add", "-A"], 10000);
       // Truncate description for commit message (no shell sanitization needed — pi.exec uses argv)
@@ -147,10 +155,11 @@ export async function cleanupWorktree(
       const currentSha = await git(pi, worktree.path, ["rev-parse", "HEAD"], 5000);
 
       if (currentSha === worktree.baseSha) {
-        // No changes — remove worktree
+        hasChanges = false;
         await removeWorktree(pi, cwd, worktree.path);
-        return { hasChanges: false };
+        return { hasChanges: false, cleanupStatus: "removed" };
       }
+      hasChanges = true;
     }
 
     // Create a branch pointing to the worktree's HEAD.
@@ -165,34 +174,32 @@ export async function cleanupWorktree(
     }
     // Update branch name in worktree info for the caller
     worktree.branch = branchName;
+    savedBranch = branchName;
 
     // Remove the worktree (branch persists in main repo)
     await removeWorktree(pi, cwd, worktree.path);
 
     return {
       hasChanges: true,
-      branch: worktree.branch,
-      path: worktree.path,
+      cleanupStatus: "removed",
+      branch: savedBranch,
     };
-  } catch {
-    // Best effort cleanup on error
-    try { await removeWorktree(pi, cwd, worktree.path); } catch { /* ignore */ }
-    return { hasChanges: false };
+  } catch (error) {
+    return {
+      hasChanges, cleanupStatus: existsSync(worktree.path) ? "retained" : "missing", path: worktree.path,
+      ...(savedBranch ? { branch: savedBranch } : {}),
+      error: error instanceof Error ? error.message : String(error),
+    };
   }
 }
 
 /**
- * Force-remove a worktree.
+ * Recheck ignored files too: Git removal can discard them even without --force.
  */
 async function removeWorktree(pi: ExtensionAPI, cwd: string, worktreePath: string): Promise<void> {
-  try {
-    await git(pi, cwd, ["worktree", "remove", "--force", worktreePath], 10000);
-  } catch {
-    // If git worktree remove fails, try pruning
-    try {
-      await git(pi, cwd, ["worktree", "prune"], 5000);
-    } catch { /* ignore */ }
-  }
+  const pending = await git(pi, worktreePath, ["status", "--porcelain", "--ignored"], 10000);
+  if (pending) throw new Error("Worktree contains unsaved files; cleanup was stopped");
+  await git(pi, cwd, ["worktree", "remove", worktreePath], 10000);
 }
 
 /**

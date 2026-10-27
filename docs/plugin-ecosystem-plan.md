@@ -37,7 +37,7 @@
 
 用户目录里未纳入官方的扩展，按本地插件处理：`pi-grill-me`、`cache-optimizer-ui`、`tavily`、`usage-monitor`。
 
-`codemode-preference` 的三条编排偏好已并入官方 Code Mode。其名称加入官方清单别名，旧 `.ts` / `.js` 副本保留文件、不再显示或加载；即使官方 Code Mode 关闭，也不回退加载旧副本。这里只识别明确声明的旧身份，不按任意工具重名自动删除或禁用用户插件。
+`codemode-preference` 的编排规则已并入官方 Code Mode 的工具提示词。其名称加入官方清单别名，旧 `.ts` / `.js` 副本保留文件、不再显示或加载；即使官方 Code Mode 关闭，也不回退加载旧副本。这里只识别明确声明的旧身份，不按任意工具重名自动删除或禁用用户插件。
 
 `pi-subagents` 的目录形态例外：`builtin/pi-subagents/` 已存放上游源码与来源清单，插件包放在该目录的 `plugin/` 子目录，清单生成同时扫描 `builtin/*/package.json` 与 `builtin/*/plugin/package.json`。
 
@@ -196,7 +196,13 @@ npm 移除验证使用本地离线包夹具，检查包目录、npm 依赖声明
 
 ### Code Mode 偏好兼容回归
 
-`builtin/codemode/extension.ts` 使用官方 `createCodemodeExtension({ mode: "on" })` 创建唯一工具，在初始描述和动态 `prepareLoadout` 描述中保留三条编排规则，不改变工具参数、执行实现和可调用范围。
+`builtin/codemode/extension.ts` 使用官方 `createCodemodeExtension({ mode: "on" })` 创建唯一工具。中文编排规则放入 `promptGuidelines`，进入工具提示词与系统规则；初始描述和动态 `prepareLoadout` 描述保持 SDK 英文用法说明。工具参数、执行实现、权限检查和可调用范围保持不变。
+
+本次修改步骤：
+
+1. 将中文编排规则整体替换为用户提供的「提示词规则」，保留标题、分组、条目和原文。同一批次有 ≥2 个工具调用时必须通过 codemode；连续多步且中途无需模型判断、需要筛选统计去重汇总时优先使用；单次调用可直接执行。独立调用使用 `Promise.allSettled` 并保留失败信息，依赖或冲突操作顺序执行，只返回下一步判断所需内容。
+2. 更新插件测试，检查提示词与描述分离、规则不重复以及 SDK 契约不变；增加真实 SDK 请求验证，检查系统规则、工具声明和启停行为。
+3. 运行相关回归测试并核对差异，不安装依赖、不打包安装、不提交推送。
 
 独立验收 `node --test builtin/codemode/extension.test.mjs lib/official-plugins.test.mjs app/api/plugins/ecosystem.test.mjs scripts/build-builtin-plugins.test.mjs`：35 项通过。覆盖单次注册、动态描述不重复、保留内核工具行为、加载前屏蔽旧副本、关闭不回退、接口隐藏、文件内容不变。真实后台 IPC 增加全局 `.ts` 和项目 `.js` 冲突夹具，56 项通过。
 

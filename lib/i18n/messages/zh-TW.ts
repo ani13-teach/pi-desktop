@@ -478,7 +478,7 @@ export const zhTWLocale: LocalePlugin = {
     "grill.endConfirm": "確定結束這項任務？",
     "grill.keepTask": "保留任務",
     "grill.sendFailed": "提交失敗，內容已保留，請重試。",
-    "grill.paused": "目前釐清已暫停；獨立任務請另開對話",
+    "grill.paused": "需求問答已暫停",
     "grill.draftFailed": "草稿儲存失敗，內容暫留本視窗。",
     "grill.draftConflict": "其他視窗已修改草稿；本視窗內容未覆寫。",
     "grill.retryDraft": "重試儲存",

@@ -478,7 +478,7 @@ export const zhCNLocale: LocalePlugin = {
     "grill.endConfirm": "确定结束这项任务？",
     "grill.keepTask": "保留任务",
     "grill.sendFailed": "提交失败，内容已保留，请重试。",
-    "grill.paused": "当前澄清已暂停；独立任务请新建会话",
+    "grill.paused": "需求问答已暂停",
     "grill.draftFailed": "草稿保存失败，内容暂留本窗口。",
     "grill.draftConflict": "其他窗口已修改草稿；本窗口内容未覆盖。",
     "grill.retryDraft": "重试保存",

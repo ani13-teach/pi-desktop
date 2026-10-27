@@ -478,7 +478,7 @@ export const enLocale: LocalePlugin = {
     "grill.endConfirm": "End this task?",
     "grill.keepTask": "Keep task",
     "grill.sendFailed": "Could not submit. Your input is saved; try again.",
-    "grill.paused": "Clarification paused. Start a new session for independent tasks.",
+    "grill.paused": "Clarification questions paused.",
     "grill.draftFailed": "Draft could not be saved. Input is kept in this window.",
     "grill.draftConflict": "Another window changed this draft. Your input has not overwritten it.",
     "grill.retryDraft": "Retry saving",

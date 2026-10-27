@@ -11,7 +11,7 @@ export interface Checkpoint {
   boundary?: string; confirmation?: 'scope-review' | 'required';
 }
 export interface Feedback { text: string; screen: 'stage-review' | 'final-review'; stageId?: string; createdAt: number }
-export type Status = 'open' | 'paused' | 'settled' | 'archived' | 'cancelled';
+export type Status = 'open' | 'paused' | 'completed' | 'settled' | 'archived' | 'cancelled';
 export interface Condition { questionId: string; op: 'eq' | 'oneOf'; values: string[] }
 export interface Stage { id: string; title: string; questionsComplete: boolean; reviewed?: boolean }
 export interface Question {
@@ -84,9 +84,7 @@ export function requireOpen(s?: Snapshot): Snapshot {
 export function frontier(s: Snapshot): Question[] {
   if (s.status !== 'open') return [];
   const states = branchStates(s);
-  const stage = s.stages?.find(item => !item.reviewed);
   return s.questions.filter(q => q.answer === undefined && states[q.id] === 'active'
-    && (!s.stages?.length || q.stageId === stage?.id)
     && q.prerequisites.every(id => states[id] === 'inactive' || s.questions.find(p => p.id === id)?.answer !== undefined));
 }
 export function putQuestion(s: Snapshot, input: Omit<Question, 'answer' | 'answeredAt'>): Snapshot {
@@ -153,7 +151,7 @@ export function validateSnapshot(value: unknown): Snapshot {
   const s = value as Snapshot;
   if (s.schema !== 1 || !uuid.test(s.id) || !uuid.test(s.revision)
     || !s.owner || typeof s.owner.sessionId !== 'string' || typeof s.owner.workspace !== 'string'
-    || !['open', 'paused', 'settled', 'archived', 'cancelled'].includes(s.status)
+    || !['open', 'paused', 'completed', 'settled', 'archived', 'cancelled'].includes(s.status)
     || !Array.isArray(s.questions) || s.questions.length > 64
     || !Number.isFinite(s.createdAt) || !Number.isFinite(s.updatedAt)) throw new Error('澄清快照格式无效。');
   text(s.query, 'query'); text(s.reason, 'reason', 2000);
@@ -226,6 +224,12 @@ export function validateSnapshot(value: unknown): Snapshot {
     stack.delete(id); seen.add(id);
   };
   ids.forEach(check);
+  if (s.status === 'completed') {
+    const states = branchStates(s);
+    if (s.questions.some(q => states[q.id] !== 'inactive' && q.answer === undefined)
+      || s.approvedAt !== undefined || s.approvalKind !== undefined || s.boundary !== undefined
+      || s.boundaryHash !== undefined || s.decisionHash !== undefined) throw new Error('问答完成记录无效。');
+  }
   if (s.status === 'settled' || s.status === 'archived') {
     text(s.boundary, 'boundary', s.flowVersion === 2 ? Number.MAX_SAFE_INTEGER : 12000);
     if (!readyForFinal(s) || !Number.isFinite(s.approvedAt)
@@ -334,7 +338,7 @@ export function readView(ctx: ExtensionContext): View {
 export function newSnapshot(view: View, query: string, reason: string): Snapshot {
   const now = Date.now();
   return { schema: 1, id: randomUUID(), revision: randomUUID(), owner: view.owner,
-    query: text(query, 'query'), reason: text(reason, 'reason', 2000), status: 'open', confirmation: 'scope-review', questions: [], createdAt: now, updatedAt: now };
+    query: text(query, 'query'), reason: text(reason, 'reason', 2000), status: 'open', questions: [], createdAt: now, updatedAt: now };
 }
 export async function commit(pi: ExtensionAPI, ctx: ExtensionContext, expected: View, next: Snapshot): Promise<View> {
   return serial(JSON.stringify(expected.owner), async () => {
@@ -364,16 +368,15 @@ export function publishTaskStatus(ctx: ExtensionContext, s?: Snapshot): void {
 }
 export function summary(s?: Snapshot): unknown {
   if (!s) return { status: 'none' };
+  const states = branchStates(s);
   return {
     session_id: s.id, revision: s.revision, status: s.status, query: s.query,
     questions: s.questions.map(q => ({ id: q.id, question: q.question, options: q.options,
       recommendation: q.recommendation, recommendation_reason: q.recommendationReason,
       prerequisites: q.prerequisites, answer: q.answer, answer_kind: q.answerKind, stage_id: q.stageId,
       when: q.when?.map(c => ({ question_id: c.questionId, op: c.op, values: c.values })) })),
-    frontier: frontier(s).map(q => q.id), remaining: s.questions.filter(q => branchStates(s)[q.id] !== 'inactive' && q.answer === undefined).length,
-    stages: s.stages, requirements_complete: s.requirementsComplete, scope_changes: s.scopeChanges,
-    branch_states: branchStates(s), checkpoint: s.checkpoint, feedback: s.feedback,
-    boundary: s.boundary, approved_at: s.approvedAt, confirmation: s.confirmation ?? 'required',
-    detail_tool: 'grill_clarify({mode:"status"}) 只读完整状态；未答题用 grill_clarify 批量提问并自动推进。已答后由真实人工范围判断，或用 grill_confirm 确认完整边界；暂停可正常讨论及只读查事实，不得推进或实施；用户可在界面继续/结束，或明确说恢复任务。',
+    frontier: frontier(s).map(q => q.id),
+    remaining: s.questions.filter(q => states[q.id] !== 'inactive' && q.answer === undefined).length,
+    branch_states: states, scope_changes: s.scopeChanges,
   };
 }

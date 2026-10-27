@@ -1,7 +1,7 @@
 {
   "name": "@pi-desktop/pi-grill-me",
   "version": "0.1.0",
-  "description": "通过人工问答明确需求边界，在确认前暂停实施。",
+  "description": "通过简洁的人工问答帮助澄清需求。",
   "type": "module",
   "private": true,
   "license": "MIT",

@@ -1756,7 +1756,7 @@ export class AgentSessionWrapper {
             const data = entry.data as { id?: string; status?: string } | undefined;
             if (!data || typeof data.id !== "string" || seen.has(data.id)) continue;
             seen.add(data.id);
-            if (data.status === "cancelled" || data.status === "archived") {
+            if (data.status === "cancelled" || data.status === "archived" || data.status === "completed") {
               void grillDraftStore.clearScope(this.sessionId, data.id).catch(error => console.error("[grill-draft]", error));
             }
           }

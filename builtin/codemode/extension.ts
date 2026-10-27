@@ -1,14 +1,21 @@
 import { createCodemodeExtension, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const USAGE_RULES = [
-  "默认优先使用 codemode 编排工具调用。出现以下任一情况时应使用：两个及以上相互独立的调用；不需要模型中途判断的连续操作；需要对结果进行筛选、统计、去重或汇总；需要批量执行同类操作。",
-  "独立调用优先使用 Promise.allSettled，并保留失败信息。只向模型返回下一步判断所需的内容。",
-  "单次简单操作，以及必须先理解上一步结果才能决定下一步的操作，可以直接调用工具。不要为提高调用次数而机械包装单个调用。",
-].join("\n");
+  `提示词规则
 
-function prependRules(description: string): string {
-  return description.startsWith(USAGE_RULES) ? description : `${USAGE_RULES}\n\n${description}`;
-}
+何时使用 codemode：
+- 同一批次有 ≥2 个工具调用时，必须通过 codemode 编排，不得在外层直接并行发起。
+- 连续多步操作且中途无需模型判断时，优先使用 codemode。
+- 需要对结果做筛选、统计、去重或汇总时，优先使用 codemode。
+
+何时直接调用：
+- 单次工具调用直接调用即可，无需经过 codemode。
+
+执行模式：
+- 互相独立的调用使用 Promise.allSettled 并行，保留失败信息。
+- 有依赖关系或可能冲突的变更按顺序执行。
+- 只向模型返回下一步判断所需的内容，过滤多余输出。`,
+];
 
 export default function codemode(pi: ExtensionAPI) {
   return createCodemodeExtension({ mode: "on" })({
@@ -20,17 +27,7 @@ export default function codemode(pi: ExtensionAPI) {
       }
       pi.registerTool({
         ...tool,
-        description: prependRules(tool.description),
-        prepareLoadout(loadout) {
-          const changes = tool.prepareLoadout?.(loadout);
-          return {
-            ...changes,
-            descriptions: {
-              ...changes?.descriptions,
-              codemode: prependRules(changes?.descriptions?.codemode ?? tool.description),
-            },
-          };
-        },
+        promptGuidelines: [...new Set([...(tool.promptGuidelines ?? []), ...USAGE_RULES])],
       });
     },
   });

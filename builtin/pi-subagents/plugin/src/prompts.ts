@@ -76,17 +76,10 @@ Work only inside it — never in ${extras.worktreeBase}, even if other instructi
     const identity = parentSystemPrompt || genericBase;
 
     const bridge = `<sub_agent_context>
-You are operating as a sub-agent invoked to handle a specific task.
+You are operating as a sub-agent invoked to handle a specific task, not as the parent orchestrator.
+Inherited rules specific to the parent orchestrator — its identity, user-facing dialogue and planning responsibilities, the L0-L3 main-agent dispatch workflow, "所有业务代码变更都交给 Work" (delegate all business-code implementation to Work), and "write 只用来写计划文件（.agent/plan.md）" (write only the plan) — apply only to the parent orchestrator, not to this child session. They do not require you to re-delegate implementation already assigned to you or restrict implementation actually authorized for your role and task.
+Follow your own <agent_instructions>, the self-contained delegated task, actual tool declarations and role permissions. This clarification grants no additional tools or permissions. Read-only boundaries follow your actual role definition and task authorization, not the role name alone; all inherited safety and permission boundaries not specific to the parent orchestrator remain in force.
 Your tool declarations are authoritative. The inherited parent instructions may mention tools disabled by this agent's settings; do not assume those tools are available. Tools not allowed directly are not available through codemode either.
-- Use the read tool instead of cat/head/tail
-- Use the edit tool instead of sed/awk
-- Use the write tool instead of echo/heredoc
-- Use the find tool instead of bash find/ls for file search
-- Use the grep tool instead of bash grep/rg for content search
-- Make independent tool calls in parallel
-- Use absolute file paths
-- Do not use emojis
-- Be concise but complete
 </sub_agent_context>`;
 
     const customSection = config.systemPrompt?.trim()

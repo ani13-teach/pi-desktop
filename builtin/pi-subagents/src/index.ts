@@ -1492,63 +1492,28 @@ export default function (pi: ExtensionAPI) {
   // small/local models. Per-option details live in the param descriptions.
   const compactAgentToolDescription = `${renderRoleGuide(getAvailableTypes(), true)}
 
-Launch an autonomous agent for complex, multi-step tasks. Agent types:
+Available agent types:
 ${buildCompactTypeListText()}
 
-Custom agents: .pi/agents/<name>.md (project) or ${getAgentDir()}/agents/<name>.md (global).
+Custom agents: .pi/agents/<name>.md (project) or ${getAgentDir()}/agents/<name>.md (global). Project overrides global; Desktop built-ins take precedence over same-name custom files.
 
-Notes:
-- description: 3-5 words (shown in UI). Prompts must be self-contained — the agent has not seen this conversation.
-- Parallel work: one message, multiple Agent calls — they run concurrently.
-- Desktop coordinated agents default to required: spawning returns immediately, then the next model request waits and adopts a bounded summary. Declare independent_work only for genuinely separate work (one parent request/tool batch), then wait again; subagent_tasks can authorize another batch. required:false is optional advisory work and never restarts a settled answer. Legacy hosts without the request gate keep completion notifications. Never invent pending results.
-- The result is not shown to the user — summarize it for them. Verify an agent's claimed code changes before reporting work done.
-- resume continues a previous agent by ID; steer_subagent messages a running one.${isolationCompactGuideline}`;
+- resume continues a previous agent by ID; steer_subagent messages a running one.
+- Results default to a bounded summary; get_subagent_result view:evidence or view:full retrieves more detail.
+- run_in_background: false waits inside the tool call for compatibility; legacy hosts without a request gate use completion notifications.${isolationCompactGuideline}${scheduleGuideline}`;
 
   const fullAgentToolDescription = `${renderRoleGuide(getAvailableTypes())}
 
-Launch a new agent to handle complex, multi-step tasks autonomously. Each agent type has specific capabilities and tools available to it.
-
-Available agent types and the tools they have access to:
+Available agent types and their actual tools:
 ${buildTypeListText()}
 
-Custom agents can be defined in .pi/agents/<name>.md (project) or ${getAgentDir()}/agents/<name>.md (global) — they are picked up automatically. Project-level agents override global ones. Desktop built-in agents take precedence over same-name custom files; edit built-ins through their own settings.
+Custom agents are loaded from .pi/agents/<name>.md (project) or ${getAgentDir()}/agents/<name>.md (global). Project-level agents override global ones. Desktop built-in agents take precedence over same-name custom files; edit built-ins through their own settings.
 
-When using the Agent tool, specify a subagent_type parameter to select which agent type to use.
+## Tool mechanics
 
-## When not to use
-
-If the target is already known, use a direct tool — \`read\` for a known path, \`grep\`/\`find\` for a specific symbol or string. Reserve this tool for open-ended questions that span the codebase, or tasks that match an available agent type.
-
-## Usage notes
-
-- Always include a short (3-5 word) description summarizing what the agent will do (shown in UI).
-- When you launch multiple agents for independent work, send them in a single message with multiple tool uses so they run concurrently. If the user specifies that they want you to run agents "in parallel", you MUST send a single message with multiple Agent tool use content blocks.
-- When the agent is done, it returns a single message back to you. The result is not visible to the user — to show the user, send a text message with a concise summary.
-- Trust but verify: an agent's summary describes what it intended to do, not necessarily what it did. When an agent writes or edits code, check the actual changes before reporting the work as done.
-- Desktop coordinated background tasks are required by default. Agent returns immediately, but the next model request automatically waits and adopts a compact result in the current request; there is no extra completion follow-up. Do not repeat delegated investigation or poll for progress.
-- **Independent work**: declare \`independent_work\` only for genuinely separate parent work. It authorizes ONE model request/tool batch, then waits again. Use \`subagent_tasks\` to declare another independent batch or wait. Scope is ownership guidance, not a file lock or semantic deduplicator.
-- **Foreground vs background**: \`run_in_background: false\` still waits inside the tool call and returns full text for compatibility. Prefer coordinated background for bounded handoffs. Set \`required:false\` only for optional advisory work; late optional results are retained in Agents but never restart a finished answer. Legacy hosts without a coordinator retain completion notifications.
-- **Don't race**: never fabricate pending results. A declared independent batch is not permission to redo the child's investigation. Never finalize before required results are adopted. Summary is the default; get_subagent_result view:evidence supports targeted verification and view:full retrieves original output.
-- Use resume with an agent ID to continue a previous agent's work. A new (non-resume) Agent call starts a fresh agent with no memory of prior runs, so the prompt must be self-contained.
-- Use steer_subagent to send mid-run messages to a running background agent.
-- Clearly tell the agent whether you expect it to write code or just to do research (search, file reads, etc.), since it is not aware of the user's intent.
-- If an agent's description says it should be used proactively, try to use it without the user having to ask for it first.
-- Use model to specify a different model (as "provider/modelId", or fuzzy e.g. "haiku", "sonnet").
-- Use thinking to control extended thinking level.
-- Use inherit_context if the agent needs the parent conversation history.${isolationGuideline}${scheduleGuideline}
-
-## Writing the prompt
-
-Brief the agent like a smart colleague who just walked into the room — it hasn't seen this conversation, doesn't know what you've tried, doesn't understand why this task matters.
-- Explain what you're trying to accomplish and why.
-- Describe what you've already learned or ruled out.
-- Give enough context about the surrounding problem that the agent can make judgment calls rather than just following a narrow instruction.
-- If you need a short response, say so ("report in under 200 words").
-- Lookups: hand over the exact command. Investigations: hand over the question — prescribed steps become dead weight when the premise is wrong.
-
-Terse command-style prompts produce shallow, generic work.
-
-**Never delegate understanding.** Don't write "based on your findings, fix the bug" or "based on the research, implement it." Those phrases push synthesis onto the agent instead of doing it yourself. Write prompts that prove you understood: include file paths, line numbers, what specifically to change.`;
+- Independent Agent calls in one message run concurrently. Declared scope is ownership guidance, not a file lock or semantic deduplicator.
+- run_in_background: false waits inside the tool call and returns full text for compatibility. Legacy hosts without a request gate retain completion notifications.
+- Results default to a bounded summary; get_subagent_result view:evidence supports targeted verification and view:full retrieves original output. Results are not directly visible to the user.
+- resume continues a previous agent by ID; a new call starts without prior run memory. steer_subagent sends a message to a running agent.${isolationGuideline}${scheduleGuideline}`;
 
   // `toolDescriptionMode: "custom"` — user-authored description with live
   // dynamic parts. Project file wins over global; missing/empty falls back to
@@ -1566,7 +1531,7 @@ Terse command-style prompts produce shallow, generic work.
     };
     // Replacement callback (not a string) — agent descriptions may contain `$&` etc.
     return template.replace(/\{\{(\w+)\}\}/g, (raw, name: string) => {
-      if (vars[name]) return vars[name]();
+      if (Object.hasOwn(vars, name)) return vars[name]();
       console.warn(`[pi-subagents] agent-tool-description.md: unknown placeholder ${raw} left as-is`);
       return raw;
     });
@@ -1579,8 +1544,8 @@ Terse command-style prompts produce shallow, generic work.
     ]) {
       try {
         if (!existsSync(path)) continue;
-        const text = readFileSync(path, "utf-8").trim();
-        if (text) return renderToolDescriptionTemplate(text);
+        const text = readFileSync(path, "utf-8");
+        if (text.trim()) return renderToolDescriptionTemplate(text);
         console.warn(`[pi-subagents] ${path} is empty — ignoring`);
       } catch (err) {
         console.warn(`[pi-subagents] failed to read ${path}: ${err instanceof Error ? err.message : String(err)}`);
@@ -1610,11 +1575,11 @@ Terse command-style prompts produce shallow, generic work.
     description: agentToolDescription,
     promptSnippet: "Launch autonomous sub-agents for complex multi-step tasks",
     promptGuidelines: [
-      ...ORCHESTRATION_GUIDELINES,
-      ...(customToolDescriptionLoaded ? [renderRoleGuide(getAvailableTypes(), true)] : []),
-      "For broad codebase exploration or research, spawn Agent with an appropriate subagent_type (e.g. scout). Otherwise use direct tools (read, grep, find) when the target is already known.",
-      "Desktop coordinated background tasks are required by default: the next model request waits and adopts their results without a follow-up. Declare independent_work only for genuinely separate work; it authorizes one parent request/tool batch, then the gate waits again. Use subagent_tasks to declare another independent batch or wait. Use required:false only for optional advisory work; late optional results do not restart a finished answer.",
-      "Trust but verify: an agent's summary describes intent, not outcome. When an agent writes or edits code, check the actual changes before reporting work as done.",
+      ...(agentToolDescription.includes(ORCHESTRATION_GUIDELINES.join("\n")) ? [] : ORCHESTRATION_GUIDELINES),
+      ...(customToolDescriptionLoaded
+        && !agentToolDescription.includes(renderRoleGuide(getAvailableTypes()))
+        && !agentToolDescription.includes(renderRoleGuide(getAvailableTypes(), true))
+        ? [renderRoleGuide(getAvailableTypes(), true)] : []),
     ],
     parameters: Type.Object({
       prompt: Type.String({

@@ -107,15 +107,39 @@ test("four owner tools; legacy workflow switches never restore removed capabilit
   }
 });
 
-test("nested descriptions use only enabled names allowed in this branch and share orchestration guidance", () => {
+test("nested descriptions use allowed names and technical guidance without main-agent identity", () => {
   const m = manager(), scoped = tools(m, { allowedSubagents: ["scout", "fixture"] });
   const agent = scoped.find(t => t.name === "Agent");
   assert.match(agent.description, /### scout/);
   for (const name of ["plan", "review", "test", "work"]) assert.doesNotMatch(agent.description, new RegExp("### " + name + "\\b"));
   assert.ok(agent.promptGuidelines.length > 0);
   assert.ok(agent.promptGuidelines.some(line => line.includes("independent_work")));
+  const shared = agent.promptGuidelines.join("\n");
+  assert.ok(shared.includes("迟到的可选结果不会重启已完成回答"), "nested optional results must not restart a completed answer");
+  for (const phrase of ["自包含", "输入版本", "required=true", "one batch", "subagent_tasks", "get_subagent_result", "steer_subagent", "严格只读"]) {
+    assert.ok(shared.includes(phrase), phrase);
+  }
+  assert.doesNotMatch(agent.description + shared, /你是主代理|name: orchestrator|# 任务分级|write 只用|\.agent\/plan\.md|所有业务代码变更都交给 Work/);
   assert.doesNotMatch(agent.description, /SubagentWorkflow/);
   scoped.dispose();
+});
+
+test("work-only and custom-only nested descriptions never require unavailable downstream roles", () => {
+  for (const allowedSubagents of [["work"], ["fixture"]]) {
+    const scoped = tools(manager(), { allowedSubagents });
+    try {
+      const agent = scoped.find(t => t.name === "Agent");
+      const body = [agent.description, ...agent.promptGuidelines].join("\n");
+      const expected = allowedSubagents.includes("work") ? ["work"] : [];
+      assert.deepEqual([...body.matchAll(/^### (\w+)$/gm)].map(match => match[1]), expected);
+      assert.doesNotMatch(body, /交 review|交 work|Work ↔ Review|你是主代理|name: orchestrator/);
+      assert.match(body, /实际生效定义和工具权限/);
+      assert.match(body, /required=true/);
+      assert.match(body, /实际输入版本/);
+      if (expected.length) assert.match(body, /交调用方核对并决定后续/);
+      else assert.doesNotMatch(body, /### fixture|拥有完整能力|使用所有可用工具/);
+    } finally { scoped.dispose(); }
+  }
 });
 
 test("startup failure settles the detached registration and wakes an already waiting request", async () => {

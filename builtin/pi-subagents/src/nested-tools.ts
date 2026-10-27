@@ -10,7 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { abortable } from "./abortable.js";
-import { ORCHESTRATION_GUIDELINES, renderRoleGuide } from "./agent-guidance.js";
+import { DELEGATION_GUIDELINES, renderRoleGuide } from "./agent-guidance.js";
 import {
   buildAgentRegistry,
   getAgentConfigIn,
@@ -158,7 +158,7 @@ export function createNestedSubagentTools(context: NestedToolContext): NestedSub
       "Launch a child-safe nested subagent for bounded delegated work. " +
       "Only use agent types allowed by this parent agent; nesting is depth-limited.\n\n" +
       renderRoleGuide(availableIn(loadRegistry()), true),
-    promptGuidelines: [...ORCHESTRATION_GUIDELINES],
+    promptGuidelines: [...DELEGATION_GUIDELINES],
     parameters: Type.Object({
       prompt: Type.String({ description: "Self-contained task for the nested agent." }),
       description: Type.String({ description: "Short 3-5 word task description." }),

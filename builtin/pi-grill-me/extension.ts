@@ -5,13 +5,13 @@ import { planBatch, type QuestionInput } from './src/flow.ts';
 import { presentation, type GrillAction } from './src/presentation.ts';
 import { acceptsGrillResponse, parseGrillResponse } from './src/ui-wire.ts';
 
-const RULE = '需求澄清：事实能查先查，只问影响需求的关键问题；全部已知问题一次传入 grill_clarify。没有问题就直接继续。工具返回真实用户答案；暂停只暂停问答，不限制其他操作。';
+const RULE = '需要用户决定需求时调用 grill_clarify，它返回的是真实用户的答案。暂停只暂停问答，不限制其他操作。';
 const schema = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
 const questionSchema = schema({
   question_id: Type.String({ minLength: 1, maxLength: 80 }), question: Type.String({ minLength: 1, maxLength: 1500 }),
-  options: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 2, maxItems: 8, uniqueItems: true, description: '2–8 个互不重复的非空选项，保留原有顺序；只写正文，不手写编号或推荐标记。推荐项可位于任意位置。' }),
-  recommendation: Type.String({ minLength: 1, maxLength: 500, description: '必须与 options 中某一项文字完全一致，可位于任意位置；不要填写序号、推荐标记或理由。' }),
-  recommendation_reason: Type.Optional(Type.String({ minLength: 1, maxLength: 1000, description: '可选的推荐理由，单独填写；不属于选项或 recommendation 的文字。' })),
+  options: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 2, maxItems: 8, uniqueItems: true, description: '选项正文，不加编号或推荐标记。' }),
+  recommendation: Type.String({ minLength: 1, maxLength: 500, description: '与某个选项文字完全一致。' }),
+  recommendation_reason: Type.Optional(Type.String({ minLength: 1, maxLength: 1000, description: '推荐理由。' })),
   prerequisites: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 80 }), { uniqueItems: true })),
   stage_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
   when: Type.Optional(Type.Array(schema({ question_id: Type.String({ minLength: 1, maxLength: 80 }),
@@ -138,7 +138,7 @@ export default function grillMe(pi: ExtensionAPI): void {
     requirements_complete: Type.Optional(Type.Boolean()), scope_change: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
   });
   pi.registerTool({ name: 'grill_clarify', label: 'grill_clarify', exposure: 'model-only', defaultActive: true, executionMode: 'sequential',
-    description: '收集真实用户的需求答案。事实能查先查，只问关键问题，把全部已知问题一次放入 questions；没问题直接继续。query 可写需求，继续时可省略 session_id。每题提供 question_id、question、2–8个 options 和与某项完全相同的 recommendation；保留选项顺序，推荐理由单独放 recommendation_reason。可用 prerequisites 和 when 表达依赖/条件，支持自由补充、暂停续答。无需另行审批。',
+    description: '向真实用户确认需求。能查到的事实先自己查，只问影响需求的关键问题；把全部已知问题一次放入 questions，没有问题就不调用。query 写需求概要，继续已有问答时可省略 session_id。题目间的依赖和条件用 prerequisites、when 表达。调用前无需另行征求同意。',
     parameters,
     async execute(_id, p: Static<typeof parameters>, signal, _update, ctx) {
       strict(p, ['query', 'session_id', 'reason', 'mode', 'questions', 'question_id', 'input_only', 'stages', 'requirements_complete', 'scope_change']);

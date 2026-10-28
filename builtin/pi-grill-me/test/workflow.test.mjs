@@ -108,9 +108,31 @@ test('registers one sequential clarification tool, no permission gates or reques
   const event = { systemPromptOptions: { sections: { existing: 'keep' } } };
   h.hook('before_agent_start', event);
   assert.equal(event.systemPromptOptions.sections.existing, 'keep');
-  assert.match(event.systemPromptOptions.sections.grill_rules, /全部已知问题一次/);
+  assert.equal(event.systemPromptOptions.sections.grill_rules, '需要用户决定需求时调用 grill_clarify，它返回的是真实用户的答案。暂停只暂停问答，不限制其他操作。');
   assert.doesNotMatch(tool.description + event.systemPromptOptions.sections.grill_rules, /grill_confirm|门禁|先单独.*status/);
   assert.deepEqual(h.branch, []);
+});
+
+test('clarification guidance matches the concise wording without changing schema constraints', async () => {
+  const h = await harness();
+  const tool = h.tools.get('grill_clarify');
+  assert.equal(tool.description, '向真实用户确认需求。能查到的事实先自己查，只问影响需求的关键问题；把全部已知问题一次放入 questions，没有问题就不调用。query 写需求概要，继续已有问答时可省略 session_id。题目间的依赖和条件用 prerequisites、when 表达。调用前无需另行征求同意。');
+  const questions = tool.parameters.properties.questions;
+  const fields = questions.items.properties;
+  assert.equal(fields.options.description, '选项正文，不加编号或推荐标记。');
+  assert.equal(fields.recommendation.description, '与某个选项文字完全一致。');
+  assert.equal(fields.recommendation_reason.description, '推荐理由。');
+  assert.equal(questions.maxItems, 64);
+  assert.equal(fields.options.minItems, 2);
+  assert.equal(fields.options.maxItems, 8);
+  assert.equal(fields.options.uniqueItems, true);
+  assert.equal(fields.options.items.minLength, 1);
+  assert.equal(fields.options.items.maxLength, 500);
+  assert.equal(fields.recommendation.minLength, 1);
+  assert.equal(fields.recommendation.maxLength, 500);
+  assert.equal(fields.recommendation_reason.minLength, 1);
+  assert.equal(fields.recommendation_reason.maxLength, 1000);
+  assert.deepEqual(questions.items.required, ['question_id', 'question', 'options', 'recommendation']);
 });
 
 test('manual start passes the actual requirement to the model without hidden state injection', async () => {

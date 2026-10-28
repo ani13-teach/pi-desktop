@@ -301,7 +301,7 @@ export function getConfig(type: string): {
   extensions: true | string[] | false;
   excludeExtensions?: string[];
   skills: true | string[] | false;
-  promptMode: "replace" | "append";
+  promptMode: AgentConfig["promptMode"];
 } {
   const key = resolveKey(type);
   const config = key ? agents.get(key) : undefined;

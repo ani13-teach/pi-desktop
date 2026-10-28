@@ -71,7 +71,7 @@ export interface AgentConfig {
    */
   allowedSubagents?: false | "all" | string[];
   systemPrompt: string;
-  promptMode: "replace" | "append";
+  promptMode: "replace" | "append" | "agents-only";
   /** Default for spawn: fork parent conversation. undefined = caller decides. */
   inheritContext?: boolean;
   /** Default for spawn: run in background. undefined = caller decides. */

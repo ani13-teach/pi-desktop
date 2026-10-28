@@ -52,9 +52,9 @@ const f = window.fixture = {
     snapshot: { generation: state.session.generation, started: true, errors: [], autoEnableCodemode: true,
       servers: [{ name: "rea", source: "C:/fixture/global/mcp.json", scope: "global", enabled: true,
         exposure: "codemode", state: "connected", tools: [{ name: "fixture_probe", callable: true, exposure: "codemode" }],
-        resourceCount: 1, hasResources: true, resourcesCallable: true },
+        hasResources: true, resourcesCallable: true },
         { name: "remote", source: "C:/fixture/global/mcp.json", scope: "global", enabled: true,
-          exposure: "deferred", state: "disconnected", tools: [], resourceCount: 0, hasResources: false }] },
+          exposure: "deferred", state: "disconnected", tools: [], hasResources: false }] },
   }),
 };
 window.confirm = message => { f.confirms.push(String(message)); return f.confirmAnswer; };

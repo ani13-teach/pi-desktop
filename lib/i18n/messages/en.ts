@@ -210,6 +210,7 @@ export const enLocale: LocalePlugin = {
     "agents.promptMode": "System prompt mode",
     "agents.promptAppend": "Append: retain parent system instructions",
     "agents.promptReplace": "Replace: use this agent's own system instructions",
+    "agents.promptAgentsOnly": "Append: AGENTS.md only, no other parent instructions",
     "agents.promptModeHint": "Separate from inheriting parent context: prompt mode controls system instructions, while context inheritance controls chat history.",
     "agents.isolation": "File isolation",
     "agents.callerDefault": "Decide at invocation",

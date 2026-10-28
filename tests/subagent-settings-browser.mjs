@@ -319,14 +319,14 @@ async function electronMain() {
     win.setContentSize(1100, 800);
     await waitFor(() => innerWidth === 1100 && innerHeight === 800);
     await waitFor(() => document.querySelector('input[aria-label="Sub-agent ID"]')?.value === "plan"
-      && window.fixture.requests.length === 3 && window.fixture.requests.every(request => request.response));
+      && window.fixture.requests.length === 2 && window.fixture.requests.every(request => request.response));
     await check("real AgentsConfig renders in English with one complete editable Plan profile", await evaluate(() =>
       document.documentElement.lang === "en" && document.querySelector('[role="dialog"]')?.getAttribute("aria-label") === "Sub-agents"
       && document.querySelectorAll(".config-sidebar-group .config-sidebar-item").length === 1
       && !document.querySelector('input[aria-label="Sub-agent ID"]').disabled));
-    await check("initial GETs cover profiles, feature settings and models only", await evaluate(() =>
+    await check("initial GETs cover profiles and models only", await evaluate(() =>
       window.fixture.requests.every(request => request.method === "GET")
-      && window.fixture.requests.map(request => request.path).sort().join(",") === "/api/models,/api/subagents/profiles,/api/subagents/settings"));
+      && window.fixture.requests.map(request => request.path).sort().join(",") === "/api/models,/api/subagents/profiles"));
     await type('input[aria-label="Description"]', "Unsaved unrelated profile draft");
     await click({ css: ".config-sidebar-item", text: "Sub-agent runtime settings" });
     await waitFor(() => document.getElementById("subagent-runtime-global-maxConcurrent"));
@@ -447,7 +447,11 @@ async function electronMain() {
       && document.querySelector('select[aria-label="File isolation"]').value === "off"
       && document.querySelector('select[aria-label="Persist subagent session"]').value === "true"
       && document.querySelector('input[aria-label="Extension tool allowlist"]').value === "ext:fixture/original"));
+    await check("system prompt mode offers append, replace and AGENTS.md only", await evaluate(() =>
+      JSON.stringify([...document.querySelector('select[aria-label="System prompt mode"]').options].map(option => option.value)) === '["append","replace","agents-only"]'
+      && [...document.querySelector('select[aria-label="System prompt mode"]').options].find(option => option.value === "agents-only").textContent.includes("AGENTS.md only")));
     await select('select[aria-label="System prompt mode"]', "append");
+    await select('select[aria-label="System prompt mode"]', "agents-only");
     await select('select[aria-label="File isolation"]', "worktree");
     await select('select[aria-label="Persist subagent session"]', "false");
     await type('input[aria-label="Extension tool allowlist"]', "ext:fixture/read,ext:fixture/write");
@@ -457,12 +461,12 @@ async function electronMain() {
     await waitFor(() => window.fixture.version.profiles === 1 && document.querySelector(".config-button.is-success"));
     let state = await snapshot();
     await check("Plan Save calls profile PUT exactly once with all four advanced edits", state.profilePuts.length === 1
-      && state.profilePuts[0].body.profile.promptMode === "append" && state.profilePuts[0].body.profile.isolation === "worktree"
+      && state.profilePuts[0].body.profile.promptMode === "agents-only" && state.profilePuts[0].body.profile.isolation === "worktree"
       && state.profilePuts[0].body.profile.persistSession === false
       && JSON.stringify(state.profilePuts[0].body.profile.extensionTools) === '["ext:fixture/read","ext:fixture/write"]', JSON.stringify(state.profilePuts));
     await check("profile save preserves every unrelated field and all runtime settings", await evaluate(() => {
       const state = window.fixture.snapshot();
-      const expected = { ...window.fixture.initialProfile, promptMode: "append", isolation: "worktree", persistSession: false,
+      const expected = { ...window.fixture.initialProfile, promptMode: "agents-only", isolation: "worktree", persistSession: false,
         extensionTools: ["ext:fixture/read", "ext:fixture/write"] };
       return Object.keys(expected).every(key => JSON.stringify(state.profile[key]) === JSON.stringify(expected[key]))
         && Object.keys(state.profile).length === Object.keys(expected).length
@@ -473,11 +477,32 @@ async function electronMain() {
       && state.profilePuts[0].versionBefore.profiles === 0 && state.profilePuts[0].versionAfter.profiles === 1
       && state.requests.at(-1).path === "/api/subagents/profiles" && state.requests.at(-1).method === "GET");
     await check("reloaded advanced controls show saved values", await evaluate(() =>
-      document.querySelector('select[aria-label="System prompt mode"]').value === "append"
+      document.querySelector('select[aria-label="System prompt mode"]').value === "agents-only"
       && document.querySelector('select[aria-label="File isolation"]').value === "worktree"
       && document.querySelector('select[aria-label="Persist subagent session"]').value === "false"
       && document.querySelector('input[aria-label="Extension tool allowlist"]').value === "ext:fixture/read,ext:fixture/write"));
-    await screenshot("compact-plan-saved");
+    const focusPromptMode = async () => {
+      await evaluate(() => document.querySelector('select[aria-label="System prompt mode"]').scrollIntoView({ block: "center" }));
+      await settle();
+      return evaluate(() => {
+        const control = document.querySelector('select[aria-label="System prompt mode"]');
+        const rect = control.getBoundingClientRect();
+        const detail = document.querySelector(".config-detail").getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return control.value === "agents-only" && hit === control
+          && rect.left >= detail.left && rect.right <= detail.right
+          && rect.top >= detail.top && rect.bottom <= detail.bottom
+          && control.scrollWidth <= control.clientWidth + 1;
+      });
+    };
+    await check("compact saved AGENTS.md-only control is visible without horizontal overflow", await focusPromptMode());
+    await screenshot("compact-prompt-mode-saved");
+    win.setContentSize(1100, 800);
+    await waitFor(() => innerWidth === 1100 && innerHeight === 800);
+    await check("large saved AGENTS.md-only control is visible without horizontal overflow", await focusPromptMode());
+    await screenshot("large-prompt-mode-saved");
+    win.setContentSize(760, 500);
+    await waitFor(() => innerWidth === 760 && innerHeight === 500);
     await check("fixture uses no session, reload IPC, backend or unexpected fetch", await evaluate(() =>
       window.fixture.unexpectedFetches.length === 0 && window.fixture.closes === 0
       && window.fixture.requests.every(request => !request.path.startsWith("/api/agent/"))
@@ -494,7 +519,7 @@ async function electronMain() {
       });
     }));
     await check("only documented select events were injected", await evaluate(() =>
-      window.fixture.selectInjections.length === 8 && window.fixture.selectInjections.every(entry => entry.css.startsWith("select["))));
+      window.fixture.selectInjections.length === 9 && window.fixture.selectInjections.every(entry => entry.css.startsWith("select["))));
     await check("network and unexpected file loads stayed blocked and unused", unexpectedRequests.length === 0, JSON.stringify(unexpectedRequests));
     await check("renderer has no console, window or promise errors", rendererErrors.length === 0
       && await evaluate(() => window.fixture.errors.length === 0), JSON.stringify(rendererErrors));

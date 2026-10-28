@@ -210,6 +210,7 @@ export const zhTWLocale: LocalePlugin = {
     "agents.promptMode": "系統提示詞模式",
     "agents.promptAppend": "附加：保留父工作階段系統指令",
     "agents.promptReplace": "取代：使用此代理自己的系統指令",
+    "agents.promptAgentsOnly": "附加：僅 AGENTS.md，不附加父代理其他指令",
     "agents.promptModeHint": "這與「繼承父工作階段上下文」不同：前者控制系統指令，後者控制聊天記錄。",
     "agents.isolation": "檔案隔離方式",
     "agents.callerDefault": "由呼叫時決定",

@@ -388,7 +388,7 @@ function McpScopeEditor({ cwd, sessionId, onReloaded, active = true, scope, onDi
         <p>{t(mcpReady(server, session) ? "mcp.ready" : "mcp.notReady")}</p>
         <p>{t("mcp.tools", { count: server.tools.length })}</p>
         <p>{t(`mcp.lastCall.${mcpLastCall(server)}`)}</p>
-        {server.hasResources && <p>{t("mcp.resources", { count: server.resourceCount })}</p>}
+        {server.hasResources && <p>{t("mcp.resources")}</p>}
       </div>
       {server.error && <p className="mcp-warning">{t("mcp.runtimeError")}</p>}
       {server.state === "needs-auth" && <p className="mcp-hint">{t("mcp.loginHint")}</p>}

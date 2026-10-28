@@ -66,7 +66,7 @@ const rows: Record<string, [string, string]> = {
   notReady: ["工具入口尚未就绪", "Tool entry points are not ready"],
   "lastCall.unverified": ["业务调用：尚未验证", "Business call: unverified"], "lastCall.success": ["最近一次业务调用：成功", "Last business call: succeeded"], "lastCall.failure": ["最近一次业务调用：失败", "Last business call: failed"],
   tools: ["已发现工具：{count} 个", "Discovered tools: {count}"],
-  resources: ["可用资源：{count} 项（资源服务不要求提供工具）", "Resources: {count} (resource-only servers do not need tools)"],
+  resources: ["支持资源", "Resources supported"],
   notLoaded: ["本会话尚无此服务的运行状态。保存配置并不代表连接已建立。", "No runtime state for this server in this session. Saving configuration does not establish a connection."],
   loginHint: ["不会自动登录。请通过现有 /mcp login 入口完成认证，然后检查连接。", "Login is not automatic. Use the existing /mcp login entry point to authenticate, then check the connection."],
   runtimeError: ["连接或应用存在错误。为避免泄露凭据，此处不显示原始错误内容；请检查配置与认证。", "A connection or application error occurred. Raw error contents are hidden to avoid credential leakage; check configuration and authentication."],

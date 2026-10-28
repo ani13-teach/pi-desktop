@@ -35,7 +35,7 @@ test("MCP readiness distinguishes connection, exposure, active tools and externa
   assert.equal(mcpReady(direct, { ...session, activeTools: ["other"] }), false);
   assert.equal(mcpReady({ ...server, tools: [] }, session), false);
   assert.equal(mcpReady({ ...server, exposure: "hidden", tools: [{ name: "ping", exposure: "direct" }] }, { ...session, activeTools: ["ping"] }), true);
-  assert.equal(mcpReady({ ...server, tools: [], hasResources: true, resourceCount: 2 }, { ...session, activeTools: [] }), false);
+  assert.equal(mcpReady({ ...server, tools: [], hasResources: true }, { ...session, activeTools: [] }), false);
   assert.equal(mcpReady({ ...server, tools: [], hasResources: true }, session), true);
 });
 
@@ -181,9 +181,9 @@ const fixtureBuild = await build({
   } }],
 });
 const { McpScopeEditor: FixtureEditor } = await import(`data:text/javascript;base64,${Buffer.from(fixtureBuild.outputFiles[0].text).toString("base64")}`);
-function renderFixture({ entry, live, provider = "plugin" }) {
+function renderFixture({ entry, live, provider = "plugin", tab = "basic" }) {
   const overview = { config: { global: { editable: true, revision: "fixture", servers: [entry] } }, affectedSessions: [], session: { ...session, provider, snapshot: { servers: live ? [live] : [], errors: [] }, pending: false, applyState: "idle" } };
-  const slots = [overview, mcpDraftFrom(entry), entry, "fixture"];
+  const slots = [overview, mcpDraftFrom(entry), entry, "fixture", null, null, false, false, null, tab];
   let cursor = 0;
   globalThis[fixtureKey] = { state(initial) {
     const index = cursor++;
@@ -218,6 +218,12 @@ test("real MCP form masks credentials and renders only reported tools and connec
   const unloaded = renderFixture({ entry });
   assert.ok(unloaded.some(node => node.type === "p" && node.props.children === "mcp.notLoaded"));
   assert.ok(!unloaded.some(node => node.type === "code" && node.props.children === "reported_tool"));
+});
+
+test("resource capability renders without an unreported resource count", () => {
+  const nodes = renderFixture({ entry: { name: "fixture", config: { command: "fixture" } }, live: { ...server, hasResources: true }, tab: "runtime" });
+  assert.ok(nodes.some(node => node.type === "p" && node.props.children === "mcp.resources"));
+  assert.ok(!nodes.some(node => typeof node.props.children === "string" && node.props.children.startsWith("mcp.resources:")));
 });
 
 test("external MCP providers never claim builtin configuration was applied", () => {

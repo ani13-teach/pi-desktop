@@ -9,7 +9,6 @@ export interface McpServerState {
   exposure: McpExposure;
   state: "starting" | "connecting" | "connected" | "disconnected" | "needs-auth" | "failed" | "closed" | "disabled";
   tools: Array<{ name: string; registeredName?: string; callable?: boolean; exposure: McpExposure }>;
-  resourceCount: number;
   hasResources: boolean;
   resourcesCallable?: boolean;
   error?: string;

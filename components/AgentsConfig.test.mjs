@@ -28,6 +28,16 @@ test("keeps same-name profiles selectable and groups built-ins before project, w
   assert.match(source, /profile\.scope === scope/);
 });
 
+test("offers all three prompt modes with a distinct AGENTS.md-only label", async () => {
+  const field = source.slice(source.indexOf('<Field label={t("agents.promptMode")}>'), source.indexOf('<Field label={t("agents.isolation")}>'));
+  assert.deepEqual([...field.matchAll(/<option value="([^"]+)"/g)].map(match => match[1]), ["append", "replace", "agents-only"]);
+  assert.match(field, /agents\.promptAgentsOnly/);
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    const messages = await readFile(new URL(`../lib/i18n/messages/${locale}.ts`, import.meta.url), "utf8");
+    assert.match(messages, /"agents\.promptAgentsOnly": "[^"]*AGENTS\.md[^"]*"/);
+  }
+});
+
 test("uses the shared enabled status treatment", () => {
   assert.match(source, /<ConfigStatusDot active=\{profile\.enabled\}/);
   assert.match(source, /className=\{`is-grow\$\{profile\.enabled \? "" : " is-muted"\}`\}/);

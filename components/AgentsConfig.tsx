@@ -683,6 +683,7 @@ export function AgentsConfig({
                         <select aria-label={t("agents.promptMode")} value={draft.promptMode} disabled={disabled} onChange={(event) => update("promptMode", event.target.value as EditableProfile["promptMode"])} style={controlStyle}>
                           <option value="append">{t("agents.promptAppend")}</option>
                           <option value="replace">{t("agents.promptReplace")}</option>
+                          <option value="agents-only">{t("agents.promptAgentsOnly")}</option>
                         </select>
                         <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("agents.promptModeHint")}</span>
                       </Field>

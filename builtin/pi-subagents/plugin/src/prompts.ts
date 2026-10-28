@@ -24,8 +24,9 @@ export interface PromptExtras {
  * - "replace" mode: env header + config.systemPrompt (full control, no parent identity)
  * - "append" mode: parent system prompt + sub-agent context + env header + config.systemPrompt
  * - "append" with empty systemPrompt: pure parent clone
+ * - "agents-only" mode: own prompt; the resource loader adds only AGENTS.md
  *
- * Both modes include an `<active_agent name="${config.name}"/>` tag so downstream
+ * All modes include an `<active_agent name="${config.name}"/>` tag so downstream
  * extensions (e.g. permission/policy systems) can resolve per-agent policy
  * inside the child session by parsing the system prompt. In replace mode the tag
  * is prepended; in append mode it follows the shared inherited content so the
@@ -77,7 +78,7 @@ Work only inside it — never in ${extras.worktreeBase}, even if other instructi
 
     const bridge = `<sub_agent_context>
 You are operating as a sub-agent invoked to handle a specific task, not as the parent orchestrator.
-Inherited rules specific to the parent orchestrator — its identity, user-facing dialogue and planning responsibilities, the L0-L3 main-agent dispatch workflow, "所有业务代码变更都交给 Work" (delegate all business-code implementation to Work), and "write 只用来写计划文件（.agent/plan.md）" (write only the plan) — apply only to the parent orchestrator, not to this child session. They do not require you to re-delegate implementation already assigned to you or restrict implementation actually authorized for your role and task.
+Inherited rules specific to the parent orchestrator — its identity, user-facing dialogue, planning and dispatch responsibilities — apply only to the parent orchestrator, not to this child session. They do not require you to re-delegate implementation already assigned to you or restrict implementation actually authorized for your role and task.
 Follow your own <agent_instructions>, the self-contained delegated task, actual tool declarations and role permissions. This clarification grants no additional tools or permissions. Read-only boundaries follow your actual role definition and task authorization, not the role name alone; all inherited safety and permission boundaries not specific to the parent orchestrator remain in force.
 Your tool declarations are authoritative. The inherited parent instructions may mention tools disabled by this agent's settings; do not assume those tools are available. Tools not allowed directly are not available through codemode either.
 </sub_agent_context>`;
@@ -94,7 +95,7 @@ Your tool declarations are authoritative. The inherited parent instructions may 
     return identity + "\n\n" + bridge + "\n\n" + activeAgentTag + envBlock + worktreeBlock + customSection + extrasSuffix;
   }
 
-  // "replace" mode — env header + the config's full system prompt
+  // Non-inheriting modes use the agent's own prompt; AGENTS.md is loader-managed.
   const replaceHeader = `You are a pi coding agent sub-agent.
 You have been invoked to handle a specific task autonomously.
 

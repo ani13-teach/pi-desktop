@@ -2,18 +2,18 @@ import { join, resolve } from "node:path";
 import { getPackageDir, VERSION } from "@earendil-works/pi-coding-agent";
 import { pathToFileURL } from "node:url";
 
-// Vendored MIT implementation, pi-coding-agent 1.1.0. See SOURCE.md.
+// Vendored MIT implementation, pi-coding-agent 1.4.0. See SOURCE.md.
 export function createObservedMcpExtension(options = {}) {
     return async (pi) => {
         const dist = join(getPackageDir(), "dist");
         const version = VERSION;
-        if (version !== "1.1.0") throw new Error("MCP adapter is incompatible with this core version; update the adapter first.");
+        if (version !== "1.4.0") throw new Error("MCP adapter is incompatible with this core version; update the adapter first.");
         const mcpDir = join(dist, "extensions", "mcp");
     const { getAgentDir } = await import(pathToFileURL(resolve(mcpDir, "../../config.js")).href);
     const { mcpNamespace } = await import(pathToFileURL(resolve(mcpDir, "../../core/mcp-servers.js")).href);
     const { openBrowser } = await import(pathToFileURL(resolve(mcpDir, "../../utils/open-browser.js")).href);
-    const { CODEMODE_TOOL_NAME, isCodemodeTool } = await import(pathToFileURL(resolve(mcpDir, "../codemode/tool.js")).href);
-    const { isToolSearchTool, TOOL_SEARCH_TOOL_NAME } = await import(pathToFileURL(resolve(mcpDir, "../tool-search/tool.js")).href);
+    const { CODEMODE_TOOL_NAME } = await import(pathToFileURL(resolve(mcpDir, "../codemode/tool.js")).href);
+    const { TOOL_SEARCH_TOOL_NAME } = await import(pathToFileURL(resolve(mcpDir, "../tool-search/tool.js")).href);
     const { getMcpToolExposure, loadMcpConfig, updateMcpServerConfig, } = await import(pathToFileURL(resolve(mcpDir, "./config.js")).href);
     const { createMcpResourceToolDefinitions, LIST_MCP_RESOURCE_TEMPLATES_TOOL, LIST_MCP_RESOURCES_TOOL, READ_MCP_RESOURCE_TOOL, } = await import(pathToFileURL(resolve(mcpDir, "./resources.js")).href);
     const { loadMcpRuntime } = await import(pathToFileURL(resolve(mcpDir, "./runtime.lazy.js")).href);
@@ -141,13 +141,14 @@ function renderServersSection(servers) {
     return [intro, ...lines, ...omitted(listed.length - kept)].join("\n");
 }
 /**
- * Whether a codemode script needs the server: it names the server's namespace, or searches,
- * enumerates, or describes tools or namespaces, which may name the server in other forms.
+ * Whether a call that reaches `reach` (see `ToolDefinition.reachesTools`) needs the server: it
+ * reaches every tool, or one of its words contains the server's namespace.
  */
-function scriptNeedsServer(code, server) {
-    if (/\b(searchTools|describeNamespace|describeTool|ALL_TOOLS)\b/.test(code))
+function reachesServer(reach, server) {
+    if (reach === "all")
         return true;
-    return code.includes(mcpNamespace(server));
+    const namespace = mcpNamespace(server);
+    return reach.some((word) => word.includes(namespace));
 }
 /** Short state for lists and the startup report. `withError` appends the first line of a failure. */
 function describeState(server, withError = true) {
@@ -162,10 +163,8 @@ function describeState(server, withError = true) {
         case "failed":
             return withError ? "failed: check configuration, program and authentication" : "failed";
         case "connected": {
-            const { tools, resources } = connection;
-            const count = resources.length;
-            const resourceCount = count > 0 ? ` · ${count} resource${count === 1 ? "" : "s"}` : "";
-            return `connected · ${tools.length} tool${tools.length === 1 ? "" : "s"}${resourceCount}`;
+            const { tools, hasResources } = connection;
+            return `connected · ${tools.length} tool${tools.length === 1 ? "" : "s"}${hasResources ? " · resources" : ""}`;
         }
         case "connecting":
             return "connecting…";
@@ -258,7 +257,6 @@ function createMcpExtension(options = {}) {
                     tools: (connection?.tools ?? []).map((tool) => ({ name: tool.name,
                       registeredName: [...toolOwners].find(([, owner]) => owner === `${entry.name}\0${tool.name}`)?.[0],
                       exposure: getMcpToolExposure(entry.config, tool.name) })),
-                    resourceCount: (connection?.resources.length ?? 0) + (connection?.resourceTemplates.length ?? 0),
                     hasResources: connection?.hasResources ?? false,
                     ...(connection?.error || runtimeError ? { error: "MCP connection failed; see local diagnostics." } : {}),
                     ...(lastCalls.has(entry.name) ? { lastCall: { ...lastCalls.get(entry.name) } } : {}),
@@ -325,6 +323,8 @@ function createMcpExtension(options = {}) {
             const description = entry.config.description?.trim();
             const namespace = {
                 name: mcpNamespace(server),
+                // `describeNamespace("docs")` finds `mcp__docs`.
+                aliases: [server],
                 ...(description ? { description } : {}),
                 ...(connection.instructions ? { instructions: connection.instructions } : {}),
             };
@@ -436,10 +436,12 @@ function createMcpExtension(options = {}) {
             const needsToolSearch = exposures.has("deferred");
             if (!needsCodemode && !needsToolSearch)
                 return;
-            // Other extensions' tools of the same names cannot reach MCP tools, so never activate them.
+            // Only a tool of these names that declares `reachesTools` can reach MCP tools; another
+            // extension's tool of the same name without it is never activated.
             const tools = pi.getAllTools();
-            const hasCodemode = tools.some(isCodemodeTool);
-            const hasToolSearch = tools.some(isToolSearchTool);
+            const hasReachingTool = (name) => tools.some((tool) => tool.name === name && tool.reachesTools);
+            const hasCodemode = hasReachingTool(CODEMODE_TOOL_NAME);
+            const hasToolSearch = hasReachingTool(TOOL_SEARCH_TOOL_NAME);
             const active = pi.getActiveTools();
             const activate = [];
             if (needsCodemode && hasCodemode && autoEnableCodemode && !active.includes(CODEMODE_TOOL_NAME)) {
@@ -1119,10 +1121,11 @@ function createMcpExtension(options = {}) {
             else
                 delete sections[MCP_SERVERS_SECTION];
         });
-        // A codemode script waits for the servers it names, or for every server when it searches or
-        // enumerates tools, so their tools are registered before the script runs. tool_search and the
-        // resource tools reach every server, so they wait for all of them. Direct MCP calls wait only
-        // for their own server, including a reconnect still closing its old transport.
+        // A tool that reaches other tools (`reachesTools`) waits for the servers it may reach, so their
+        // tools are registered before it runs: a codemode script for the servers it names, or for every
+        // server when it searches or enumerates tools, and tool_search for every server. The resource
+        // tools reach every server, so they wait for all of them. Direct MCP calls wait only for their
+        // own server, including a reconnect still closing its old transport.
         pi.on("tool_call", async (event, ctx) => {
             const tool = pi.getAllTools().find((candidate) => candidate.name === event.toolName);
             if (!tool)
@@ -1133,12 +1136,11 @@ function createMcpExtension(options = {}) {
             if (readyServers.length === 0)
                 return;
             let waiting = [];
-            if (isCodemodeTool(tool)) {
-                const { code } = event.input;
-                const source = typeof code === "string" ? code : "";
-                waiting = readyServers.filter((server) => scriptNeedsServer(source, server.entry.name));
+            const reach = tool.reachesTools?.(event.input);
+            if (reach !== undefined) {
+                waiting = readyServers.filter((server) => reachesServer(reach, server.entry.name));
             }
-            else if (isToolSearchTool(tool) || RESOURCE_TOOL_NAMES.has(tool.name)) {
+            else if (RESOURCE_TOOL_NAMES.has(tool.name)) {
                 waiting = readyServers;
             }
             else {

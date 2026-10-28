@@ -40,7 +40,7 @@ export interface SubagentProfile {
   maxTurns?: number;
   inheritContext: boolean;
   runInBackground: boolean;
-  promptMode: "replace" | "append";
+  promptMode: AgentConfig["promptMode"];
   color?: string;
   isolation?: "worktree" | "off";
   persistSession?: boolean;
@@ -394,8 +394,8 @@ export function saveSubagentProfile(
   if (profile.persistSession !== undefined && typeof profile.persistSession !== "boolean") {
     throw new Error("Persist session must be a boolean");
   }
-  if (profile.promptMode !== undefined && profile.promptMode !== "append" && profile.promptMode !== "replace") {
-    throw new Error("Prompt mode must be append or replace");
+  if (profile.promptMode !== undefined && profile.promptMode !== "append" && profile.promptMode !== "replace" && profile.promptMode !== "agents-only") {
+    throw new Error("Prompt mode must be append, replace or agents-only");
   }
   if (profile.thinking && !THINKING_LEVELS.has(profile.thinking)) {
     throw new Error(`Invalid thinking level: ${profile.thinking}`);
@@ -417,7 +417,7 @@ export function saveSubagentProfile(
   }
   const loadSkills = profile.loadSkills === true;
   const loadExtensions = profile.loadExtensions === true;
-  const promptMode = profile.promptMode === "append" ? "append" : "replace";
+  const promptMode = profile.promptMode ?? "replace";
   const sourcePath = writableProfilePath(cwd, scope, originalName, profile.filePath);
   const filePath = renaming ? join(assertWritableProfileDirectory(cwd, scope), `${name}.md`) : sourcePath;
   const sameFile = process.platform === "win32"

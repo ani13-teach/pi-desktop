@@ -19,6 +19,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { shutdownChildSession } from "./agent-manager.js";
 import { BUILTIN_TOOL_NAMES, getAgentConfig, getConfig, getMemoryToolNames, getReadOnlyMemoryToolNames, getToolNamesForType } from "./agent-types.js";
+import { agentsOnlyContextFiles } from "./agent-context.js";
 import { runInChildSessionContext } from "./child-context.js";
 import { buildParentContext, extractText } from "./context.js";
 import { host, type DefaultResourceLoaderOptions } from "./desktop-host.js";
@@ -376,8 +377,8 @@ export async function runAgent(
 
   const env = await detectEnv(options.pi, effectiveCwd);
 
-  // Get parent system prompt for append-mode agents
-  const parentSystemPrompt = ctx.getSystemPrompt();
+  const parentSystemPrompt = config.promptMode === "append" ? ctx.getSystemPrompt() : undefined;
+  const agentsOnly = config.promptMode === "agents-only" && !options.isolated;
 
   // Build prompt extras (memory, skill preloading)
   const extras: PromptExtras = {};
@@ -444,11 +445,8 @@ export async function runAgent(
   //   "*" keeps all default-discovered extensions. Excluded extensions never
   //   bind handlers or register tools (their factory still runs once).
   //
-  // Suppress AGENTS.md/CLAUDE.md and APPEND_SYSTEM.md — upstream's
-  // buildSystemPrompt() re-appends both AFTER systemPromptOverride, which
-  // would defeat prompt_mode: replace and isolated: true. Parent context, if
-  // wanted, reaches the subagent via prompt_mode: append (parentSystemPrompt
-  // is embedded in systemPromptOverride) or inherit_context (conversation).
+  // Only agents-only loads AGENTS.md directly; replace and isolated runs
+  // suppress context files. APPEND_SYSTEM.md never bypasses the prompt mode.
   // `ext:` selectors from the `tools:` CSV narrow which extension tools surface to
   // the LLM. In isolation they also select which extensions may load; otherwise
   // `extensions:` remains the loading authority. Tool denials always win.
@@ -502,7 +500,10 @@ export async function runAgent(
     noSkills,
     noPromptTemplates: true,
     noThemes: true,
-    noContextFiles: true,
+    noContextFiles: !agentsOnly,
+    agentsFilesOverride: ({ agentsFiles }) => ({
+      agentsFiles: agentsOnly ? agentsOnlyContextFiles(agentsFiles) : [],
+    }),
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
   };
@@ -781,7 +782,7 @@ export async function runAgent(
         tools: toolNames,
         loadExtensions: !noExtensions,
         loadSkills: !noSkills,
-        systemPrompt,
+        systemPrompt: agentsOnly ? session.systemPrompt : systemPrompt,
         resourcePolicy: { tools: toolNames, extensions, excludeExtensions, skills,
           extSelectors: agentConfig?.extSelectors,
           disallowedTools: agentConfig?.disallowedTools, allowedSubagents: options.isolated ? false : allowedSubagents,

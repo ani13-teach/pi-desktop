@@ -352,8 +352,12 @@ test("full/compact guides precede API prose and custom placeholders never rewrit
       try {
         const tool = runtime.tools.find(tool => tool.name === "Agent");
         const guide = native.renderRoleGuide(native.getAvailableTypes(), toolDescriptionMode === "compact");
-        assert.ok(tool.description.startsWith(toolDescriptionMode === "custom" ? "USER GUIDE\n" + guide : guide + "\n\nLaunch"));
-        for (const line of native.ORCHESTRATION_GUIDELINES) assert.ok(tool.promptGuidelines.includes(line));
+        assert.ok(tool.description.startsWith(toolDescriptionMode === "custom" ? "USER GUIDE\n" + guide : guide + "\n\nAvailable agent types"));
+        const mainPrompt = native.ORCHESTRATION_GUIDELINES.join("\n");
+        assert.equal([tool.description, ...tool.promptGuidelines].join("\n").split(mainPrompt).length - 1, 1);
+        for (const line of native.ORCHESTRATION_GUIDELINES) {
+          assert.equal(tool.promptGuidelines.includes(line), toolDescriptionMode !== "custom");
+        }
         assert.doesNotMatch(tool.parameters.properties.max_turns.description, /Omit for unlimited/);
         if (toolDescriptionMode === "custom") {
           assert.ok(tool.description.includes(native.ORCHESTRATION_GUIDELINES.join("\n")));

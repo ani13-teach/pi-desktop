@@ -210,6 +210,7 @@ export const zhCNLocale: LocalePlugin = {
     "agents.promptMode": "系统提示词模式",
     "agents.promptAppend": "追加：保留父会话系统指令",
     "agents.promptReplace": "替换：使用该代理自己的系统指令",
+    "agents.promptAgentsOnly": "追加：仅 AGENTS.md，不追加父代理其他指令",
     "agents.promptModeHint": "这与“继承父会话上下文”不同：前者控制系统指令，后者控制聊天记录。",
     "agents.isolation": "文件隔离方式",
     "agents.callerDefault": "由调用时决定",

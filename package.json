@@ -30,13 +30,17 @@
     "test:window": "node scripts/smoke-window.mjs",
     "test:web": "node scripts/run-web-tests.mjs",
     "test:resilience": "node scripts/smoke-resilience.mjs",
-    "package": "npm run build && node scripts/vendor-npm.mjs && electron-builder --win --x64",
-    "package:dir": "npm run build && node scripts/vendor-npm.mjs && electron-builder --win --x64 --dir",
+    "package": "npm run build && node scripts/vendor-npm.mjs && node scripts/clean-release.mjs && electron-builder --win --x64 --config.directories.output=release/out",
+    "package:dir": "npm run build && node scripts/vendor-npm.mjs && node scripts/clean-release.mjs && electron-builder --win --x64 --dir --config.directories.output=release/out",
+    "clean:release": "node scripts/clean-release.mjs",
+    "clean:release:dry": "node scripts/clean-release.mjs --dry-run",
+    "backup:source": "node scripts/backup-source.mjs",
+    "backup:source:dry": "node scripts/backup-source.mjs --dry-run",
     "vendor:npm": "node scripts/vendor-npm.mjs",
     "upgrade:pi": "npm install --save-exact --include=dev @earendil-works/pi-coding-agent@latest @earendil-works/pi-agent-core@latest @earendil-works/pi-ai@latest @earendil-works/pi-tui@latest && npm run build",
-    "test:window:packaged": "node scripts/smoke-window.mjs --binary \"release/win-unpacked/Pi Desktop.exe\" --isolate",
-    "test:chat:packaged": "node scripts/smoke-resilience.mjs chat --binary \"release/win-unpacked/Pi Desktop.exe\" --isolate",
-    "test:resilience:packaged": "node scripts/smoke-resilience.mjs all --binary \"release/win-unpacked/Pi Desktop.exe\" --isolate"
+    "test:window:packaged": "node scripts/smoke-window.mjs --binary \"release/out/win-unpacked/Pi Desktop.exe\" --isolate",
+    "test:chat:packaged": "node scripts/smoke-resilience.mjs chat --binary \"release/out/win-unpacked/Pi Desktop.exe\" --isolate",
+    "test:resilience:packaged": "node scripts/smoke-resilience.mjs all --binary \"release/out/win-unpacked/Pi Desktop.exe\" --isolate"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.4.0",
@@ -93,7 +97,7 @@
     "appId": "io.pidesktop.app",
     "productName": "Pi Desktop",
     "directories": {
-      "output": "release",
+      "output": "release/out",
       "buildResources": "build"
     },
     "files": [

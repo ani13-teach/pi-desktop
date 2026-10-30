@@ -5,7 +5,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { stageApp } from "./stage-app.mjs";
 
-const binary = resolve(process.argv[2] ?? "release/win-unpacked/Pi Desktop.exe");
+const binary = resolve(process.argv[2] ?? "release/out/win-unpacked/Pi Desktop.exe");
 const staged = stageApp(binary, { isolate: true });
 try {
   const appDir = dirname(staged.binary);

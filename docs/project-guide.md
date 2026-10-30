@@ -226,7 +226,7 @@ npm run test:resilience:packaged  # 有模型时补刷新/崩溃恢复
 ```
 
 - 安装包优先使用本机已有的 Electron 文件，能不下载就不下载。先检查 `node_modules/electron/dist` 及本机缓存；本机 Electron 必须完整，且版本、平台、架构与锁文件及打包目标一致。使用其他本机目录时替换上述 `electronDist` 路径；只有本机文件和缓存缺失或不可用时才下载所需文件，不重复下载或擅自升级 Electron。
-- 默认输出：`release/Pi Desktop Setup <版本>.exe` 与 `release/win-unpacked/`；`package:dir` 仅生成免安装目录。0.2.13 使用独立目录 `release/latest-0.2.13-backup-speed/`，保留旧包；测试时通过 `--binary` 指向该目录中的 `win-unpacked/Pi Desktop.exe`，默认 `test:*:packaged` 不会自动选取这个目录。
+- 默认输出固定为 `release/out/`：安装包 `release/out/Pi Desktop Setup <版本>.exe` 与免安装目录 `release/out/win-unpacked/`；`package:dir` 仅生成免安装目录。每次打包前 `node scripts/clean-release.mjs` 会删掉 `release/` 下的历史快照目录，只保留最近 3 个安装包（`--keep-installers N` 可调），不再为单次验证另建 `release/latest-0.2.x/` 之类的目录；需要旧包时先归档到仓库外。`test:*:packaged` 的默认 `--binary` 指向 `release/out/win-unpacked/Pi Desktop.exe`。
 - 不要在仓库内直接测打包目录，否则缺失依赖可能被仓库的 `node_modules` 补齐而假通过；隔离测试日志需有 `isolated copy:`，隔离目录的全部祖先也不能存在 `node_modules`。
 - 核对包版本、生成时间、大小及 SHA-256；记录测试真实退出码。`latest.yml`、blockmap 不代表已接自动更新。
 - 新源码需要重新出包时按项目约定只将 patch 加1，同步 package.json 和锁文件，重试同一源码不再升号；授权不扩大为提交/标签/安装/发布/推送。

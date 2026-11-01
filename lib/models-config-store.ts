@@ -4,7 +4,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { invalidateModelsCache } from "./models-cache";
 import { parseModelsConfigJson } from "./models-config-json";
-import { normalizeDesktopProviders } from "./desktop-provider-config";
+import { normalizeDesktopProviders, ProviderIdentityConflictError } from "./desktop-provider-config";
 
 const MODEL_COST_KEYS = ["input", "output", "cacheRead", "cacheWrite"] as const;
 
@@ -69,7 +69,8 @@ export function readModelsConfig(
   if (!existsSync(modelsPath)) return { providers: {} };
   try {
     return normalizeDesktopProviders(parseModelsConfigJson(readFileSync(modelsPath, "utf8")));
-  } catch {
+  } catch (error) {
+    if (error instanceof ProviderIdentityConflictError) throw error;
     return { providers: {} };
   }
 }

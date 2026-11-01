@@ -416,6 +416,62 @@ try {
       assert.deepEqual(catalog.json.providers.openrouter.selectedIds, []);
     }
   });
+  await check("saving legacy Desktop IDs restores raw CLI IDs, default and whitelist without changing credentials", async () => {
+    const oldId = "desktop-custom-legacy-haer-ipc";
+    const legacy = { providers: { [oldId]: { api: "openai-completions", baseUrl: "http://127.0.0.1:9/v1", apiKey: secret, models: [{ id: "one" }, { id: "two" }] } }, desktopProviderNames: { [oldId]: "哈尔" }, desktopLegacyProviderAliases: { "哈尔": oldId } };
+    const original = JSON.stringify(legacy);
+    writeFileSync(modelsPath, original);
+    writeFileSync(settingsPath, JSON.stringify({ ...settings, defaultProvider: oldId, defaultModel: "one", enabledModels: [`${oldId}/one:high`] }));
+    const authBefore = readFileSync(join(agentDir, "auth.json"), "utf8");
+    const loaded = await request("/api/models-config");
+    assert.equal(loaded.status, 200, loaded.text);
+    assert.deepEqual(Object.keys(loaded.json.providers), ["哈尔"]);
+    assert.equal(readFileSync(modelsPath, "utf8"), original);
+    const catalog = await request("/api/models-config/auth-models");
+    assert.deepEqual(catalog.json.providers["哈尔"].selectedIds, ["one"]);
+    const saved = await put(loaded.json, {});
+    assert.equal(saved.status, 200, saved.text);
+    assert.deepEqual(Object.keys(diskConfig().providers), ["哈尔"]);
+    assert.equal(diskConfig().providers["哈尔"].apiKey, secret);
+    assert.deepEqual(read(settingsPath).enabledModels, ["哈尔/one:high"]);
+    assert.equal(read(settingsPath).defaultProvider, "哈尔");
+    assert.equal(readFileSync(join(agentDir, "auth.json"), "utf8"), authBefore);
+  });
+  await check("duplicate restored IDs return an error without modifying either configuration file", async () => {
+    const before = readFileSync(modelsPath, "utf8");
+    const config = diskConfig();
+    const duplicate = "desktop-custom-duplicate";
+    config.providers[duplicate] = { ...config.providers["哈尔"], baseUrl: "http://127.0.0.1:8/v1" };
+    config.desktopProviderNames[duplicate] = "哈尔";
+    writeFileSync(modelsPath, JSON.stringify(config));
+    const settingsBefore = readFileSync(settingsPath, "utf8");
+    try {
+      const loaded = await request("/api/models-config");
+      assert.equal(loaded.status, 409, loaded.text);
+      assert.match(loaded.json.error, /Provider ID already exists: 哈尔/);
+      const saved = await put(config, {});
+      assert.equal(saved.status, 409, saved.text);
+      assert.equal(readFileSync(modelsPath, "utf8"), JSON.stringify(config));
+      assert.equal(readFileSync(settingsPath, "utf8"), settingsBefore);
+    } finally { writeFileSync(modelsPath, before); }
+  });
+  await check("renaming a provider moves explicit selections without resurrecting the old ID", async () => {
+    const selected = await put(diskConfig(), { "哈尔": ["one"] });
+    assert.equal(selected.status, 200, selected.text);
+    const config = diskConfig();
+    config.providers["新供应商"] = config.providers["哈尔"];
+    delete config.providers["哈尔"];
+    config.desktopModelSelections["新供应商"] = config.desktopModelSelections["哈尔"];
+    delete config.desktopModelSelections["哈尔"];
+    for (const id of Object.keys(config.desktopLegacyProviderAliases)) config.desktopLegacyProviderAliases[id] = "新供应商";
+    const saved = await put(config, { "新供应商": ["one"] });
+    assert.equal(saved.status, 200, saved.text);
+    assert.deepEqual(Object.keys(diskConfig().providers), ["新供应商"]);
+    assert.deepEqual(diskConfig().desktopModelSelections, { "新供应商": ["one"] });
+    assert.equal(diskConfig().desktopLegacyProviderAliases["desktop-custom-legacy-haer-ipc"], "新供应商");
+    assert.ok(!read(settingsPath).enabledModels.some(pattern => pattern.startsWith("哈尔/")));
+    assert.ok(read(settingsPath).enabledModels.includes("新供应商/one"));
+  });
   await call("backend.shutdown");
   await check("no outbound network or model request was attempted", async () => { assert.equal(existsSync(networkLog), false); });
 } catch (error) { failure = error; console.error(error); console.error(stderr.slice(-4000)); }

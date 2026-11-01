@@ -22,7 +22,8 @@ test("save commits complete config with only edited selection lists and retains 
   assert.match(source,/JSON.stringify\(\{ config: nextConfig, authModelSelections: authSelections \}\)/);
   assert.match(source,/d\.partialSave \? "authModels.partialSave" : "authModels.saveFailed"/);
   assert.match(source,/window.dispatchEvent\(new Event\("pi-model-settings-changed"\)\)/);
-  assert.match(source,/disabled=\{loading \|\| saving \|\| savedOk \|\| invalidAuthContext\}/);
+  assert.match(source,/disabled=\{loading \|\| Boolean\(configLoadError\) \|\| saving \|\| savedOk \|\| invalidAuthContext\}/);
+  assert.match(source,/if \(configLoadError\) return/);
   assert.match(manager,/aria-invalid=\{!valid\}/);
 });
 
@@ -175,6 +176,25 @@ test("rendered model settings preserve drafts, OAuth, custom editors and respons
       assert($('.config-detail').scrollWidth<=$('.config-detail').clientWidth+1,'Detail does not overflow');
       $('.config-detail').scrollTop=10000;await settle();
       assert($('.config-footer').getBoundingClientRect().bottom<=innerHeight+1,'Footer visible outside scroller');
+      await click('custom',$('.config-sidebar'));
+      input($('input[placeholder="provider-name"]'),'openai-codex');await settle();
+      await click('Rename');
+      assert($('.config-footer [role=alert]').textContent.includes('Provider ID already exists'),'Duplicate ID reports an error');
+      assert($('.models-provider-heading h2').textContent==='custom','Duplicate ID does not change selection');
+      input($('input[placeholder="provider-name"]'),'哈尔');await settle();
+      await click('Rename');
+      assert($('.models-provider-heading h2').textContent==='哈尔','Rename uses exact provider ID in the editor');
+      assert(all('.config-sidebar-item').some(b=>b.textContent==='哈尔'),'Rename updates navigation');
+      await wait(()=>!$('.config-footer .config-button-primary').disabled);
+      $('.config-footer .config-button-primary').click();await settle();
+      const renamed=window.fixture.requests.filter(r=>r.method==='PUT').at(-1).body.config;
+      assert(renamed.providers['哈尔']&&!renamed.providers.custom,'Saved provider key is exactly the entered ID');
+      assert(renamed.providers['哈尔'].apiKey==='masked-fixture-secret','Rename preserves the credential');
+      assert(!Object.keys(renamed.providers).some(id=>id.startsWith('desktop-custom-')),'No generated provider IDs');
+      await click('custom-model',$('.config-sidebar'));
+      await click('Test');
+      const tested=window.fixture.requests.filter(r=>r.url==='/api/models-config/test').at(-1);
+      assert(tested.body.providerName==='哈尔','Connection test uses exact provider ID after rename');
       await click('OpenAI Codex',$('.config-sidebar'));
       assert($('.config-detail').scrollTop===0,'Changing provider restores header to view');
       await click('Add provider');

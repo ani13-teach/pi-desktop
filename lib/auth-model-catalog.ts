@@ -5,6 +5,7 @@ import { getDesktopModelSelections, isDesktopModelEnabled, isRecord, resolveCata
 import { getModelsConfigPath, normalizeModelsConfigCosts, readModelsConfig } from "./models-config-store";
 
 import { createDesktopModelRuntime } from "./desktop-model-runtime";
+import { resolveDesktopModelPatterns } from "./desktop-provider-config";
 
 const TIMEOUT_MS = 15_000;
 
@@ -87,9 +88,10 @@ export async function getAuthModelCatalog(): Promise<AuthModelCatalog> {
   const catalog = runtime.getModels();
   const globalSettings = loadGlobalModelSettings().getGlobalSettings();
   const patterns = globalSettings.enabledModels ?? [];
-  const { scopedModels } = await resolveCatalogPatterns(patterns, catalog);
+  const config = readModelsConfig();
+  const { scopedModels } = await resolveCatalogPatterns(resolveDesktopModelPatterns(config, patterns) ?? patterns, catalog);
   const legacy = new Set(scopedModels.map(({ model }) => `${model.provider}/${model.id}`));
-  const selections = getDesktopModelSelections(readModelsConfig());
+  const selections = getDesktopModelSelections(config);
   const providers: AuthModelCatalog["providers"] = Object.create(null);
   for (const model of catalog) {
     const enabled = Object.hasOwn(selections, model.provider)

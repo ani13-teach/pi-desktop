@@ -2490,7 +2490,8 @@ export async function startRpcSession(
     const defaultRef = defaultProvider && defaultModelId ? { provider: defaultProvider, modelId: defaultModelId } : undefined;
     const safeDefault = !effectiveInitialModel && !hasExistingMessages && defaultRef
       ? resolveDesktopModelReference(identityConfig, defaultRef, isConfirmedRpcModelDefault(agentDir, defaultRef)) : undefined;
-    if (safeDefault?.provider.startsWith("desktop-custom-")) {
+    if (safeDefault && (safeDefault.provider.startsWith("desktop-custom-")
+      || Array.isArray((identityConfig.providers as Record<string, { models?: unknown }> | undefined)?.[safeDefault.provider]?.models))) {
       const model = services.modelRuntime.getModel(safeDefault.provider, safeDefault.modelId);
       if (!model || !services.modelRuntime.hasConfiguredAuth(model.provider)) {
         throw new Error("The custom default model is unavailable or has no independent credentials. Configure its credentials or select a model again.");
@@ -2505,9 +2506,6 @@ export async function startRpcSession(
     if (restoredModel && !services.modelRuntime.hasConfiguredAuth(restoredModel.provider)) {
       throw new Error(`Model credentials are not configured: ${restoredModel.provider}/${restoredModel.id}. Configure this provider's credentials or select another model.`);
     }
-    if (!hasExistingMessages && !effectiveInitialModel && !safeDefault && Object.keys(identityConfig.desktopLegacyProviderAliases ?? {}).some(provider => {
-      try { resolveDesktopModelReference(identityConfig, { provider, modelId: "" }); return false; } catch { return true; }
-    })) throw new Error("Model provider identity is ambiguous. Select the built-in or custom model again.");
     const initial = hasExistingMessages && !effectiveInitialModel ? null : selectInitialModelScope(scope, {
         ...(effectiveInitialModel ? { requestedModel: effectiveInitialModel } : {}),
         ...(safeDefault ? { defaultModel: safeDefault } : {}),

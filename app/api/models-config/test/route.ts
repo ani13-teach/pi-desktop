@@ -4,7 +4,6 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { completeSimple, type AssistantMessage } from "@earendil-works/pi-ai/compat";
 import { createDesktopModelRuntime } from "@/lib/desktop-model-runtime";
-import { CUSTOM_PROVIDER_PREFIX, legacyCustomProviderId } from "@/lib/desktop-provider-config";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 
 export const dynamic = "force-dynamic";
@@ -64,7 +63,7 @@ export async function POST(req: Request) {
     const loadError = modelRuntime.getError();
     if (loadError) return NextResponse.json({ ok: false, error: loadError });
 
-    const model = modelRuntime.getModel(providerName.startsWith(CUSTOM_PROVIDER_PREFIX) ? providerName : legacyCustomProviderId(providerName), modelId);
+    const model = modelRuntime.getModel(providerName, modelId);
     if (!model) return NextResponse.json({ ok: false, error: `Model not found: ${providerName}/${modelId}` });
 
     const resolved = await modelRuntime.getAuth(model);

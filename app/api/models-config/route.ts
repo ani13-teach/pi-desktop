@@ -1,4 +1,4 @@
-import { normalizeDesktopProviders } from "@/lib/desktop-provider-config";
+import { normalizeDesktopProviders, ProviderIdentityConflictError, resolveDesktopModelPatterns, resolveDesktopModelReference } from "@/lib/desktop-provider-config";
 import { NextResponse } from "next/server";
 import { readModelsConfig, writeModelsConfig } from "@/lib/models-config-store";
 import { syncEnabledModelsWithModelsConfig } from "@/lib/enabled-models-sync";
@@ -9,7 +9,11 @@ import { getDesktopModelSelections, isRecord, planAuthModelEnabledPatterns, vali
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  return NextResponse.json(readModelsConfig());
+  try { return NextResponse.json(readModelsConfig()); }
+  catch (error) {
+    if (error instanceof ProviderIdentityConflictError) return NextResponse.json({ error: error.message }, { status: 409 });
+    throw error;
+  }
 }
 
 // Serialize desktop saves so two provider-list edits cannot lose each other's
@@ -45,6 +49,11 @@ async function saveModelsConfig(req: Request) {
     // Only the persisted marker can request a retry; UI drafts may be stale.
     delete config.desktopModelSyncPending;
     const managed = getDesktopModelSelections(previous);
+    if (isRecord(previous.providers)) {
+      for (const [id, provider] of Object.entries(previous.providers)) {
+        if (isRecord(provider) && Array.isArray(provider.models) && (!isRecord(config.providers) || !Object.hasOwn(config.providers, id))) delete managed[id];
+      }
+    }
     // A legacy form omitting desktop metadata must not erase explicit lists.
     const submitted = !envelope && Object.hasOwn(config, "desktopModelSelections") ? config.desktopModelSelections : {};
     if (!isRecord(submitted)) throw new AuthModelConfigError("desktopModelSelections must be an object");
@@ -77,9 +86,14 @@ async function saveModelsConfig(req: Request) {
     const edited = Object.keys(selections).length > 0;
     // Preflight settings read and compute the complete rewrite BEFORE either file
     // changes. SettingsManager's locked field merge preserves unrelated settings.
-    const settings = edited ? loadGlobalModelSettings() : undefined;
-    const current = settings?.getGlobalSettings().enabledModels ?? [];
-    const patterns = edited ? await planAuthModelEnabledPatterns(current, selections, catalog, managed) : undefined;
+    const hasLegacyIds = isRecord(config.desktopLegacyProviderAliases) && Object.keys(config.desktopLegacyProviderAliases).length > 0;
+    const settings = edited || hasLegacyIds ? loadGlobalModelSettings() : undefined;
+    const globalSettings = settings?.getGlobalSettings();
+    const current = globalSettings?.enabledModels ?? [];
+    const restoredPatterns = resolveDesktopModelPatterns(config, current) ?? current;
+    const patterns = edited ? await planAuthModelEnabledPatterns(restoredPatterns, selections, catalog, managed) : settings ? restoredPatterns : undefined;
+    const defaultProvider = globalSettings?.defaultProvider;
+    const restoredDefault = defaultProvider ? resolveDesktopModelReference(config, { provider: defaultProvider, modelId: globalSettings?.defaultModel ?? "" }).provider : undefined;
     // An envelope editing only auth contexts must not trigger legacy custom-model
     // cleanup of completely unrelated enabledModels entries.
     const customDefinitionsChanged = customProviderSignature(config) !== customProviderSignature(previous);
@@ -90,7 +104,8 @@ async function saveModelsConfig(req: Request) {
     writeModelsConfig(config);
     configSaved = true;
     if (settings && patterns) {
-      settings.setEnabledModels(patterns);
+      if (edited || JSON.stringify(patterns) !== JSON.stringify(current)) settings.setEnabledModels(patterns);
+      if (restoredDefault && restoredDefault !== defaultProvider) settings.setDefaultProvider(restoredDefault);
       await settings.flush();
       if (settings.drainErrors().length) throw new Error("settings write failed");
       invalidateModelsCache();
@@ -126,8 +141,8 @@ async function saveModelsConfig(req: Request) {
     return NextResponse.json({
       error: partial
         ? "models.json was saved, but settings.json could not be updated. The explicit desktop selections remain saved; retry to synchronize settings."
-        : error instanceof AuthModelConfigError ? error.message : "Model settings could not be saved; no configuration was changed",
+        : error instanceof AuthModelConfigError || error instanceof ProviderIdentityConflictError ? error.message : "Model settings could not be saved; no configuration was changed",
       ...(partial ? { partialSave: true, saved: ["config"] } : {}),
-    }, { status: partial ? 500 : error instanceof AuthModelConfigError ? error.status : 500 });
+    }, { status: partial ? 500 : error instanceof AuthModelConfigError ? error.status : error instanceof ProviderIdentityConflictError ? 409 : 500 });
   }
 }

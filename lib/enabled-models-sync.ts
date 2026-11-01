@@ -10,6 +10,7 @@ import { getModelsConfigPath, readModelsConfig } from "./models-config-store";
 import { invalidateModelsCache } from "./models-cache";
 import { createDesktopModelRuntime } from "./desktop-model-runtime";
 import { getDesktopModelSelections, isRecord } from "./auth-model-settings";
+import { resolveDesktopModelPatterns } from "./desktop-provider-config";
 
 /**
  * Keep `settings.json`'s `enabledModels` in step with `models.json`.
@@ -298,13 +299,15 @@ async function reconcileEnabledModels(
     signal: AbortSignal.timeout(MODEL_AVAILABILITY_TIMEOUT_MS),
   });
   const plan = await planEnabledModelsSync({
-    patterns: current,
+    patterns: resolveDesktopModelPatterns(config, current) ?? current,
     availableModels,
     definedModels,
     knownProviderIds: modelRuntime.getProviders().map((provider) => provider.id),
     managedProviderIds,
   });
-  if (plan.added.length === 0 && plan.removed.length === 0) {
+  const added = plan.patterns.filter(pattern => !current.includes(pattern));
+  const removed = current.filter(pattern => !plan.patterns.includes(pattern));
+  if (added.length === 0 && removed.length === 0) {
     return { status: "unchanged", added: [], removed: [] };
   }
 
@@ -320,5 +323,5 @@ async function reconcileEnabledModels(
 
   // The picker caches the resolved model list per cwd for a minute.
   invalidateModelsCache();
-  return { status: "updated", added: plan.added, removed: plan.removed };
+  return { status: "updated", added, removed };
 }

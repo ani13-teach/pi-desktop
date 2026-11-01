@@ -13,6 +13,7 @@ import {
   hasModelCostDraftValue,
   modelCostToDraft,
   parseCompleteModelCost,
+  renameModelsConfigProvider,
   serializeHeaderRows,
   setAdaptiveThinking,
   setCompatBool,
@@ -108,6 +109,7 @@ interface ModelsJson {
   providers?: Record<string, ProviderEntry>;
   desktopModelSelections?: AuthModelSelections;
   desktopProviderNames?: Record<string, string>;
+  desktopLegacyProviderAliases?: Record<string, string>;
 }
 
 type ModelTestState =
@@ -1816,6 +1818,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [configLoadError, setConfigLoadError] = useState<string | null>(null);
   const [savedOk, setSavedOk] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(readRememberedSelection);
   const [oauthProviders, setOauthProviders] = useState<OAuthProvider[]>([]);
@@ -1869,7 +1872,11 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
 
   useEffect(() => {
     fetch("/api/models-config")
-      .then((r) => r.json())
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok || data.error) throw new Error(data.error ?? "Model configuration could not be loaded; check models.json");
+        return data;
+      })
       .then((d: ModelsJson) => {
         const normalized = d.providers ? d : { ...d, providers: {} };
         setConfig(normalized);
@@ -1883,7 +1890,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
             ? { type: "provider", name: keys[0] }
             : null);
       })
-      .catch(() => setConfig({ providers: {} }))
+      .catch((error) => setConfigLoadError(error instanceof Error ? error.message : String(error)))
       .finally(() => setLoading(false));
     refreshAuthProviders();
   }, [refreshAuthProviders]);
@@ -1893,9 +1900,10 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
   }, [selection]);
 
   const addCustomProvider = useCallback(() => {
-    const finalName = `desktop-custom-${crypto.randomUUID()}`;
+    let finalName = "new-provider";
+    let suffix = 2;
+    while (Object.hasOwn(config.providers ?? {}, finalName)) finalName = `new-provider-${suffix++}`;
     setConfig((prev) => ({ ...prev,
-      desktopProviderNames: { ...prev.desktopProviderNames, [finalName]: "new-provider" },
       providers: { ...(prev.providers ?? {}), [finalName]: { api: "openai-completions", models: [] } } }));
     setSelection({ type: "provider", name: finalName });
   }, [config.providers]);
@@ -1905,10 +1913,31 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
   }, []);
 
   const renameProvider = useCallback((oldName: string, newName: string) => {
-    setConfig((prev) => ({ ...prev,
-      desktopProviderNames: { ...prev.desktopProviderNames, [oldName]: newName },
-    }));
-  }, []);
+    try {
+      const next = renameModelsConfigProvider(config, oldName, newName);
+      if (next === config) return;
+      setConfig(next);
+      setAuthSelections((current) => {
+        const updated = { ...current };
+        const ids = current[oldName] ?? config.desktopModelSelections?.[oldName];
+        delete updated[oldName];
+        if (ids) updated[newName] = ids;
+        return updated;
+      });
+      setContextDrafts((current) => {
+        if (!Object.hasOwn(current, oldName)) return current;
+        const updated = { ...current, [newName]: current[oldName] };
+        delete updated[oldName];
+        return updated;
+      });
+      setSaveError(null);
+      setSelection((current) => current?.type === "provider" && current.name === oldName
+        ? { ...current, name: newName }
+        : current?.type === "model" && current.providerName === oldName ? { ...current, providerName: newName } : current);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+    }
+  }, [config]);
 
   const deleteProvider = useCallback((name: string) => {
     setConfig((prev) => {
@@ -1974,6 +2003,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
     || (savedConfigRef.current !== "" && JSON.stringify(config) !== savedConfigRef.current);
 
   const handleSave = useCallback(async () => {
+    if (configLoadError) return;
     if (invalidAuthContext) { setSaveError(t("authModels.invalidSave")); return; }
     setSaving(true);
     setSaveError(null);
@@ -2006,7 +2036,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
     } finally {
       setSaving(false);
     }
-  }, [config, contextDrafts, authSelections, invalidAuthContext, refreshAuthCatalog, t]);
+  }, [config, configLoadError, contextDrafts, authSelections, invalidAuthContext, refreshAuthCatalog, t]);
 
   const providers = Object.entries(config.providers ?? {}).filter(([, provider]) =>
     Array.isArray(provider.models));
@@ -2063,7 +2093,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
       return (
         <ProviderDetail
           key={selection.name}
-          name={config.desktopProviderNames?.[selection.name] ?? selection.name}
+          name={selection.name}
           providerId={selection.name}
           provider={provider}
           onChange={(p) => updateProvider(selection.name, p)}
@@ -2080,7 +2110,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
       <ModelDetail
         key={`${selection.providerName}-${selection.index}`}
         providerName={selection.providerName}
-        providerLabel={config.desktopProviderNames?.[selection.providerName] ?? selection.providerName}
+        providerLabel={selection.providerName}
         provider={provider}
         model={model}
         onChange={(m) => updateModel(selection.providerName, selection.index, m)}
@@ -2154,7 +2184,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
                         <line x1="1" y1="9" x2="4" y2="9" /><line x1="1" y1="14" x2="4" y2="14" />
                       </svg>
                       <ConfigSidebarText className="is-grow">
-                        {config.desktopProviderNames?.[pName] ?? pName}
+                        {pName}
                       </ConfigSidebarText>
                     </ConfigSidebarItem>
 
@@ -2205,14 +2235,14 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
         </ConfigSplitView>
 
         {/* Footer */}
-        <ConfigFooter status={<span role={saveError ? "alert" : "status"} className={saveError ? "auth-model-save-error" : undefined}>
-          {saveError ?? (invalidAuthContext ? t("authModels.invalidSave") : hasPendingChanges ? t("authModels.pending") : savedOk ? t("authModels.saved") : "")}
+        <ConfigFooter status={<span role={configLoadError || saveError ? "alert" : "status"} className={configLoadError || saveError ? "auth-model-save-error" : undefined}>
+          {configLoadError ?? saveError ?? (invalidAuthContext ? t("authModels.invalidSave") : hasPendingChanges ? t("authModels.pending") : savedOk ? t("authModels.saved") : "")}
         </span>}>
           {!embedded && <ConfigButton onClick={onClose}>{t("i18n.cancel")}</ConfigButton>}
           <ConfigButton
             variant="primary"
             onClick={handleSave}
-            disabled={loading || saving || savedOk || invalidAuthContext}
+            disabled={loading || Boolean(configLoadError) || saving || savedOk || invalidAuthContext}
             className={savedOk ? "is-success" : undefined}
           >
             {savedOk && (

@@ -31,8 +31,11 @@ export async function createDesktopModelRuntime(options: CreateModelRuntimeOptio
   const project = () => {
     currentConfig = config ? normalizeDesktopProviders(config) : sourcePath ? readDesktopRuntimeConfig(sourcePath) : { providers: {} };
     const providers = currentConfig.providers as Record<string, Record<string, unknown>> | undefined;
-    const projected = Object.fromEntries(Object.entries(providers ?? {}).filter(([id, p]) =>
-      !(id.startsWith("desktop-custom-") && Array.isArray(p?.models) && p.models.length === 0)));
+    const projected = Object.fromEntries(Object.entries(providers ?? {}).flatMap(([id, p]) => {
+      if (!Array.isArray(p?.models) || p.models.length) return [[id, p]];
+      const { models: _models, ...rest } = p;
+      return rest.modelOverrides ? [[id, rest]] : [];
+    }));
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writePrivateFileAtomicSync(modelsPath, JSON.stringify({ providers: projected }));
   };

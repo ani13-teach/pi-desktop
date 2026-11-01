@@ -8,6 +8,7 @@ const {
   hasModelCostDraftValue,
   modelCostToDraft,
   parseCompleteModelCost,
+  renameModelsConfigProvider,
   serializeHeaderRows,
   setAdaptiveThinking,
   setCompatBool,
@@ -16,6 +17,31 @@ const {
 
 const source = await readFile(new URL("./ModelsConfig.tsx", import.meta.url), "utf8");
 const cssSource = await readFile(new URL("../renderer/models-settings.css", import.meta.url), "utf8");
+
+test("provider creation and renaming use editable IDs rather than generated Desktop IDs", () => {
+  const create = source.slice(source.indexOf("const addCustomProvider ="), source.indexOf("const updateProvider ="));
+  assert.match(create, /let finalName = "new-provider"/);
+  assert.match(create, /while \(Object\.hasOwn/);
+  assert.doesNotMatch(create, /randomUUID|desktop-custom-|desktopProviderNames/);
+  assert.match(source, /renameModelsConfigProvider\(config, oldName, newName\)/);
+  assert.match(source, /name=\{selection\.name\}/);
+  assert.match(source, /providerLabel=\{selection\.providerName\}/);
+});
+
+test("provider rename moves the config key and selections while preserving all model settings", () => {
+  const original = { providers: { old: { apiKey: "fixture-key", models: [{ id: "manual", headers: { "X-Test": "kept" } }] }, other: { models: [] } }, desktopModelSelections: { old: ["manual"], other: [] }, desktopLegacyProviderAliases: { "desktop-custom-unit": "old" }, desktopProviderNames: { old: "label" } };
+  const next = renameModelsConfigProvider(original, "old", "哈尔");
+  assert.deepEqual(Object.keys(next.providers), ["哈尔", "other"]);
+  assert.deepEqual(next.providers["哈尔"], original.providers.old);
+  assert.deepEqual(next.desktopModelSelections, { "哈尔": ["manual"], other: [] });
+  assert.deepEqual(next.desktopLegacyProviderAliases, { "desktop-custom-unit": "哈尔" });
+  assert.equal(next.desktopProviderNames.old, undefined);
+  assert.ok(original.providers.old);
+  assert.deepEqual(original.desktopModelSelections.old, ["manual"]);
+  assert.throws(() => renameModelsConfigProvider(original, "old", "other"), /Provider ID already exists/);
+  assert.equal(renameModelsConfigProvider(original, "old", "old"), original);
+  assert.equal(renameModelsConfigProvider(original, "old", " "), original);
+});
 
 test("uses shared sidebar sizing for providers and matching indented model rows", () => {
   const sidebar = source.slice(source.indexOf("<ConfigSidebar>"), source.indexOf("</ConfigSidebar>"));

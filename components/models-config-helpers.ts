@@ -1,3 +1,31 @@
+interface ProviderConfig {
+  providers?: Record<string, unknown>;
+  desktopModelSelections?: Record<string, string[]>;
+  desktopProviderNames?: Record<string, string>;
+  desktopLegacyProviderAliases?: Record<string, string>;
+}
+
+export function renameModelsConfigProvider<T extends ProviderConfig>(config: T, oldId: string, newId: string): T {
+  if (oldId === newId || !newId.trim() || !Object.hasOwn(config.providers ?? {}, oldId)) return config;
+  if (Object.hasOwn(config.providers ?? {}, newId)) throw new Error(`Provider ID already exists: ${newId}`);
+  const next = { ...config, providers: Object.fromEntries(Object.entries(config.providers ?? {}).map(([id, provider]) => [id === oldId ? newId : id, provider])) };
+  if (config.desktopModelSelections && Object.hasOwn(config.desktopModelSelections, oldId)) {
+    next.desktopModelSelections = { ...config.desktopModelSelections, [newId]: config.desktopModelSelections[oldId] };
+    delete next.desktopModelSelections[oldId];
+  }
+  if (config.desktopProviderNames) {
+    next.desktopProviderNames = { ...config.desktopProviderNames };
+    delete next.desktopProviderNames[oldId];
+    delete next.desktopProviderNames[newId];
+  }
+  if (config.desktopLegacyProviderAliases) {
+    next.desktopLegacyProviderAliases = Object.fromEntries(Object.entries(config.desktopLegacyProviderAliases)
+      .filter(([id]) => id !== newId)
+      .map(([id, target]) => [id, target === oldId ? newId : target]));
+  }
+  return next;
+}
+
 export interface CompatEntry {
   compat?: Record<string, unknown>;
 }

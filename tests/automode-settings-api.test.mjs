@@ -11,6 +11,8 @@ const root = await mkdtemp(join(tmpdir(), "pi-automode-api-"));
 const home = join(root, "home");
 const agentDir = join(home, ".pi", "agent");
 const cwd = join(root, "project");
+const builtinDir = join(root, "builtin");
+const manifestPath = join(builtinDir, "builtin-plugins.json");
 const globalPath = join(agentDir, "extensions", "pi-automode", "config.json");
 const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
 const oldInline = process.env.PI_AUTOMODE_SETTINGS_JSON;
@@ -45,6 +47,7 @@ after(async () => {
 beforeEach(async () => {
   await rm(home, { recursive: true, force: true });
   await rm(cwd, { recursive: true, force: true });
+  await rm(builtinDir, { recursive: true, force: true });
   await mkdir(agentDir, { recursive: true });
   await mkdir(cwd, { recursive: true });
 });
@@ -56,13 +59,25 @@ const get = (headers = {}) => GET(new Request(`http://localhost/api/automode?cwd
 const put = (patch, scope = "global", headers = {}) => PUT(new Request("http://localhost/api/automode", {
   method: "PUT", headers: { host: "localhost", "content-type": "application/json", ...headers }, body: JSON.stringify({ cwd, scope, patch }),
 }));
-async function plugin(packageRoot, name = "@czottmann/pi-automode") {
+async function officialPlugin({ defaultEnabled = true } = {}) {
+  const location = join(builtinDir, "automode");
+  const entry = join(location, "extension.ts");
+  await save(entry, 'throw new Error("must not execute during settings discovery");');
+  await save(manifestPath, { schema: 1, plugins: [{
+    id: "automode", name: "Auto Mode", packageName: "@pi-desktop/automode", version: "1.14.0",
+    entry: "builtin/automode/extension.ts", extensions: ["builtin/automode/extension.ts"],
+    defaultEnabled, aliases: ["pi-automode"],
+    resources: { extensions: 1, skills: 0, prompts: 0, themes: 0 },
+  }] });
+  return { location, entry };
+}
+async function legacyPlugin(packageRoot, name = "@czottmann/pi-automode") {
   await save(join(packageRoot, "package.json"), { name, version: "1.14.0", pi: { extensions: ["./extensions/auto-mode.ts"] } });
   await save(join(packageRoot, "extensions/auto-mode.ts"), 'throw new Error("must not execute during settings discovery");');
   return join(packageRoot, "extensions/auto-mode.ts");
 }
 
-test("missing extensions still return configuration and never report an active builtin", async () => {
+test("a missing official manifest still returns configuration without an active plugin", async () => {
   const response = await get();
   assert.equal(response.status, 200);
   const body = await response.json();
@@ -77,52 +92,59 @@ test("missing extensions still return configuration and never report an active b
   await assert.rejects(readFile(globalPath), { code: "ENOENT" });
 });
 
-test("discovery uses actual enabled SDK entries and manifests without executing the extension", async () => {
-  const location = join(agentDir, "extensions", "pi-automode");
-  // A directory with only a config is not an installed extension.
-  await save(join(location, "config.json"), {});
-  assert.equal((await (await get()).json()).plugin.installed, false);
-  const entry = await plugin(location);
+test("discovery reads the official manifest and independent switch without executing the extension", async () => {
+  const { location, entry } = await officialPlugin();
   const settingsPath = join(agentDir, "settings.json");
-  await save(settingsPath, { extensions: [location] });
+  await save(settingsPath, { extensions: [`-${entry}`] });
   const before = await readFile(settingsPath, "utf8");
   let body = await (await get()).json();
   assert.equal(body.plugin.installed, true);
   assert.equal(body.plugin.enabled, true);
   assert.equal(body.plugin.active, null);
+  assert.equal(body.plugin.error, null);
   assert.deepEqual(body.plugin.paths, [entry]);
+  assert.equal(body.plugin.path, location);
   assert.equal(body.plugin.version, "1.14.0");
   assert.equal(await readFile(settingsPath, "utf8"), before);
-  await save(settingsPath, { extensions: [location, `-${entry}`] });
+  await save(settingsPath, { officialPlugins: { automode: false } });
+  const disabledSettings = await readFile(settingsPath, "utf8");
   body = await (await get()).json();
   assert.equal(body.plugin.installed, true);
   assert.equal(body.plugin.enabled, false);
   assert.deepEqual(body.plugin.paths, [entry]);
+  assert.equal(await readFile(settingsPath, "utf8"), disabledSettings);
 });
 
-test("discovery retains enabled and disabled matches together", async () => {
+test("legacy enabled and disabled copies never replace the official plugin", async () => {
+  const { entry } = await officialPlugin();
   const enabledRoot = join(agentDir, "extensions", "enabled-automode");
   const disabledRoot = join(agentDir, "extensions", "disabled-automode");
-  const enabledEntry = await plugin(enabledRoot);
-  const disabledEntry = await plugin(disabledRoot, "pi-automode");
-  await save(join(agentDir, "settings.json"), { extensions: [enabledRoot, disabledRoot, `-${disabledEntry}`] });
-  const body = await (await get()).json();
-  assert.equal(body.plugin.active, null);
-  assert.equal(body.plugin.enabled, true);
-  assert.deepEqual(new Set(body.plugin.paths), new Set([enabledEntry, disabledEntry]));
+  await legacyPlugin(enabledRoot);
+  const disabledEntry = await legacyPlugin(disabledRoot, "pi-automode");
+  const settings = { extensions: [enabledRoot, disabledRoot, `-${disabledEntry}`] };
+  for (const enabled of [true, false]) {
+    await save(join(agentDir, "settings.json"), { ...settings, officialPlugins: { automode: enabled } });
+    const body = await (await get()).json();
+    assert.equal(body.plugin.installed, true);
+    assert.equal(body.plugin.active, null);
+    assert.equal(body.plugin.enabled, enabled);
+    assert.deepEqual(body.plugin.paths, [entry]);
+  }
 });
 
-test("configured relocated packages are recognized by manifest rather than folder name", async () => {
-  const location = join(root, "relocated-package");
-  const entry = await plugin(location);
+test("a configured relocated legacy package does not count as an official installation", async () => {
+  const location = join(cwd, "relocated-package");
+  await legacyPlugin(location);
   await save(join(agentDir, "settings.json"), { packages: [location] });
   const body = await (await get()).json();
-  assert.equal(body.plugin.installed, true);
-  assert.deepEqual(body.plugin.paths, [entry]);
-  await rm(location, { recursive: true, force: true });
+  assert.equal(body.plugin.installed, false);
+  assert.equal(body.plugin.enabled, false);
+  assert.equal(body.plugin.error, null);
+  assert.deepEqual(body.plugin.paths, []);
 });
 
 test("discovery errors are separate from missing and do not block settings", async () => {
+  await officialPlugin();
   await save(join(agentDir, "settings.json"), "{broken");
   const response = await get();
   assert.equal(response.status, 200);
@@ -130,6 +152,56 @@ test("discovery errors are separate from missing and do not block settings", asy
   assert.equal(body.plugin.installed, null);
   assert.ok(body.plugin.error);
   assert.equal(body.effective.enabled, true);
+});
+
+test("a missing official entry is reported as uninstalled without a discovery error", async () => {
+  const { entry } = await officialPlugin();
+  await rm(entry);
+  const body = await (await get()).json();
+  assert.equal(body.plugin.installed, false);
+  assert.equal(body.plugin.enabled, false);
+  assert.equal(body.plugin.error, null);
+  assert.deepEqual(body.plugin.paths, [entry]);
+});
+
+test("an empty official manifest reports no automode installation", async () => {
+  await save(manifestPath, { schema: 1, plugins: [] });
+  const body = await (await get()).json();
+  assert.equal(body.plugin.installed, false);
+  assert.equal(body.plugin.enabled, false);
+  assert.equal(body.plugin.error, null);
+  assert.deepEqual(body.plugin.paths, []);
+});
+
+for (const [label, manifest] of [["malformed JSON", "{broken"], ["invalid schema", { schema: 2, plugins: [] }]]) {
+  test(`an official manifest with ${label} reports a discovery error without blocking settings`, async () => {
+    await save(manifestPath, manifest);
+    const response = await get();
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.plugin.installed, null);
+    assert.ok(body.plugin.error);
+    assert.equal(body.effective.enabled, true);
+  });
+}
+
+test("the manifest default can disable automode until its official switch enables it", async () => {
+  const { entry } = await officialPlugin({ defaultEnabled: false });
+  let body = await (await get()).json();
+  assert.equal(body.plugin.installed, true);
+  assert.equal(body.plugin.enabled, false);
+  await save(join(agentDir, "settings.json"), { officialPlugins: { automode: true } });
+  body = await (await get()).json();
+  assert.equal(body.plugin.installed, true);
+  assert.equal(body.plugin.enabled, true);
+  assert.deepEqual(body.plugin.paths, [entry]);
+});
+
+test("without an official manifest discovery does not read plugin switches", async () => {
+  await save(join(agentDir, "settings.json"), "{broken");
+  const body = await (await get()).json();
+  assert.equal(body.plugin.installed, false);
+  assert.equal(body.plugin.error, null);
 });
 
 test("saving preserves compatible configuration, merges logs and only changes the selected scope", async () => {

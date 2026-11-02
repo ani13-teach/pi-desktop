@@ -142,7 +142,8 @@ export type DecisionKind =
   | DenialRecord["kind"]
   | "permissions.allow"
   | "read-only"
-  | "inside-working-directory";
+  | "inside-working-directory"
+  | "user-approval";
 
 export type ClassificationDecision = {
   decision: "allow" | "block";

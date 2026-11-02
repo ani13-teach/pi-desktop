@@ -372,9 +372,12 @@ function segmentHardDeny(
       "sd",
       "sed",
     ].includes(name) &&
-    /\.pi\/automode|\.pi\/extensions|pi-automode|auto-mode\.json/i.test(
+    (args.some((arg) => {
+      const path = shellPathTokenToPath(arg, cwd);
+      return path !== undefined && isSafetyControlPath(path, cwd);
+    }) || /\.pi\/automode|\.pi\/(?:agent\/)?extensions\/(?:automode|auto-mode)(?:[/.]|$)|pi-automode|auto-mode\.json/i.test(
       segment.raw,
-    )
+    ))
   ) {
     return "auto-mode or permission safety-control modification is hard-denied";
   }

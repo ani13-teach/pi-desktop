@@ -290,6 +290,23 @@ const checks = async function () {
   await wait(() => rows().length === 5 && picker(rows()[0]) && !$(".automode-scope option[value=project]").disabled);
   await settle();
   assert(!advance().open && button("保存").disabled, "Remounted fixture starts clean and collapsed");
+
+  const legacyValues = structuredClone(fixture.current);
+  legacyValues.classifierModel = "desktop-v1:KBQ/glm-primary";
+  legacyValues.classifierFallbackModels = ["desktop-v1:KBQ/glm-backup"];
+  fixture.mount({ current: legacyValues });
+  await wait(() => rows().length === 2 && picker(rows()[0])?.textContent.includes("[0.12]"));
+  assert(picker(rows()[1]).textContent.includes("[0.2]"), "Legacy fallback remains selected");
+  assert(button("保存").disabled, "Reading legacy specs does not write configuration");
+  await chooseSpecial(rows()[0]);
+  await chooseSpecial(rows()[1]);
+  button("保存").click();
+  await wait(() => all("button").find(el => el.textContent.trim() === "保存")?.disabled);
+  const modelPatch = fixture.requests.filter(r => r.method === "PUT").at(-1).body.patch;
+  assert(JSON.stringify(modelPatch) === JSON.stringify({ classifierModel: "KBQ/glm-special", classifierFallbackModels: ["KBQ/glm-special"] }), "Reselecting primary and fallback saves standalone-compatible specs only");
+  assert(picker(rows()[0]).textContent.includes("[特价]") && picker(rows()[1]).textContent.includes("[特价]"), "Saved models remain selected");
+  fixture.mount();
+  await wait(() => rows().length === 5 && picker(rows()[0])?.textContent.includes("[0.12]") && button("保存").disabled);
   $(".automode-content").scrollTop = 0;
   return { passed: true, assertions, requests: fixture.requests.length };
 };

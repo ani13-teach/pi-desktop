@@ -105,6 +105,6 @@ export function splitModelSpec(spec: string): { provider: string; modelId: strin
   return { provider: trimmed.slice(0, slash), modelId: trimmed.slice(slash + 1) };
 }
 
-export function modelSpecOf(provider: string, modelId: string, identityVersion?: 1): string {
-  return `${identityVersion === 1 ? "desktop-v1:" : ""}${provider}/${modelId}`;
+export function modelSpecOf(provider: string, modelId: string): string {
+  return `${provider}/${modelId}`;
 }

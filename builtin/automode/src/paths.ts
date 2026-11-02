@@ -21,6 +21,15 @@ import { HOME, PATH_BEARING_TOOLS, PROFILE_FILES } from "./constants.ts";
 export function automodeRuntimePaths(moduleUrl: string) {
   const modulePath = fileURLToPath(moduleUrl);
   const moduleDir = dirname(modulePath);
+  if (["src", "dist"].includes(basename(moduleDir))) {
+    const packageRoot = resolve(moduleDir, "..");
+    return {
+      modulePath,
+      sourceRoot: resolve(packageRoot, "src"),
+      entryPath: resolve(packageRoot, "extension.ts"),
+      distRoot: resolve(packageRoot, "dist"),
+    };
+  }
   const packageRoot = basename(moduleDir) === "automode"
     ? resolve(moduleDir, "../..")
     : resolve(moduleDir, "..");
@@ -267,7 +276,7 @@ export function isSafetyControlPath(path: string, cwd: string): boolean {
   if (
     normalized === `${piAgentRoot}/settings.json` ||
     normalized === globalExtensions ||
-    normalized.startsWith(`${globalExtensions}/`) ||
+    normalized.endsWith("/.pi/extensions") ||
     normalized === globalSettings ||
     normalized.startsWith(`${globalSettings}/`)
   ) {
@@ -279,7 +288,10 @@ export function isSafetyControlPath(path: string, cwd: string): boolean {
   ) {
     return true;
   }
-  if (normalized.includes("/.pi/extensions/") && file.includes("auto")) {
+  const extensionRelative = normalized.startsWith(`${globalExtensions}/`)
+    ? normalized.slice(globalExtensions.length + 1)
+    : normalized.split("/.pi/extensions/")[1];
+  if (extensionRelative && /^(?:automode|auto-mode|pi-automode)(?:[/.]|$)/.test(extensionRelative)) {
     return true;
   }
   if (normalized.includes("/.pi/") && file.startsWith("automode")) return true;
@@ -290,6 +302,18 @@ export function isSafetyControlPath(path: string, cwd: string): boolean {
     return true;
   }
   return false;
+}
+
+/** Ordinary extension files need review, but are not safety controls by location alone. */
+export function isOrdinaryExtensionPath(path: string, cwd: string): boolean {
+  if (isSafetyControlPath(path, cwd)) return false;
+  const globalRoot = normalizeProtectedPathForMatch(resolve(HOME, ".pi/agent/extensions"));
+  return [resolve(path), resolvePathForPolicy(path)].some((candidate) => {
+    if (!candidate) return false;
+    const normalized = normalizeProtectedPathForMatch(candidate);
+    return normalized.startsWith(`${globalRoot}/`) ||
+      normalized.includes("/.pi/extensions/");
+  });
 }
 
 export function shellPathTokenToPath(

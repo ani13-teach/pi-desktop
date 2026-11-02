@@ -31,6 +31,7 @@ import {
   writeGlobalClassifierModel,
 } from "./config.ts";
 import { deterministicHardDeny } from "./hard-deny.ts";
+import { needsExtensionReview } from "./extension-review.ts";
 import {
   createLogger,
   newDecisionId,
@@ -578,7 +579,10 @@ export function createPiAutomode(options: PiAutomodeOptions = {}) {
         }, logCtx);
       }
 
-      if (isOwnedInspection && !askRequiresClassifier) return undefined;
+      const extensionReview = needsExtensionReview(event.toolName, input, ctx.cwd, bashAnalysis);
+      const requiresClassifier = askRequiresClassifier || extensionReview;
+
+      if (isOwnedInspection && !requiresClassifier) return undefined;
       if (isOwnedInspection) state.checkedActions += 1;
 
       // Deterministic path gate for file tools.
@@ -594,7 +598,7 @@ export function createPiAutomode(options: PiAutomodeOptions = {}) {
       // The gate is skipped entirely when both features are off, so the
       // default configuration costs no extra filesystem calls.
       let readOnlyFastPath =
-        !askRequiresClassifier &&
+        !requiresClassifier &&
         !cfg.classifyReadOnlyTools &&
         READ_ONLY_TOOLS.has(event.toolName);
       if (
@@ -655,7 +659,7 @@ export function createPiAutomode(options: PiAutomodeOptions = {}) {
               const protectedWrite =
                 (event.toolName === "write" || event.toolName === "edit") &&
                 isProtectedPath(policyPath, policyCwd, cfg.protectedPaths);
-              if (!askRequiresClassifier && !protectedWrite) {
+              if (!requiresClassifier && !protectedWrite) {
                 return allow(
                   ctx,
                   "inside-working-directory",
@@ -674,8 +678,8 @@ export function createPiAutomode(options: PiAutomodeOptions = {}) {
       }
 
       // Deterministic allow tier. It runs after every deterministic denial.
-      // Accepted ask rules skip this tier and always reach the classifier.
-      if (!askRequiresClassifier) {
+      // Accepted ask rules and ordinary extension actions always reach the classifier.
+      if (!requiresClassifier) {
         if (
           matchesAllowedToolPatterns(
             cfg.permissionAllow,
@@ -745,6 +749,23 @@ export function createPiAutomode(options: PiAutomodeOptions = {}) {
       }
 
       state.classifierDenied += 1;
+      if (extensionReview && ctx.hasUI && !ctx.signal?.aborted) {
+        const approved = await ctx.ui.confirm(
+          "授权修改扩展",
+          `审核未通过：${decision.reason}\n\n操作：\n${summary}\n\n是否仅允许这一次操作？`,
+          { signal: ctx.signal },
+        );
+        if (approved === true && !ctx.signal?.aborted) {
+          return allow(
+            ctx,
+            "user-approval",
+            "User approved this extension action after classifier denial",
+            event.toolName,
+            summary,
+            logCtx,
+          );
+        }
+      }
       return block(ctx, {
         timestamp: Date.now(),
         toolName: event.toolName,

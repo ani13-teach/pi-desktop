@@ -226,6 +226,12 @@ export function createPiAutomode(options: PiAutomodeOptions = {}) {
     let loadedContext = "";
     let globalConfigNoticeShown = false;
 
+    function refreshConfig(ctx: ExtensionContext): void {
+      loadResult = loadConfigWithDiagnostics(ctx.cwd, ctx.isProjectTrusted?.() ?? false);
+      config = loadResult.config;
+      configDiagnostics = loadResult.diagnostics;
+    }
+
     function effectiveConfig(): EffectiveConfig {
       return {
         ...config,
@@ -418,7 +424,8 @@ export function createPiAutomode(options: PiAutomodeOptions = {}) {
       updateUi(ctx);
     });
 
-    pi.on("before_agent_start", (event) => {
+    pi.on("before_agent_start", (event, ctx) => {
+      refreshConfig(ctx);
       const cfg = effectiveConfig();
       if (!cfg.enabled) return undefined;
       loadedContext = loadedContextFromSystemPromptOptions(
@@ -436,6 +443,7 @@ export function createPiAutomode(options: PiAutomodeOptions = {}) {
       // 5. accepted ask rules force classifier review and skip all allow tiers,
       // 6. inside-CWD, permissions.allow, and read-only allow tiers,
       // 7. classifier for every remaining action, fail-closed on setup/parse errors.
+      refreshConfig(ctx);
       const cfg = effectiveConfig();
       if (!cfg.enabled) return undefined;
       if (ctx.signal?.aborted) return { block: true, reason: "Cancelled" };

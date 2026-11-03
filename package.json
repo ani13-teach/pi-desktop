@@ -1,6 +1,6 @@
 {
   "name": "pi-desktop",
-  "version": "0.2.46",
+  "version": "0.2.5",
   "private": true,
   "description": "Windows desktop host for the pi coding agent (no local HTTP port)",
   "type": "module",
@@ -21,6 +21,7 @@
     "test:resources": "node --test app/api/agent/events-route.test.mjs app/api/agent/dormant-route.test.mjs && node tests/resource-lifecycle-ipc.mjs",
     "test:resources:window": "node tests/resource-lifecycle-window.mjs",
     "test:desktop": "node --experimental-strip-types --test tests/automode-extension-review.test.mjs tests/automode-loader.test.mjs tests/automode-settings.test.mjs tests/automode-settings-api.test.mjs tests/automode-draft.test.mjs tests/automode-model-options.test.mjs tests/automode-panel.test.mjs tests/backend-host-shutdown.test.mjs tests/bridge-lifecycle.test.mjs tests/eventsource.test.mjs tests/navigation.test.mjs tests/npm-cli-resolution.test.mjs tests/npx-lifecycle.test.mjs tests/process-tree.test.mjs tests/quit-lifecycle.test.mjs tests/terminal-shutdown.test.mjs tests/system-proxy.test.mjs tests/vendor-npm.test.mjs",
+    "test:automode-safety": "node --experimental-strip-types --test tests/automode-budget-safety.test.mjs tests/automode-user-clarification.test.mjs tests/automode-settings-priority.test.mjs tests/automode-classifier-sdk.test.mjs tests/automode-extension-review.test.mjs tests/automode-settings.test.mjs tests/automode-draft.test.mjs tests/automode-settings-api.test.mjs lib/codemode-sdk.test.mjs",
     "test:isolated": "node --experimental-strip-types scripts/test-isolated.mjs",
     "test:backup": "node --experimental-strip-types --test lib/backup/*.test.mjs desktop/backup*.test.mjs components/BackupSettings.test.mjs tests/backup-preferences.test.mjs",
     "test:backup:window": "npm run build && node scripts/test-backup-window.mjs",

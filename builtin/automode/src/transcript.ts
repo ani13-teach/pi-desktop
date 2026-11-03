@@ -1,9 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { safeJson, truncateMiddle } from "./utils.ts";
-
-const MAX_USER_ENTRY_TOKENS = 1000;
-const MAX_TOOL_ENTRY_TOKENS = 1000;
-const MAX_RECENT_TOOL_ENTRIES = 40;
+import { resolve } from "node:path";
+import { branchStates, ENTRY as GRILL_ENTRY, validateSnapshot } from "../../pi-grill-me/src/state.ts";
+import { truncateMiddle } from "./utils.ts";
 const CHARS_PER_APPROX_TOKEN = 4;
 
 type TranscriptEntry = {
@@ -86,15 +84,61 @@ function truncateToTokenCap(
   };
 }
 
+function collectClarificationEntries(ctx: ExtensionContext): TranscriptEntry[] {
+  const branch = ctx.sessionManager.getBranch();
+  const index = branch.findLastIndex((entry) =>
+    entry.type === "custom" && entry.customType === GRILL_ENTRY
+  );
+  const entry = branch[index];
+  if (!entry || entry.type !== "custom") return [];
+
+  try {
+    const snapshot = validateSnapshot(entry.data);
+    if (
+      snapshot.owner.sessionId !== ctx.sessionManager.getSessionId() ||
+      snapshot.owner.workspace !== resolve(ctx.cwd) ||
+      (snapshot.status !== "completed" && snapshot.status !== "settled")
+    ) return [];
+
+    const states = branchStates(snapshot);
+    const answers: TranscriptEntry[] = snapshot.questions
+      .filter((question) => states[question.id] === "active" && question.answer !== undefined)
+      .map((question, order) => ({
+        index,
+        order,
+        kind: "user",
+        text: `User clarification: ${JSON.stringify({
+          answer: question.answer,
+          question: question.question,
+          task: snapshot.query,
+        })}`,
+      }));
+    for (const feedback of snapshot.feedback ?? []) {
+      answers.push({
+        index,
+        order: answers.length,
+        kind: "user",
+        text: `User clarification feedback: ${JSON.stringify({ feedback: feedback.text, task: snapshot.query })}`,
+      });
+    }
+    return answers;
+  } catch {
+    // Invalid latest state must not revive an older authorization.
+    return [];
+  }
+}
+
 function collectTranscriptEntries(ctx: ExtensionContext): TranscriptEntry[] {
   const entries: TranscriptEntry[] = [];
   const sessionManager = ctx.sessionManager as typeof ctx.sessionManager & {
     buildContextEntries?: () => ReturnType<typeof ctx.sessionManager.getBranch>;
   };
-  const contextEntries = sessionManager.buildContextEntries?.() ??
-    sessionManager.getBranch();
+  const branch = sessionManager.getBranch();
+  const branchIndices = new Map(branch.map((entry, index) => [entry.id, index]));
+  const contextEntries = sessionManager.buildContextEntries?.() ?? branch;
 
-  for (const [index, entry] of contextEntries.entries()) {
+  for (const [contextIndex, entry] of contextEntries.entries()) {
+    const index = entry.id ? branchIndices.get(entry.id) ?? contextIndex : contextIndex;
     if (entry.type !== "message") continue;
     const message = entry.message as { role?: string; content?: unknown };
     if (message.role === "user") {
@@ -111,12 +155,13 @@ function collectTranscriptEntries(ctx: ExtensionContext): TranscriptEntry[] {
         index,
         order,
         kind: "tool",
-        text: `${toolCall.name}: ${safeJson(toolCall.input, 8000)}`,
+        text: `${toolCall.name}: ${JSON.stringify(toolCall.input)}`,
       });
     }
   }
 
-  return entries;
+  entries.push(...collectClarificationEntries(ctx));
+  return entries.sort((left, right) => left.index - right.index || left.order - right.order);
 }
 
 function selectUserEntries(
@@ -130,9 +175,8 @@ function selectUserEntries(
   const anchorBudget = distinctAnchors
     ? Math.max(1, Math.floor(maxTokens / 2))
     : maxTokens;
-  const entryCap = Math.min(MAX_USER_ENTRY_TOKENS, anchorBudget);
   const rendered = users.map((entry) => {
-    const truncated = truncateToTokenCap(`User: ${entry.text}`, entryCap);
+    const truncated = truncateToTokenCap(`User: ${entry.text}`, anchorBudget);
     return { ...entry, text: truncated.text, truncated: truncated.truncated };
   });
   const selectedIndices = new Set<number>();
@@ -173,12 +217,11 @@ function selectToolEntries(
   let usedTokens = 0;
 
   for (let index = tools.length - 1; index >= 0; index -= 1) {
-    if (selected.length >= MAX_RECENT_TOOL_ENTRIES) break;
     const entry = tools[index];
     if (!entry) continue;
     const truncated = truncateToTokenCap(
       `ToolCall ${entry.text}`,
-      Math.min(MAX_TOOL_ENTRY_TOKENS, maxTokens),
+      maxTokens,
     );
     const tokens = approximateTokenCount(truncated.text);
     if (usedTokens + tokens > maxTokens) continue;
@@ -191,12 +234,12 @@ function selectToolEntries(
     selected,
     omitted: selected.length < tools.length || tools.some((entry) =>
       approximateTokenCount(`ToolCall ${entry.text}`) >
-        Math.min(MAX_TOOL_ENTRY_TOKENS, maxTokens)
+        maxTokens
     ),
   };
 }
 
-/** Build classifier evidence from user text and assistant tool-call payloads only. */
+/** Build evidence from user text, saved clarification answers, and tool-call payloads. */
 export function buildClassifierTranscript(
   ctx: ExtensionContext,
   budgets: ClassifierTranscriptBudgets,

@@ -1845,6 +1845,8 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
   const [authCatalog, setAuthCatalog] = useState<AuthModelCatalog | null>(null);
   const [authCatalogLoading, setAuthCatalogLoading] = useState(true);
   const [authCatalogError, setAuthCatalogError] = useState<string | null>(null);
+  const [authRefresh, setAuthRefresh] = useState<{ providerId: string; phase: "loading" | "success" | "error"; added?: number } | null>(null);
+  const authRefreshRef = useRef(false);
   const [authSelections, setAuthSelections] = useState<AuthModelSelections>({});
   const [contextDrafts, setContextDrafts] = useState<AuthContextDrafts>({});
   const savedConfigRef = useRef<string>("");
@@ -1877,6 +1879,43 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
     void refreshAuthCatalog();
     return () => { catalogRequestIdRef.current += 1; };
   }, [refreshAuthCatalog]);
+
+  const fetchNewAuthModels = async (providerId: string) => {
+    if (authRefreshRef.current || authCatalogLoading || saving) return;
+    authRefreshRef.current = true;
+    const requestId = ++catalogRequestIdRef.current;
+    const previous = authCatalog?.providers[providerId];
+    setAuthRefresh({ providerId, phase: "loading" });
+    try {
+      const response = await fetch("/api/models-config/auth-models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerId }),
+      });
+      const data = await response.json() as AuthModelCatalog & { error?: string };
+      if (!response.ok || data.error || !data.providers || typeof data.providers !== "object") {
+        throw new Error("Could not update model catalog");
+      }
+      if (requestId !== catalogRequestIdRef.current) return;
+      const oldIds = new Set(previous?.models.map(model => model.id) ?? []);
+      const added = (data.providers[providerId]?.models ?? []).filter(model => !oldIds.has(model.id)).length;
+      const nextSelected = data.providers[providerId]?.selectedIds ?? [];
+      if (previous && data.providers[providerId]) {
+        data.providers[providerId] = { ...data.providers[providerId], selectedIds: [...previous.selectedIds] };
+      }
+      setAuthSelections(current => Object.hasOwn(current, providerId) || !previous
+        || JSON.stringify([...previous.selectedIds].sort()) === JSON.stringify([...nextSelected].sort())
+        ? current : { ...current, [providerId]: [...previous.selectedIds] });
+      setAuthCatalog(data);
+      setAuthCatalogError(null);
+      setAuthRefresh({ providerId, phase: "success", added });
+    } catch {
+      if (requestId === catalogRequestIdRef.current) setAuthRefresh({ providerId, phase: "error" });
+    } finally {
+      authRefreshRef.current = false;
+      setAuthRefresh(current => current?.phase === "loading" ? null : current);
+    }
+  };
 
   const refreshAuthProviders = useCallback(() => {
     fetch("/api/auth/providers")
@@ -2063,7 +2102,10 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
     <AuthModelsManager key={`auth-models-${providerId}`} providerId={providerId}
       catalog={authCatalog?.providers[providerId]} selectedIds={authSelections[providerId]}
       overrides={config.providers?.[providerId]?.modelOverrides} contextDrafts={contextDrafts[providerId]}
-      loading={authCatalogLoading} error={authCatalogError} busy={saving} onRetry={() => void refreshAuthCatalog()}
+      loading={authCatalogLoading} error={authCatalogError} busy={saving || authRefresh?.phase === "loading"} onRetry={() => void refreshAuthCatalog()}
+      refreshing={authRefresh?.phase === "loading"}
+      refreshResult={authRefresh?.providerId === providerId ? authRefresh : null}
+      onFetchNew={() => void fetchNewAuthModels(providerId)}
       onSelectionChange={ids => {
         setSavedOk(false);
         setSaveError(null);
@@ -2260,7 +2302,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
           <ConfigButton
             variant="primary"
             onClick={handleSave}
-            disabled={loading || Boolean(configLoadError) || saving || savedOk || invalidAuthContext}
+            disabled={loading || Boolean(configLoadError) || saving || savedOk || invalidAuthContext || authRefresh?.phase === "loading"}
             className={savedOk ? "is-success" : undefined}
           >
             {savedOk && (

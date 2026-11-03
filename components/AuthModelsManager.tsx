@@ -15,6 +15,9 @@ interface Props {
   loading: boolean;
   error: string | null;
   busy: boolean;
+  refreshing: boolean;
+  refreshResult: { phase: "loading" | "success" | "error"; added?: number } | null;
+  onFetchNew: () => void;
   onRetry: () => void;
   onSelectionChange: (ids: string[]) => void;
   onContextChange: (id: string, value: string) => void;
@@ -22,7 +25,7 @@ interface Props {
 
 export function AuthModelsManager({
   providerId, catalog, selectedIds, overrides, contextDrafts, loading, error, busy,
-  onRetry, onSelectionChange, onContextChange,
+  refreshing, refreshResult, onFetchNew, onRetry, onSelectionChange, onContextChange,
 }: Props) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
@@ -48,8 +51,17 @@ export function AuthModelsManager({
           <h3 id={`auth-model-title-${providerId}`}>{t("authModels.title")}</h3>
           <p>{t("authModels.description")}</p>
         </div>
-        {catalog && <span className="auth-model-count">{t("authModels.count", { selected: selectedCount, total: models.length })}</span>}
+        <div className="auth-model-heading-actions">
+          {catalog && <span className="auth-model-count">{t("authModels.count", { selected: selectedCount, total: models.length })}</span>}
+          <ConfigButton size="small" onClick={onFetchNew} disabled={busy || loading || refreshing}>
+            {t(refreshing ? "authModels.fetchingNew" : "authModels.fetchNew")}
+          </ConfigButton>
+        </div>
       </div>
+      {refreshResult?.phase === "success" && <p className="auth-model-message" role="status">
+        {t(refreshResult.added ? "authModels.foundNew" : "authModels.noNew", { count: refreshResult.added ?? 0 })}
+      </p>}
+      {refreshResult?.phase === "error" && <p className="auth-model-error" role="alert">{t("authModels.refreshFailed")}</p>}
       {loading && <p className="auth-model-message" role="status">{t("authModels.loading")}</p>}
       {!loading && error && (
         <div className="auth-model-error" role="alert">

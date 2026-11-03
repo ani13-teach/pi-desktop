@@ -19,7 +19,10 @@ export type ClientAssistantMessageEvent = (
   | Exclude<JsonAssistantMessageEvent, { type: "toolcall_start" | "toolcall_delta" }>
   | (JsonToolCallStartEvent & { id?: string; toolName?: string })
   | (JsonToolCallDeltaEvent & { id?: string; toolName?: string })
-) & { displayOrigin?: "pi-subagents" };
+) & {
+  displayOrigin?: "pi-subagents";
+  generationMetrics?: import("./generation-metrics").GenerationProgress;
+};
 
 export type ClientMessageUpdateEvent = Omit<JsonMessageUpdateEvent, "assistantMessageEvent"> & {
   assistantMessageEvent: ClientAssistantMessageEvent;
@@ -65,10 +68,17 @@ export function toClientAgentEvent(
     ? event.nativeSubagentToolNames.filter((name): name is string => typeof name === "string")
     : [];
 
-  if ((event.type === "message_start" || event.type === "message_end") && names.length > 0) {
-    const { nativeSubagentToolNames: _names, ...rest } = event;
+  if ((event.type === "message_start" || event.type === "message_end")
+    && (names.length > 0 || event.generationMetrics || event.generationSummary)) {
+    const { nativeSubagentToolNames: _names, generationMetrics, generationSummary, ...rest } = event;
     void _names;
-    return { ...rest, message: markSubagentToolCallsForDisplay(event.message, names) };
+    const message = names.length > 0 ? markSubagentToolCallsForDisplay(event.message, names) : event.message;
+    return {
+      ...rest,
+      message: isObject(message) && (generationMetrics || generationSummary)
+        ? { ...message, ...(generationMetrics ? { generationMetrics } : {}), ...(generationSummary ? { generationSummary } : {}) }
+        : message,
+    };
   }
 
   if (event.type === "message_update") {
@@ -79,6 +89,13 @@ export function toClientAgentEvent(
       || Array.isArray(assistantMessageEvent)
     ) return null;
 
+    const generation = event.generationMetrics as import("./generation-metrics").GenerationMetrics | undefined;
+    const progress = generation ? {
+      estimatedTokens: generation.estimatedTokens,
+      firstTokenAtMs: generation.firstTokenAtMs,
+      lastTokenAtMs: generation.lastTokenAtMs,
+      observedAtMs: generation.observedAtMs,
+    } : undefined;
     const metadata = toolCallMetadata(assistantMessageEvent as Record<string, unknown>);
     const { partial: _partial, ...deltaEvent } = assistantMessageEvent as Record<string, unknown>;
     void _partial;
@@ -88,6 +105,7 @@ export function toClientAgentEvent(
       type: "message_update",
       assistantMessageEvent: {
         ...deltaEvent,
+        ...(progress ? { generationMetrics: progress } : {}),
         ...(metadata ?? {}),
         ...(typeof toolName === "string" && names.includes(toolName) ? { displayOrigin: "pi-subagents" } : {}),
       },

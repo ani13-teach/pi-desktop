@@ -134,6 +134,15 @@ test("adaptive thinking labels and reload guidance exist in all languages", asyn
   }
 });
 
+test("cache duration labels exist in all languages", async () => {
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    const messages = await readFile(new URL(`../lib/i18n/messages/${locale}.ts`, import.meta.url), "utf8");
+    for (const key of ["cacheRetention", "cacheRetentionDefault", "cacheRetentionShort", "cacheRetentionLong"]) {
+      assert.ok(messages.includes(`"models.${key}": "`), `${locale}: ${key}`);
+    }
+  }
+});
+
 test("editing a header preserves row order and stable identities", () => {
   const rows = [
     { id: 10, name: "X-First", value: "one" },

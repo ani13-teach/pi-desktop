@@ -8,7 +8,9 @@ import { ImagePreview } from "./ImagePreview";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ModelLabel } from "./ModelLabel";
 import { getModelName } from "@/lib/model-label";
-import { IncrementalTokenRate } from "@/lib/incremental-token-rate";
+import { observedTokenRate } from "@/lib/incremental-token-rate";
+import { averageTokenRate, estimateTokens, getTokenEstimateText, type GenerationMetrics } from "@/lib/generation-metrics";
+export { getTokenEstimateText } from "@/lib/generation-metrics";
 import { copyText } from "@/lib/clipboard";
 import { useI18n } from "@/hooks/useI18n";
 import { parseCompactionSummary } from "@/lib/compaction-summary";
@@ -34,28 +36,9 @@ import type {
   ThinkingContent,
 } from "@/lib/types";
 
-// CJK chars ~1 token each (GLM/DeepSeek/GPT-o200k); other chars ~4 chars/token.
-const CJK_PATTERN = /[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{2fa1f}\uac00-\ud7af]/u;
-function estimateTokens(text: string): number {
-  let cjk = 0;
-  let rest = 0;
-  for (const ch of text) {
-    if (CJK_PATTERN.test(ch)) cjk++;
-    else rest++;
-  }
-  return cjk + rest / 4;
-}
-
 interface TokenEstimateCacheEntry {
   text: string;
   tokens: number;
-}
-
-export function getTokenEstimateText(block: AssistantContentBlock): string | null {
-  if (block.type === "text") return block.text;
-  if (block.type === "thinking") return block.thinking;
-  if (block.type === "toolCall") return block.rawInput ?? JSON.stringify(block.input ?? {}) ?? "";
-  return null;
 }
 
 function isHighSurrogate(codeUnit: number): boolean {
@@ -654,8 +637,13 @@ function AssistantMessageView({
     tokenEstimateCacheRef.current = nextCache;
     return total;
   }, [blockItems, isStreaming]);
-  const estimatedTokensRef = useRef(estimatedTokens);
-  estimatedTokensRef.current = estimatedTokens;
+  const metricClockRef = useRef<{ metrics: GenerationMetrics; receivedAtMs: number } | null>(null);
+  useEffect(() => {
+    metricClockRef.current = message.generationMetrics
+      ? { metrics: message.generationMetrics, receivedAtMs: performance.now() }
+      : null;
+  }, [message.generationMetrics]);
+  const averageTps = !isStreaming ? averageTokenRate(message.generationSummary) : null;
 
   // Streaming-based timing for thinking blocks
   const blockStartTimesRef = useRef<Map<number, number>>(new Map());
@@ -710,7 +698,6 @@ function AssistantMessageView({
       setTps(null);
       return;
     }
-    const tokenRate = new IncrementalTokenRate(estimatedTokensRef.current, performance.now());
     setTps(null);
     const tick = () => {
       const items = blockItemsRef.current;
@@ -738,7 +725,13 @@ function AssistantMessageView({
         return changed ? next : prev;
       });
 
-      setTps(tokenRate.sample(estimatedTokensRef.current, performance.now()));
+      const clock = metricClockRef.current;
+      setTps(clock ? observedTokenRate(
+        clock.metrics.observations,
+        clock.metrics.firstTokenAtMs,
+        clock.metrics.lastTokenAtMs,
+        clock.metrics.observedAtMs + performance.now() - clock.receivedAtMs,
+      ) : null);
     };
     const id = setInterval(tick, 300);
     return () => clearInterval(id);
@@ -769,7 +762,7 @@ function AssistantMessageView({
           <ModelLabel name={getModelDisplayName(message.provider, message.model, modelNames)} provider={message.provider ? providerNames?.[message.provider] ?? message.provider : undefined} />
         )}
         {isStreaming && (() => {
-          const est = Math.round(estimatedTokens);
+          const est = Math.round(message.generationMetrics?.estimatedTokens ?? estimatedTokens);
           return (
             <>
 
@@ -781,14 +774,15 @@ function AssistantMessageView({
                     </svg>
                     {est}
                   </span>
-                  {tps !== null && (() => {
-                    const bg = tps >= 50 ? "#53b3cb" : tps >= 30 ? "#9bc53d" : tps >= 15 ? "#f9c22e" : "#e01a4f";
-                    return (
-                      <span style={{ marginLeft: 6, padding: "1px 6px", borderRadius: 4, background: bg, color: "#fff", fontSize: 11, fontWeight: 400 }}>
-                        {tps.toFixed(1)} t/s
-                      </span>
-                    );
-                  })()}
+                  {tps !== null && (
+                    <span
+                      data-token-rate
+                      title={t("i18n.liveTokenRate")}
+                      style={{ marginLeft: 6, color: tps === 0 ? "var(--token-rate-stalled, #dc2626)" : tps < 10 ? "var(--token-rate-slow, #a16207)" : "var(--text-muted)", fontSize: 11, fontWeight: 400, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
+                    >
+                      ≈{tps === 0 || tps >= 10 ? tps.toFixed(0) : tps.toFixed(1)} t/s
+                    </span>
+                  )}
                 </span>
               )}
             </>
@@ -828,11 +822,20 @@ function AssistantMessageView({
       )}
 
       <div style={{
-        display: "flex", alignItems: "center", gap: 8, marginTop: 4,
+        display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 4,
       }}>
-        {message.usage && !isStreaming && (
-          <div style={{ fontSize: 11, color: "var(--text-dim)" }}>
-            {formatUsage(message.usage)}
+        {!isStreaming && (message.usage || averageTps !== null) && (
+          <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 4, fontSize: 11, color: "var(--text-dim)" }}>
+            {message.usage && <span>{formatUsage(message.usage)}</span>}
+            {averageTps !== null && (
+              <span
+                data-generation-average
+                title={t(message.generationSummary?.estimated ? "i18n.estimatedAverageTokenRate" : "i18n.averageTokenRate")}
+                style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}
+              >
+                {message.usage && formatUsage(message.usage) ? "· " : ""}{message.generationSummary?.estimated ? "≈" : ""}{averageTps.toFixed(1)} t/s
+              </span>
+            )}
           </div>
         )}
         {textContent && !isStreaming && (

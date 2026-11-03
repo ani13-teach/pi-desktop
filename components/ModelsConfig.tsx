@@ -87,6 +87,7 @@ interface ModelEntry {
   api?: string;
   reasoning?: boolean;
   thinkingLevelMap?: Record<string, string | null>;
+  desktopCacheRetention?: "short" | "long";
   input?: string[];
   contextWindow?: number;
   maxTokens?: number;
@@ -1110,6 +1111,23 @@ function ModelDetail({
           </div>
         )}
       </div>
+
+      {usesAnthropicMessages && (
+        <div className="models-field-grid">
+          <Field label={t("models.cacheRetention")}>
+            <select
+              aria-label={t("models.cacheRetention")}
+              className="models-input"
+              value={model.desktopCacheRetention ?? ""}
+              onChange={(event) => set("desktopCacheRetention", event.target.value === "short" ? "short" : event.target.value === "long" ? "long" : undefined)}
+            >
+              <option value="">{t("models.cacheRetentionDefault")}</option>
+              <option value="short">{t("models.cacheRetentionShort")}</option>
+              <option value="long" disabled={effectiveCompat(provider, model)["supportsLongCacheRetention"] === false}>{t("models.cacheRetentionLong")}</option>
+            </select>
+          </Field>
+        </div>
+      )}
 
       <section>
         <div className="models-section-actions">

@@ -7,6 +7,7 @@ import {
 export interface AgentEventStreamSession {
   readonly isStreaming: boolean;
   readonly streamingMessage: unknown;
+  readonly generationMetrics?: unknown;
   readonly nativeSubagentToolNames?: readonly string[];
   onEvent(listener: (event: AgentEventLike) => void): () => void;
 }
@@ -94,6 +95,7 @@ export function createAgentEventStream(
           unsubscribe = stopListening;
 
           const snapshot = session.streamingMessage;
+          const generationMetrics = session.generationMetrics;
           encode({
             type: "connected",
             sessionId,
@@ -103,6 +105,7 @@ export function createAgentEventStream(
           if (snapshot !== undefined && snapshot !== null) {
             encode(toClientAgentEvent({
               type: "message_start", message: snapshot,
+              ...(generationMetrics ? { generationMetrics } : {}),
               ...(session.nativeSubagentToolNames?.length ? { nativeSubagentToolNames: session.nativeSubagentToolNames } : {}),
             }));
           }

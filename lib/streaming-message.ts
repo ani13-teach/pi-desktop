@@ -1,5 +1,6 @@
 import type { ClientAssistantMessageEvent } from "./agent-event-wire";
 import { normalizeStreamingToolCalls } from "./normalize";
+import { mergeGenerationProgress } from "./generation-metrics";
 import type {
   AgentMessage,
   AssistantContentBlock,
@@ -141,8 +142,14 @@ export function streamReducer(
         ? { isStreaming: true, streamingMessage: message }
         : state;
     }
-    case "delta":
-      return applyDelta(state, action.event);
+    case "delta": {
+      const next = applyDelta(state, action.event);
+      return next.streamingMessage && action.event.generationMetrics
+        ? { ...next, streamingMessage: { ...next.streamingMessage,
+          generationMetrics: mergeGenerationProgress(next.streamingMessage.generationMetrics, action.event.generationMetrics),
+        } }
+        : next;
+    }
     case "end":
       return INITIAL_STREAMING_STATE;
     default:

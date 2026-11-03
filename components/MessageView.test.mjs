@@ -29,6 +29,23 @@ function renderMessage(message, props = {}) {
   );
 }
 
+test("completed average is after the price, before copy, and distinguishes estimates", () => {
+  const base = {
+    role: "assistant", content: [{ type: "text", text: "answer" }],
+    usage: { input: 11396, output: 85, cacheRead: 70784, cacheWrite: 0, cost: { total: 0.0565 } },
+    generationSummary: { durationMs: 2000, outputTokens: 85, estimated: false },
+  };
+  const html = renderMessage(base);
+  assert.ok(html.indexOf("$0.0565") < html.indexOf("42.5 t/s"));
+  assert.ok(html.indexOf("42.5 t/s") < html.indexOf("<button"));
+  assert.match(html, /data-generation-average/);
+  assert.doesNotMatch(html, /≈/);
+  assert.match(renderMessage({ ...base, generationSummary: { ...base.generationSummary, estimated: true } }), /≈42.5 t\/s/);
+  assert.doesNotMatch(renderMessage({ ...base, generationSummary: undefined }), /data-generation-average/);
+  assert.doesNotMatch(renderMessage({ ...base, generationSummary: { ...base.generationSummary, durationMs: 500 } }), /data-generation-average/);
+  assert.doesNotMatch(renderMessage(base, { isStreaming: true }), /data-generation-average/);
+});
+
 test("hidden custom messages never render, including compaction summaries", () => {
   for (const customType of ["grill-me/state", "compaction", "other"]) {
     assert.equal(renderMessage({ role: "custom", customType, display: false, content: "PRIVATE CONTENT" }), "");

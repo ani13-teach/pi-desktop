@@ -127,7 +127,10 @@ function withAssistantBlocks(
   options: { omitUsage?: boolean } = {},
 ): AssistantMessage {
   const next = { ...message, content };
-  if (options.omitUsage) next.usage = undefined;
+  if (options.omitUsage) {
+    next.usage = undefined;
+    next.generationSummary = undefined;
+  }
   return next;
 }
 

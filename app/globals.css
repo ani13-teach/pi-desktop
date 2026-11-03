@@ -30,6 +30,8 @@
   --text: #1a1a1a;
   --text-muted: #515c6b;
   --text-dim: #5e6673;
+  --token-rate-slow: #a16207;
+  --token-rate-stalled: #dc2626;
   --accent: #245bce;
   --accent-hover: #1d4ed8;
   --accent-contrast: #ffffff;
@@ -52,6 +54,8 @@ html.dark,
   --text: #e8e8e8;
   --text-muted: #b7b7b7;
   --text-dim: #a4a4a4;
+  --token-rate-slow: #facc15;
+  --token-rate-stalled: #f87171;
   --accent: #a4c2f4;
   --accent-hover: #c3d8fa;
   --accent-contrast: #182234;

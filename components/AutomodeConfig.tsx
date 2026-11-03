@@ -525,7 +525,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
       {state && effective && draft && baseline && (
         <footer className="automode-footer">
           <div className="automode-footer-inner">
-            <div className="automode-footer-status" role="status">{dirty.length > 0 ? t("automode.unsaved", { count: dirty.length }) : saved ? `${t("automode.saved")} ${t("agents.reloadRequired")}` : t("settingsUi.saveHint")}</div>
+            <div className="automode-footer-status" role="status">{dirty.length > 0 ? t("automode.unsaved", { count: dirty.length }) : saved ? t("automode.saved") : t("settingsUi.saveHint")}</div>
             <div className="automode-footer-actions">
               <ConfigButton variant="primary" disabled={dirty.length === 0 || saving} onClick={() => void save()}>
                 {saving ? t("automode.saving") : t("i18n.save")}

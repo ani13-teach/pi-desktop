@@ -166,7 +166,7 @@ export type RetryOptions = {
 
 export type StagedClassifierOptions = {
   sessionId: string;
-  /** Override the fast-stage token budget; falls back to the default (512). */
+  /** Output-token limit for each review stage; falls back to the default (512). */
   fastClassifierMaxTokens?: number;
   /** Per-request timeout in milliseconds; falls back to the provider default when undefined. */
   timeoutMs?: number;
@@ -243,7 +243,6 @@ async function completeSimpleWithRegistry(
   return ctx.modelRegistry.streamSimple(model, context, options).result();
 }
 
-const DETAILED_CLASSIFIER_MAX_TOKENS = 1200;
 // Match Pi AI's context clamp safety reserve.
 const CLASSIFIER_CONTEXT_MARGIN_TOKENS = 4096;
 const CLASSIFIER_ACTION_LABEL =
@@ -287,10 +286,7 @@ export function classifierActionLimitReason(
   if (!Number.isFinite(modelMaxTokens) || modelMaxTokens <= 0) {
     return "Classifier model has no valid output-token limit; auto mode fails closed.";
   }
-  const baseOutputTokens = Math.max(
-    fastClassifierMaxTokens,
-    DETAILED_CLASSIFIER_MAX_TOKENS,
-  );
+  const baseOutputTokens = fastClassifierMaxTokens;
   const reasoningBudget = reasoningLevel === undefined
     ? 0
     : {
@@ -496,7 +492,7 @@ export async function classifyWithRetry(
   options: RetryOptions = {},
 ): Promise<ClassificationDecision> {
   const maxAttempts = options.maxAttempts ?? 2;
-  const maxTokens = options.maxTokens ?? DETAILED_CLASSIFIER_MAX_TOKENS;
+  const maxTokens = options.maxTokens ?? DEFAULT_FAST_CLASSIFIER_MAX_TOKENS;
   const temperature = options.temperature;
   const stage = options.stage ?? "detailed";
   const onAttempt = options.onAttempt;
@@ -665,6 +661,7 @@ export async function classifyInStages(
     signal,
     {
       stage: "detailed",
+      maxTokens: options.fastClassifierMaxTokens ?? DEFAULT_FAST_CLASSIFIER_MAX_TOKENS,
       sessionId: options.sessionId,
       cacheRetention: "short",
       timeoutMs: options.timeoutMs,

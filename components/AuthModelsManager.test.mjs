@@ -22,7 +22,7 @@ test("save commits complete config with only edited selection lists and retains 
   assert.match(source,/JSON.stringify\(\{ config: nextConfig, authModelSelections: authSelections \}\)/);
   assert.match(source,/d\.partialSave \? "authModels.partialSave" : "authModels.saveFailed"/);
   assert.match(source,/window.dispatchEvent\(new Event\("pi-model-settings-changed"\)\)/);
-  assert.match(source,/disabled=\{loading \|\| Boolean\(configLoadError\) \|\| saving \|\| savedOk \|\| invalidAuthContext\}/);
+  assert.match(source,/disabled=\{loading \|\| Boolean\(configLoadError\) \|\| saving \|\| savedOk \|\| invalidAuthContext \|\| authRefresh\?\.phase === "loading"\}/);
   assert.match(source,/if \(configLoadError\) return/);
   assert.match(manager,/aria-invalid=\{!valid\}/);
 });
@@ -75,7 +75,7 @@ test("rendered model settings preserve drafts, OAuth, custom editors and respons
       {id:'beta-model-with-a-very-long-id-that-must-wrap',name:'Beta Model',contextWindow:200000},
       {id:'gamma-model',name:'Gamma Model',contextWindow:64000}
     ];
-    window.fixture = {requests:[],login:null,loggedIn:true,saveFail:false,opened:[]};
+    window.fixture = {requests:[],login:null,loggedIn:true,saveFail:false,opened:[],refreshFail:false};
     window.open = url => {window.fixture.opened.push(url);return null;};
     window.EventSource = class {
       constructor(url){this.url=url;window.fixture.login=this;}
@@ -89,15 +89,21 @@ test("rendered model settings preserve drafts, OAuth, custom editors and respons
       if(url==='/api/models-config' && options.method==='PUT') {
         if(window.fixture.saveFail)return {ok:false,status:500,json:async()=>({error:'fixture-failed'})};
         result={success:true};
-      } else if(url==='/api/models-config')result={providers:{custom:{api:'openai-completions',baseUrl:'https://fixture.invalid/v1',apiKey:'masked-fixture-secret',models:[{id:'custom-model',name:'Custom Model',contextWindow:128000}]}}};
+      } else if(url==='/api/models-config')result={providers:{custom:{api:'anthropic-messages',baseUrl:'https://fixture.invalid/v1',apiKey:'masked-fixture-secret',models:[{id:'custom-model',name:'Custom Model',contextWindow:128000}]},'openai-codex':{modelOverrides:{'gamma-model':{contextWindow:64000}}}}};
       else if(url==='/api/auth/providers')result={oauthProviders:[{id:'openai-codex',name:'OpenAI Codex',loggedIn:window.fixture.loggedIn,usesCallbackServer:true}],apiKeyProviders:[{id:'openai',displayName:'OpenAI',configured:true,modelCount:3}]};
+      else if(url==='/api/models-config/auth-models' && options.method==='POST'){
+        if(window.fixture.refreshFail)return {ok:false,status:502,json:async()=>({error:'fixture-refresh-failed'})};
+        await new Promise(resolve=>{window.fixture.finishRefresh=resolve;});
+        if(!models.some(m=>m.id==='new-model'))models.push({id:'new-model',name:'New Model',contextWindow:256000});
+        result={providers:{'openai-codex':{models,selectedIds:models.map(m=>m.id)},openai:{models,selectedIds:models.map(m=>m.id)}}};
+      }
       else if(url==='/api/models-config/auth-models')result={providers:{'openai-codex':{models,selectedIds:models.map(m=>m.id)},openai:{models,selectedIds:models.map(m=>m.id)}}};
       else if(url==='/api/auth/logout/openai-codex'){window.fixture.loggedIn=false;result={success:true};}
       else if(url==='/api/models-config/test')result={ok:true,latencyMs:12,status:200,responseText:'fixture'};
       else if(url==='/api/models-config/discover')result={models:[{id:'discovered-model',name:'Discovered Model'}],endpoint:'fixture'};
       else if(url.startsWith('/api/models-config/catalog?'))result={recommendation:{preset:{name:'Catalog Model',maxTokens:8192},price:{status:'unreliable',reason:'no-exact-match'}}};
       else throw new Error('Unexpected fixture request: '+url);
-      return {ok:true,status:200,json:async()=>result};
+      return {ok:true,status:200,json:async()=>JSON.parse(JSON.stringify(result))};
     };
     createRoot(document.getElementById('root')).render(<I18nProvider><ModelsConfig embedded onClose={()=>{}} /></I18nProvider>);
   `;
@@ -129,6 +135,33 @@ test("rendered model settings preserve drafts, OAuth, custom editors and respons
       assert(all('.auth-model-choice input:checked').length===2,'Other selections retained');
       await click('Select all',table);
       assert(all('.auth-model-choice input:checked').length===3,'Select all');
+      input($('.auth-model-context input'),'256000');await settle();
+      window.fixture.refreshFail=true;
+      await click('Get new models',table);
+      assert(table.querySelector('[role=alert]'),'Refresh failure surfaced');
+      assert(all('.auth-model-row').length===3,'Refresh failure keeps list');
+      assert($('.auth-model-context input').value==='256000','Refresh failure keeps context draft');
+      window.fixture.refreshFail=false;
+      await click('Get new models',table);
+      const fetching=[...table.querySelectorAll('button')].find(b=>b.textContent==='Fetching…');
+      assert(fetching?.disabled,'Fetching button is disabled');
+      assert(all('.auth-model-row').length===3,'Fetching keeps list');
+      fetching.click();await settle();
+      assert(window.fixture.requests.filter(r=>r.url==='/api/models-config/auth-models'&&r.method==='POST').length===2,'Duplicate refresh prevented');
+      window.fixture.finishRefresh();await settle();
+      assert(all('.auth-model-row').length===4,'New model appears');
+      assert(!all('.auth-model-choice input')[3].checked,'New model is not auto-selected');
+      assert(all('.auth-model-choice input:checked').length===3,'Existing selections retained');
+      assert($('.auth-model-context input').value==='256000','Refresh keeps context draft');
+      assert(table.textContent.includes('Found 1 new models'),'New-model count feedback');
+      const refreshRequest=window.fixture.requests.filter(r=>r.method==='POST').at(-1);
+      assert(refreshRequest.body.providerId==='openai-codex','Only selected provider refreshed');
+      all('.auth-model-choice input')[3].click();await settle();
+      assert(all('.auth-model-choice input:checked').length===4,'New model can be selected before another refresh');
+      await click('Get new models',table);
+      window.fixture.finishRefresh();await settle();
+      assert(table.textContent.includes('No new models found'),'Unchanged catalog feedback');
+      assert(all('.auth-model-choice input:checked').length===4,'Selection draft survives another refresh');
       input($('.auth-model-context input'),'0');await settle();
       assert($('.auth-model-context input').getAttribute('aria-invalid')==='true','Context validation');
       assert($('.config-footer .config-button-primary').disabled,'Invalid draft blocks save');
@@ -141,6 +174,7 @@ test("rendered model settings preserve drafts, OAuth, custom editors and respons
       $('.config-footer .config-button-primary').click();await settle();
       const saved=window.fixture.requests.filter(r=>r.method==='PUT').at(-1);
       assert(saved.body.config.providers['openai-codex'].modelOverrides['alpha-model'].contextWindow===256000,'Context draft saved');
+      assert(saved.body.config.desktopModelSelections['openai-codex'].includes('new-model'),'New model selection saved');
       await click('Reset',all('.auth-model-row')[0]);
       assert($('.auth-model-context input').value==='','Reset draft');
       await click('Disconnect');
@@ -165,6 +199,32 @@ test("rendered model settings preserve drafts, OAuth, custom editors and respons
       assert(add&&!add.disabled,'Discovery selection add enabled');add.click();await settle();
       assert(all('.config-sidebar-item').some(b=>b.textContent.includes('discovered-model')),'Discovered model added to draft');
       await click('custom-model',$('.config-sidebar'));
+      const cache=()=>$('select[aria-label="Cache duration"]');
+      const selectCache=async value=>{cache().value=value;cache().dispatchEvent(new Event('change',{bubbles:true}));await settle();};
+      const saveCache=async()=>{await wait(()=>!$('.config-footer .config-button-primary').disabled);$('.config-footer .config-button-primary').click();await settle();};
+      assert(cache()&&cache().value==='','Existing models follow application default');
+      const selectApi=async value=>{const el=$('#model-advanced-settings select');el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));await settle();};
+      $('.models-advanced-toggle').click();await settle();
+      await selectApi('openai-completions');
+      assert(!cache(),'Cache duration hidden for other APIs');
+      await selectApi('');
+      assert(cache(),'Cache duration follows provider API');
+      $('.models-advanced-toggle').click();await settle();
+      assert([...cache().options].map(o=>o.textContent).join('|')==='Use application default|5 minutes|1 hour','Cache duration choices');
+      await selectCache('short');
+      window.fixture.saveFail=true;
+      await saveCache();
+      assert($('.config-footer [role=alert]')&&cache().value==='short','Failed save retains cache draft');
+      window.fixture.saveFail=false;
+      await saveCache();
+      assert(window.fixture.requests.filter(r=>r.method==='PUT').at(-1).body.config.providers.custom.models[0].desktopCacheRetention==='short','Five-minute cache saved per model');
+      await selectCache('long');
+      await saveCache();
+      assert(window.fixture.requests.filter(r=>r.method==='PUT').at(-1).body.config.providers.custom.models[0].desktopCacheRetention==='long','One-hour cache saved per model');
+      await selectCache('');
+      await saveCache();
+      assert(!Object.hasOwn(window.fixture.requests.filter(r=>r.method==='PUT').at(-1).body.config.providers.custom.models[0],'desktopCacheRetention'),'Default removes cache override');
+      await selectCache('long');
       await click('Test');
       assert($('.config-detail-actions').textContent.includes('12ms'),'Mocked connection test feedback');
       await click('Fill model details');
@@ -203,6 +263,9 @@ test("rendered model settings preserve drafts, OAuth, custom editors and respons
       assert(!$('.models-picker-card'),'Provider filtering');
       $('.models-picker').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await settle();
       assert(!$('.models-picker'),'Escape dismisses picker');
+      await click('custom-model',$('.config-sidebar'));
+      assert(cache().value==='long','Cache selection survives navigation and rename');
+      $('.config-detail').scrollTop=0;await settle();
       window.fixture.layoutCheck=()=>{
         assert(document.documentElement.scrollWidth<=innerWidth+1,'Page overflow');
         assert($('.config-detail').scrollWidth<=$('.config-detail').clientWidth+1,'Narrow detail overflow');
@@ -211,7 +274,7 @@ test("rendered model settings preserve drafts, OAuth, custom editors and respons
       window.fixture.layoutCheck();
       return {requests:window.fixture.requests.length};
     };
-    const runner=`const {app,BrowserWindow}=require('electron');const fs=require('node:fs/promises');app.setPath('userData',${JSON.stringify(join(dir,'user-data'))});app.setPath('sessionData',${JSON.stringify(join(dir,'session-data'))});app.disableHardwareAcceleration();app.whenReady().then(async()=>{const win=new BrowserWindow({width:1080,height:800,show:false,webPreferences:{contextIsolation:true}});await win.loadFile(${JSON.stringify(join(dir,'index.html'))});try{const result=await win.webContents.executeJavaScript('('+${JSON.stringify(checks.toString())}+')()');for(const width of [1080,680,420]){win.setSize(width,800);await new Promise(r=>setTimeout(r,200));await win.webContents.executeJavaScript('window.fixture.layoutCheck()');await fs.writeFile(${JSON.stringify(dir)}+'/models-'+width+'.png',(await win.webContents.capturePage()).toPNG());}console.log('MODEL_UI_OK '+JSON.stringify(result));app.quit();}catch(error){console.error(error.stack);app.exit(1);}});`;
+    const runner=`const {app,BrowserWindow}=require('electron');const fs=require('node:fs/promises');app.setPath('userData',${JSON.stringify(join(dir,'user-data'))});app.setPath('sessionData',${JSON.stringify(join(dir,'session-data'))});app.disableHardwareAcceleration();app.whenReady().then(async()=>{const win=new BrowserWindow({width:1080,height:800,show:false,webPreferences:{contextIsolation:true}});await win.loadFile(${JSON.stringify(join(dir,'index.html'))});try{const result=await win.webContents.executeJavaScript('('+${JSON.stringify(checks.toString())}+')()');for(const width of [1080,680,420]){win.setSize(width,800);await new Promise(r=>setTimeout(r,200));await win.webContents.executeJavaScript(${JSON.stringify('window.fixture.layoutCheck();document.querySelector(\'select[aria-label="Cache duration"]\').scrollIntoView({block:"center"})')});await new Promise(r=>setTimeout(r,60));await fs.writeFile(${JSON.stringify(dir)}+'/models-'+width+'.png',(await win.webContents.capturePage()).toPNG());}await win.webContents.executeJavaScript("[...document.querySelectorAll('.config-sidebar-item')].find(b=>b.textContent==='OpenAI Codex').click()");for(const width of [1080,680,420]){win.setSize(width,800);await new Promise(r=>setTimeout(r,200));await win.webContents.executeJavaScript("document.querySelector('.auth-model-manager').scrollIntoView({block:'start'});if(document.querySelector('.config-detail').scrollWidth>document.querySelector('.config-detail').clientWidth+1)throw new Error('Model manager overflow')");await new Promise(r=>setTimeout(r,60));await fs.writeFile(${JSON.stringify(dir)}+'/auth-models-'+width+'.png',(await win.webContents.capturePage()).toPNG());}console.log('MODEL_UI_OK '+JSON.stringify(result));app.quit();}catch(error){console.error(error.stack);app.exit(1);}});`;
     await writeFile(join(dir,'runner.cjs'),runner);
     const require=createRequire(import.meta.url);
     const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;

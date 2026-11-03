@@ -46,7 +46,7 @@ for (const [name, response, expected] of [["allow", "0", "allow"], ["malformed f
   });
 }
 
-test("Desktop old colliding classifier references fail closed; confirmed builtin references work", async (t) => {
+test("Desktop classifier references preserve exact configured IDs and reject unknown models", async (t) => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { join } = await import("node:path");
   const { tmpdir } = await import("node:os");
@@ -75,8 +75,22 @@ test("Desktop old colliding classifier references fail closed; confirmed builtin
   await runtime.refresh({ allowNetwork: false });
   const ctx = { cwd: dir, modelRegistry: new ModelRegistry(runtime), sessionManager: SessionManager.inMemory(dir) };
   const base = { ...buildEffectiveConfigFromSources(), classifierReasoningLevel: "low", classifierFallbackModels: [] };
-  const old = await defaultClassifyAction(ctx, { ...base, classifierModel: "openrouter/mock" }, "read file", "");
-  assert.equal(old.decision, "block"); assert.match(old.reason, /ambiguous/); assert.equal(requests, 0);
-  const selected = await defaultClassifyAction(ctx, { ...base, classifierModel: "desktop-v1:openrouter/mock" }, "read file", "");
-  assert.equal(selected.decision, "allow", selected.reason); assert.equal(requests, 1);
+  for (const classifierModel of ["openrouter/mock", "desktop-v1:openrouter/mock"]) {
+    const before = requests;
+    const selected = await defaultClassifyAction(ctx, { ...base, classifierModel }, "read file", "");
+    assert.equal(selected.decision, "allow", selected.reason);
+    assert.equal(selected.io.model, "openrouter/mock");
+    assert.equal(requests, before + 1);
+  }
+  for (const classifierModel of [
+    "openrouter/missing-fixture-model",
+    "desktop-v1:openrouter/missing-fixture-model",
+    "missing-fixture-provider/mock",
+  ]) {
+    const before = requests;
+    const missing = await defaultClassifyAction(ctx, { ...base, classifierModel }, "read file", "");
+    assert.equal(missing.decision, "block");
+    assert.match(missing.reason, /No classifier model available/);
+    assert.equal(requests, before, "an unknown model must not start a provider request");
+  }
 });

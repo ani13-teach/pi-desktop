@@ -2,9 +2,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getAgentDir, ModelRuntime, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
+import type { Api, Model, StreamOptions } from "@earendil-works/pi-ai";
 import { parseModelsConfigJson } from "./models-config-json";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { normalizeDesktopProviders, resolveDesktopModelPatterns, resolveDesktopModelReference } from "./desktop-provider-config";
+
+// The Google SDK disables its default API version when a base URL is supplied.
+function withGoogleBasePath<TApi extends Api>(model: Model<TApi>): Model<TApi> {
+  if (model.api !== "google-generative-ai") return model;
+  const baseUrl = model.baseUrl.trim().replace(/\/+$/, "");
+  if (!/^https?:\/\/[^/?#]+$/i.test(baseUrl)) return model;
+  return { ...model, baseUrl: `${baseUrl}/v1beta` };
+}
 
 type ModelReference = { provider: string; modelId: string };
 export type DesktopModelRuntime = ModelRuntime & {
@@ -31,8 +40,10 @@ export async function createDesktopModelRuntime(options: CreateModelRuntimeOptio
   const project = () => {
     currentConfig = config ? normalizeDesktopProviders(config) : sourcePath ? readDesktopRuntimeConfig(sourcePath) : { providers: {} };
     const providers = currentConfig.providers as Record<string, Record<string, unknown>> | undefined;
-    const projected = Object.fromEntries(Object.entries(providers ?? {}).flatMap(([id, p]) => {
-      if (!Array.isArray(p?.models) || p.models.length) return [[id, p]];
+    const projected = Object.fromEntries(Object.entries(providers ?? {}).flatMap(([id, provider]) => {
+      const p = { ...provider };
+      if (Array.isArray(p.models)) p.models = p.models.map(({ desktopCacheRetention: _retention, ...model }) => model);
+      if (!Array.isArray(p.models) || p.models.length) return [[id, p]];
       const { models: _models, ...rest } = p;
       return rest.modelOverrides ? [[id, rest]] : [];
     }));
@@ -46,6 +57,17 @@ export async function createDesktopModelRuntime(options: CreateModelRuntimeOptio
       modelsStorePath: sdkOptions.modelsStorePath ?? join(sourcePath ? dirname(sourcePath) : agentDir, "models-store.json"),
       allowModelNetwork: sdkOptions.allowModelNetwork ?? false,
     }) as DesktopModelRuntime;
+    const withCacheRetention = <T extends StreamOptions>(model: Model<Api>, requestOptions?: T): T | undefined => {
+      if (model.api !== "anthropic-messages" || requestOptions?.cacheRetention === "none") return requestOptions;
+      const providers = currentConfig.providers as Record<string, { models?: { id: string; desktopCacheRetention?: unknown }[] }> | undefined;
+      const retention = providers?.[model.provider]?.models?.find(entry => entry.id === model.id)?.desktopCacheRetention;
+      if (retention !== "short" && retention !== "long") return requestOptions;
+      return { ...requestOptions, cacheRetention: retention } as T;
+    };
+    const stream = runtime.stream.bind(runtime);
+    runtime.stream = (model, context, requestOptions) => stream(withGoogleBasePath(model), context, withCacheRetention(model, requestOptions));
+    const streamSimple = runtime.streamSimple.bind(runtime);
+    runtime.streamSimple = (model, context, requestOptions) => streamSimple(withGoogleBasePath(model), context, withCacheRetention(model, requestOptions));
     const refresh = runtime.refresh.bind(runtime);
     let refreshTail: Promise<unknown> = Promise.resolve();
     runtime.refresh = (refreshOptions) => {

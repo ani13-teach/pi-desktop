@@ -13,7 +13,13 @@ const { deterministicHardDeny } = await jiti.import("../builtin/automode/src/har
 const { automodeRuntimePaths, isSafetyControlPath } = await jiti.import("../builtin/automode/src/paths.ts");
 const { needsExtensionReview } = await jiti.import("../builtin/automode/src/extension-review.ts");
 const { analyzeBash } = await jiti.import("../builtin/automode/src/bash.ts");
-const { HOME } = await jiti.import("../builtin/automode/src/constants.ts");
+const { HOME, AUTO_MODE_GUIDANCE } = await jiti.import("../builtin/automode/src/constants.ts");
+const {
+  buildSystemPrompt,
+  buildSystemPromptState,
+  diffSystemPromptSections,
+  normalizeBuildSystemPromptOptions,
+} = await import(new URL("./core/system-prompt.js", import.meta.resolve("@earendil-works/pi-coding-agent")).href);
 const cwd = process.cwd();
 const ordinary = resolve(HOME, ".pi/agent/extensions/cache-optimizer-ui.ts");
 const projectExtension = resolve(cwd, ".pi/extensions/my-extension/index.ts");
@@ -39,8 +45,73 @@ function harness({ decision = denied, confirm = false, hasUI = true, config = {}
       confirm: async (...args) => { prompts.push(args); return typeof confirm === "function" ? confirm(...args) : confirm; },
     },
   };
-  return { prompts, calls, states, ctx, run: (toolName, input) => handlers.get("tool_call")({ toolName, input }, ctx) };
+  return {
+    prompts, calls, states, ctx,
+    start: (systemPromptOptions) => handlers.get("before_agent_start")({
+      get systemPrompt() { return buildSystemPrompt(systemPromptOptions); },
+      systemPromptOptions,
+    }, ctx),
+    run: (toolName, input) => handlers.get("tool_call")({ toolName, input }, ctx),
+  };
 }
+
+for (const customPrompt of [undefined, "Custom assistant instructions"]) {
+  test(`automode adds only its own prompt section: ${customPrompt ? "custom" : "default"} prompt`, () => {
+    const h = harness();
+    const options = normalizeBuildSystemPromptOptions({
+      cwd, customPrompt,
+      appendSystemPrompt: "User instructions",
+      sections: { another_extension: "Other extension instructions" },
+    });
+    const before = structuredClone(options);
+    const previous = buildSystemPromptState(options);
+    assert.equal(h.start(options), undefined);
+    assert.deepEqual(options, { ...before, sections: { ...before.sections, auto_mode: AUTO_MODE_GUIDANCE } });
+    assert.equal(options.forceSystemPrompt, undefined);
+    const current = buildSystemPromptState(options);
+    assert.equal(current.content, "");
+    assert.deepEqual(diffSystemPromptSections(previous.sections, current.sections), {
+      auto_mode: `<auto_mode>\n${AUTO_MODE_GUIDANCE}\n</auto_mode>`,
+    });
+    h.start(options);
+    assert.deepEqual(buildSystemPromptState(options), current);
+  });
+}
+
+test("automode does not freeze subsequent tool or extension prompt changes", () => {
+  const h = harness();
+  const options = normalizeBuildSystemPromptOptions({ cwd });
+  h.start(options);
+  const previous = buildSystemPromptState(options);
+  options.selectedTools.push("late_tool");
+  options.toolSnippets.late_tool = "Tool registered after automode";
+  options.toolGuidelines.late_tool = ["Guidance for the late tool"];
+  options.sections.late_extension = "Later extension instructions";
+  const current = buildSystemPromptState(options);
+  const patch = diffSystemPromptSections(previous.sections, current.sections);
+  assert.deepEqual(Object.keys(patch).sort(), ["late_extension", "rules", "tools"]);
+  assert.ok(patch.tools.includes("Tool registered after automode"));
+  assert.ok(patch.rules.includes("Guidance for the late tool"));
+  assert.equal(current.sections.auto_mode, previous.sections.auto_mode);
+  assert.ok(buildSystemPrompt(options).includes("Later extension instructions"));
+});
+
+test("disabled automode leaves prompt options unchanged", () => {
+  const h = harness({ config: { enabled: false } });
+  const options = normalizeBuildSystemPromptOptions({ cwd, sections: { another_extension: "Keep" } });
+  const before = structuredClone(options);
+  assert.equal(h.start(options), undefined);
+  assert.deepEqual(options, before);
+});
+
+test("section-based automode still passes current project instructions to the classifier", async () => {
+  const h = harness({ decision: allowed });
+  for (const content of ["Initial project instructions", "Updated project instructions"]) {
+    h.start(normalizeBuildSystemPromptOptions({ cwd, contextFiles: [{ path: "AGENTS.md", content }] }));
+    await h.run("edit", { path: ordinary });
+    assert.equal(h.calls.at(-1)[3], `# AGENTS.md\n${content}`);
+  }
+});
 
 for (const path of [ordinary, projectExtension, resolve(cwd, ".pi/extensions/auto-formatter.ts")]) {
   for (const tool of ["write", "edit"]) {

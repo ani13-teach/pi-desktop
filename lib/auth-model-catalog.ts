@@ -6,6 +6,7 @@ import { getModelsConfigPath, normalizeModelsConfigCosts, readModelsConfig } fro
 
 import { createDesktopModelRuntime } from "./desktop-model-runtime";
 import { resolveDesktopModelPatterns } from "./desktop-provider-config";
+import { invalidateModelsCache } from "./models-cache";
 
 const TIMEOUT_MS = 15_000;
 
@@ -37,7 +38,7 @@ export async function loadAuthModelRuntime(modelsPath = getModelsConfigPath(), a
       modelsPath,
       authPath: join(agentDir, "auth.json"),
       allowModelNetwork: false,
-      refreshOnCreate: false,
+      refreshOnCreate: true,
       signal,
     }));
   } catch (error) {
@@ -68,7 +69,7 @@ export async function loadCandidateAuthModelRuntime(config: Record<string, unkno
       }
     }
     const runtime = await withAuthModelTimeout(() => createDesktopModelRuntime({ config: normalized, agentDir,
-      allowModelNetwork: false, refreshOnCreate: false, signal: AbortSignal.timeout(TIMEOUT_MS) }));
+      allowModelNetwork: false, refreshOnCreate: true, signal: AbortSignal.timeout(TIMEOUT_MS) }));
     if (runtime.getError()) throw new AuthModelConfigError("Model configuration could not be loaded; check models.json", 422);
     return runtime;
 }
@@ -83,9 +84,8 @@ export function loadGlobalModelSettings() {
   return settings;
 }
 
-export async function getAuthModelCatalog(): Promise<AuthModelCatalog> {
-  const runtime = await loadAuthModelRuntime();
-  const catalog = runtime.getModels();
+export async function getAuthModelCatalog(runtime?: ModelRuntime): Promise<AuthModelCatalog> {
+  const catalog = (runtime ?? await loadAuthModelRuntime()).getModels();
   const globalSettings = loadGlobalModelSettings().getGlobalSettings();
   const patterns = globalSettings.enabledModels ?? [];
   const config = readModelsConfig();
@@ -107,4 +107,35 @@ export async function getAuthModelCatalog(): Promise<AuthModelCatalog> {
     if (providers[provider]) providers[provider].selectedIds = [...ids];
   }
   return { providers };
+}
+
+export async function refreshAuthModelCatalog(providerId: string, runtime?: ModelRuntime): Promise<AuthModelCatalog> {
+  if (process.env.PI_OFFLINE !== undefined) {
+    throw new AuthModelConfigError("Model catalog updates are unavailable in offline mode", 409);
+  }
+  const current = runtime ?? await loadAuthModelRuntime();
+  if (!current.getProviders().some(provider => provider.id === providerId)) {
+    throw new AuthModelConfigError("Unknown model provider", 400);
+  }
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  try {
+    if (!await withAuthModelTimeout(() => current.checkAuth(providerId, { signal }))) {
+      throw new AuthModelConfigError("Sign in or configure an API key before updating models", 409);
+    }
+    const result = await withAuthModelTimeout(() => current.refresh({
+      providers: [providerId], allowNetwork: true, force: true, signal,
+    }));
+    if (result.aborted || signal.aborted) {
+      throw new AuthModelConfigError("Model catalog update timed out", 504);
+    }
+    if (result.errors.size) {
+      throw new AuthModelConfigError("Model catalog could not be updated", 502);
+    }
+    if (current.getError()) {
+      throw new AuthModelConfigError("Model configuration could not be loaded; check models.json", 422);
+    }
+    return await getAuthModelCatalog(current);
+  } finally {
+    invalidateModelsCache();
+  }
 }

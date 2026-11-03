@@ -108,7 +108,14 @@ test('registers one sequential clarification tool, no permission gates or reques
   const event = { systemPromptOptions: { sections: { existing: 'keep' } } };
   h.hook('before_agent_start', event);
   assert.equal(event.systemPromptOptions.sections.existing, 'keep');
-  assert.equal(event.systemPromptOptions.sections.grill_rules, '需要用户决定需求时调用 grill_clarify，它返回的是真实用户的答案。暂停只暂停问答，不限制其他操作。');
+  assert.equal(event.systemPromptOptions.sections.grill_rules, `当推进任务遇到以下情况时，必须主动调用 \`grill_clarify\` 向真实用户提问，严禁自行盲目猜测：
+1. 【需求模糊】：用户初始指令存在歧义、缺失关键参数，或有多种截然不同的实现路径需用户决策。
+2. 【执行受阻】：执行中遇到无法自行解决的障碍（如：缺少权限/凭证、外部依赖报错且无法绕过、发现架构冲突等）。
+3. 【高风险确认】：即将执行不可逆或高成本操作（如：删除核心数据、大面积重构）前。
+
+执行规范：
+- 提问质量：提问需简明扼要。若遇阻碍，需先说明已尝试的排查动作；若需决策，请提供推荐方案（如 A/B 选项）供用户快速选择。
+- 暂停边界（重要）：调用后仅暂停强依赖于该答案的后续步骤（或仅挂起当前问答交互），不限制其他非受阻操作。你应当继续推进其他模块的探索、信息收集或独立任务。`);
   assert.doesNotMatch(tool.description + event.systemPromptOptions.sections.grill_rules, /grill_confirm|门禁|先单独.*status/);
   assert.deepEqual(h.branch, []);
 });

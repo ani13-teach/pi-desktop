@@ -3,6 +3,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { createAgentSessionFromServices, createAgentSessionServices, createEventBus, getAgentDir, initTheme, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
+import { GENERATION_METRICS_ENTRY, GenerationMetricsTracker } from "./generation-metrics";
 import { existsSync, realpathSync, writeFileSync } from "fs";
 import { resolve } from "path";
 import { applyDesktopSessionExtensionPolicy, createAgentExtensionPolicy } from "./desktop-session-extensions";
@@ -35,6 +36,7 @@ import type {
   SessionEntry,
   SessionInfo,
   SessionMessageEntry,
+  AssistantMessage,
 } from "./types";
 import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal";
 import { nativeSubagentToolNames, SUBAGENT_DISPLAY_META_TYPE } from "./subagent-display";
@@ -282,6 +284,7 @@ export class AgentSessionWrapper {
   private readonly managedSubagent: boolean;
   private readonly onExtensionBindingComplete?: () => void;
   private readonly configurationCwd?: string;
+  private generationTracker: GenerationMetricsTracker | undefined;
   private unsubscribe: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private onDestroyCallback: (() => void) | null = null;
@@ -322,6 +325,10 @@ export class AgentSessionWrapper {
     return this.inner.agent.state?.streamingMessage;
   }
 
+  get generationMetrics() {
+    return this.generationTracker?.snapshot(performance.now());
+  }
+
   get nativeSubagentToolNames(): readonly string[] {
     return nativeSubagentToolNames(this.inner.getAllTools());
   }
@@ -348,6 +355,43 @@ export class AgentSessionWrapper {
 
   start(): void {
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
+      if (event.type === "message_start" && (event.message as { role?: string })?.role === "assistant") {
+        this.generationTracker = new GenerationMetricsTracker();
+      }
+      if (event.type === "message_update" && this.generationTracker) {
+        this.generationTracker.observe(
+          event.assistantMessageEvent as Parameters<GenerationMetricsTracker["observe"]>[0],
+          performance.now(),
+        );
+        event = { ...event, generationMetrics: this.generationMetrics };
+      }
+      if (event.type === "message_end" && (event.message as { role?: string })?.role === "assistant") {
+        const message = event.message as AssistantMessage;
+        const summary = this.generationTracker?.finish(message);
+        this.generationTracker = undefined;
+        if (summary) {
+          event = { ...event, generationSummary: summary };
+          // The SDK appends the assistant message after notifying public listeners.
+          const manager = this.inner.sessionManager;
+          queueMicrotask(() => {
+            try {
+              let entry = manager.getLeafEntry();
+              while (entry) {
+                if (entry.type === "message" && entry.message === message) {
+                  manager.appendCustomEntry(GENERATION_METRICS_ENTRY, {
+                    version: 1, assistantEntryId: entry.id, summary,
+                  });
+                  break;
+                }
+                entry = entry.parentId ? manager.getEntry(entry.parentId) : undefined;
+              }
+            } catch (error) {
+              console.error("[pi-desktop] failed to save generation metrics:", error instanceof Error ? error.message : error);
+            }
+          });
+        }
+      }
+      if (event.type === "agent_end") this.generationTracker = undefined;
       if (event.type === "agent_start") this.agentRunNeedsCompletion = true;
       if (event.type === "agent_end") {
         invalidateSessionListCache();

@@ -75,6 +75,8 @@ export interface AgentUsage {
 
 export interface AssistantMessage {
   role: "assistant";
+  generationMetrics?: import("./generation-metrics").GenerationMetrics;
+  generationSummary?: import("./generation-metrics").GenerationSummary;
   content: AssistantContentBlock[];
   model: string;
   provider: string;

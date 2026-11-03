@@ -7,6 +7,7 @@ import { readdir } from "fs/promises";
 import { isAbsolute, join, normalize as normalizePath, relative, resolve as resolvePath, sep } from "path";
 import type { AgentMessage, ImageContent, SessionEntry, SessionHeader, SessionInfo, SessionContext } from "./types";
 import { normalizeToolCalls } from "./normalize";
+import { GENERATION_METRICS_ENTRY, averageTokenRate, type GenerationSummary } from "./generation-metrics";
 import { getThinkingPreview } from "./message-display";
 import { projectIdentityKey } from "./project-identity";
 import { sessionPathKey } from "./session-path";
@@ -438,7 +439,15 @@ export function buildSessionContext(
   // Provenance lives in separate metadata, including denied/invalid tool calls.
   // Read all metadata so a paginated page can still restore its exact call IDs.
   const nativeCalls = new Map<string, Set<string>>();
+  const generationSummaries = new Map<string, GenerationSummary>();
   for (const entry of entries) {
+    if (entry.type === "custom" && entry.customType === GENERATION_METRICS_ENTRY) {
+      const data = entry.data as { version?: number; assistantEntryId?: string; summary?: GenerationSummary } | undefined;
+      if (data?.version === 1 && typeof data.assistantEntryId === "string"
+        && typeof data.summary?.estimated === "boolean" && averageTokenRate(data.summary) !== null) {
+        generationSummaries.set(data.assistantEntryId, data.summary);
+      }
+    }
     if (entry.type !== "custom" || entry.customType !== SUBAGENT_DISPLAY_META_TYPE) continue;
     const data = entry.data as { version?: number; assistantEntryId?: string; toolCallId?: string; toolName?: string } | undefined;
     if (data?.version !== 1 || typeof data.assistantEntryId !== "string" || typeof data.toolCallId !== "string"
@@ -452,6 +461,8 @@ export function buildSessionContext(
   const entryIds: string[] = [];
   for (const entry of sliced) {
     let m = entryToUiMessage(entry, options);
+    const summary = generationSummaries.get(entry.id);
+    if (m?.role === "assistant" && summary) m = { ...m, generationSummary: summary };
     const callIds = nativeCalls.get(entry.id);
     if (m?.role === "assistant" && callIds) {
       m = { ...m, content: m.content.map(block => block.type === "toolCall" && callIds.has(block.toolCallId)

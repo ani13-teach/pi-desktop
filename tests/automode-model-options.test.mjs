@@ -97,7 +97,24 @@ test("a picked option round-trips into the spec the config file stores", () => {
   }
 });
 
-test("confirmed model specs preserve identity version while the picker uses canonical identities", () => {
-  assert.equal(modelSpecOf("openrouter", "manual", 1), "desktop-v1:openrouter/manual");
-  assert.deepEqual(splitModelSpec("desktop-v1:openrouter/manual"), { provider: "openrouter", modelId: "manual" });
+test("saved model specs use the provider/model format understood by the standalone plugin", () => {
+  for (const [provider, modelId] of [
+    ["gemini-free", "gemini-3.5-flash-lite"],
+    ["free", "openrouter/free"],
+    ["虎妞", "codex-auto-review"],
+    ["哈尔", "codex-auto-review"],
+    ["DeepSeek", "deepseek-flash"],
+  ]) {
+    const saved = modelSpecOf(provider, modelId);
+    const slash = saved.indexOf("/");
+    assert.equal(saved.slice(0, slash), provider);
+    assert.equal(saved.slice(slash + 1), modelId);
+    assert.deepEqual(splitModelSpec(saved), { provider, modelId });
+  }
+});
+
+test("legacy desktop specs remain readable and reselecting uses the standard format", () => {
+  const selected = splitModelSpec("desktop-v1:free/openrouter/free");
+  assert.deepEqual(selected, { provider: "free", modelId: "openrouter/free" });
+  assert.equal(modelSpecOf(selected.provider, selected.modelId), "free/openrouter/free");
 });

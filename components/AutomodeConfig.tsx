@@ -593,7 +593,7 @@ function ModelSpecField({ label, value, options, loading, emptyLabel, onChange }
     <ModelSelector
       options={options}
       value={splitModelSpec(value)}
-      onChange={(provider, modelId) => onChange(modelSpecOf(provider, modelId, 1))}
+      onChange={(provider, modelId) => onChange(modelSpecOf(provider, modelId))}
       onClear={() => onChange("")}
       emptyLabel={loading ? t("i18n.loading") : emptyLabel}
       selectedLabel={selectedLabel}

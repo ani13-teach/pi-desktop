@@ -70,6 +70,7 @@ test("the model fields are a picker fed by models.json and the registry, not a f
     assert.match(field, /loading=\{modelsLoading \|\| saving \|\| reloading\}/);
     assert.match(field, /onChange=\{/);
   }
+  assert.match(config, /onChange=\{\(provider, modelId\) => onChange\(modelSpecOf\(provider, modelId\)\)\}/);
   assert.match(config, /onClear=\{\(\) => onChange\(""\)\}/);
   assert.match(config, /variant="field"/);
   assert.match(config, /placement="auto"/);

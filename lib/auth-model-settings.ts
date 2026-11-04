@@ -1,5 +1,6 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { resolveModelScopeWithDiagnostics, type ModelRuntime, type ScopedModel } from "@earendil-works/pi-coding-agent";
+import type { ScopedModel } from "@earendil-works/pi-coding-agent";
+import { resolveCatalogModelScope } from "./catalog-model-scope";
 import type { AuthModelSelections } from "./auth-model-types";
 import type { ModelScopeResult } from "./model-scope";
 import { readModelsConfig } from "./models-config-store";
@@ -55,7 +56,7 @@ export function applyDesktopModelSelections(
 
 /** Resolve against one complete catalog snapshot, never auth-filtered getAvailable(). */
 export async function resolveCatalogPatterns(patterns: readonly string[], catalog: readonly Model<Api>[]) {
-  return resolveModelScopeWithDiagnostics([...patterns], { getAvailable: async () => catalog } as ModelRuntime);
+  return resolveCatalogModelScope(patterns, catalog);
 }
 
 /**

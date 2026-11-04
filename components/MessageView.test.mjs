@@ -42,8 +42,33 @@ test("completed average is after the price, before copy, and distinguishes estim
   assert.doesNotMatch(html, /≈/);
   assert.match(renderMessage({ ...base, generationSummary: { ...base.generationSummary, estimated: true } }), /≈42.5 t\/s/);
   assert.doesNotMatch(renderMessage({ ...base, generationSummary: undefined }), /data-generation-average/);
-  assert.doesNotMatch(renderMessage({ ...base, generationSummary: { ...base.generationSummary, durationMs: 500 } }), /data-generation-average/);
+  for (const durationMs of [500, 799, 800, 1000, 1999]) {
+    assert.doesNotMatch(renderMessage({ ...base, generationSummary: { ...base.generationSummary, durationMs } }), /data-generation-average/);
+  }
   assert.doesNotMatch(renderMessage(base, { isStreaming: true }), /data-generation-average/);
+});
+
+test("completed averages show formatted speeds", () => {
+  for (const rate of [0.1, 9.9, 10, 39.9, 40, 99.9, 100, 200]) {
+    const html = renderMessage({
+      role: "assistant", content: [{ type: "text", text: "answer" }],
+      generationSummary: { durationMs: 2000, outputTokens: rate * 2, estimated: false },
+    });
+    assert.match(html, /class="generation-average"/);
+    assert.ok(html.includes(rate.toFixed(1) + " t/s"));
+  }
+});
+
+test("streaming keeps the live token count but never shows a speed", () => {
+  const base = {
+    role: "assistant", content: [{ type: "text", text: "answer" }],
+    generationMetrics: { estimatedTokens: 120 },
+    generationSummary: { durationMs: 1000, outputTokens: 120, estimated: false },
+  };
+  const html = renderMessage(base, { isStreaming: true });
+  assert.match(html, />120<\/span>/);
+  assert.doesNotMatch(html, /data-token-rate|data-generation-average|t\/s/);
+  assert.match(renderMessage({ ...base, generationMetrics: undefined }, { isStreaming: true }), />2<\/span>/);
 });
 
 test("hidden custom messages never render, including compaction summaries", () => {

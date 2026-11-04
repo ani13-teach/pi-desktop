@@ -1,4 +1,4 @@
-import { IncrementalTokenRate, TOKEN_RATE_WARMUP_MS, TOKEN_RATE_WINDOW_MS, type TokenObservation } from "./incremental-token-rate";
+import { IncrementalTokenRate, TOKEN_RATE_WINDOW_MS, type TokenObservation } from "./incremental-token-rate";
 import type { AssistantContentBlock, AssistantMessage } from "./types";
 import { normalizeStreamingToolCalls } from "./normalize";
 
@@ -52,7 +52,7 @@ export function getTokenEstimateText(block: AssistantContentBlock): string | nul
 }
 
 export function averageTokenRate(summary: GenerationSummary | undefined): number | null {
-  if (!summary || !Number.isFinite(summary.durationMs) || summary.durationMs < TOKEN_RATE_WARMUP_MS
+  if (!summary || !Number.isFinite(summary.durationMs) || summary.durationMs < 2000
     || !Number.isFinite(summary.outputTokens) || summary.outputTokens <= 0) return null;
   return summary.outputTokens * 1000 / summary.durationMs;
 }

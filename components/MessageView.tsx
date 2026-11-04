@@ -8,8 +8,7 @@ import { ImagePreview } from "./ImagePreview";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ModelLabel } from "./ModelLabel";
 import { getModelName } from "@/lib/model-label";
-import { observedTokenRate } from "@/lib/incremental-token-rate";
-import { averageTokenRate, estimateTokens, getTokenEstimateText, type GenerationMetrics } from "@/lib/generation-metrics";
+import { averageTokenRate, estimateTokens, getTokenEstimateText } from "@/lib/generation-metrics";
 export { getTokenEstimateText } from "@/lib/generation-metrics";
 import { copyText } from "@/lib/clipboard";
 import { useI18n } from "@/hooks/useI18n";
@@ -616,7 +615,6 @@ function AssistantMessageView({
   const providerError = getAssistantErrorMessage(message, { isStreaming });
   const [hovered, setHovered] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [tps, setTps] = useState<number | null>(null);
   const blockItemsRef = useRef(blockItems);
   blockItemsRef.current = blockItems;
   const tokenEstimateCacheRef = useRef<Map<number, TokenEstimateCacheEntry>>(new Map());
@@ -637,12 +635,6 @@ function AssistantMessageView({
     tokenEstimateCacheRef.current = nextCache;
     return total;
   }, [blockItems, isStreaming]);
-  const metricClockRef = useRef<{ metrics: GenerationMetrics; receivedAtMs: number } | null>(null);
-  useEffect(() => {
-    metricClockRef.current = message.generationMetrics
-      ? { metrics: message.generationMetrics, receivedAtMs: performance.now() }
-      : null;
-  }, [message.generationMetrics]);
   const averageTps = !isStreaming ? averageTokenRate(message.generationSummary) : null;
 
   // Streaming-based timing for thinking blocks
@@ -695,10 +687,8 @@ function AssistantMessageView({
         }
         return next;
       });
-      setTps(null);
       return;
     }
-    setTps(null);
     const tick = () => {
       const items = blockItemsRef.current;
       const now = Date.now();
@@ -724,14 +714,6 @@ function AssistantMessageView({
         }
         return changed ? next : prev;
       });
-
-      const clock = metricClockRef.current;
-      setTps(clock ? observedTokenRate(
-        clock.metrics.observations,
-        clock.metrics.firstTokenAtMs,
-        clock.metrics.lastTokenAtMs,
-        clock.metrics.observedAtMs + performance.now() - clock.receivedAtMs,
-      ) : null);
     };
     const id = setInterval(tick, 300);
     return () => clearInterval(id);
@@ -774,15 +756,6 @@ function AssistantMessageView({
                     </svg>
                     {est}
                   </span>
-                  {tps !== null && (
-                    <span
-                      data-token-rate
-                      title={t("i18n.liveTokenRate")}
-                      style={{ marginLeft: 6, color: tps === 0 ? "var(--token-rate-stalled, #dc2626)" : tps < 10 ? "var(--token-rate-slow, #a16207)" : "var(--text-muted)", fontSize: 11, fontWeight: 400, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
-                    >
-                      ≈{tps === 0 || tps >= 10 ? tps.toFixed(0) : tps.toFixed(1)} t/s
-                    </span>
-                  )}
                 </span>
               )}
             </>
@@ -828,13 +801,16 @@ function AssistantMessageView({
           <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 4, fontSize: 11, color: "var(--text-dim)" }}>
             {message.usage && <span>{formatUsage(message.usage)}</span>}
             {averageTps !== null && (
-              <span
-                data-generation-average
-                title={t(message.generationSummary?.estimated ? "i18n.estimatedAverageTokenRate" : "i18n.averageTokenRate")}
-                style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}
-              >
-                {message.usage && formatUsage(message.usage) ? "· " : ""}{message.generationSummary?.estimated ? "≈" : ""}{averageTps.toFixed(1)} t/s
-              </span>
+              <>
+                {message.usage && formatUsage(message.usage) ? <span>·</span> : null}
+                <span
+                  data-generation-average
+                  className="generation-average"
+                  title={t(message.generationSummary?.estimated ? "i18n.estimatedAverageTokenRate" : "i18n.averageTokenRate")}
+                >
+                  {message.generationSummary?.estimated ? "≈" : ""}{averageTps.toFixed(1)} t/s
+                </span>
+              </>
             )}
           </div>
         )}

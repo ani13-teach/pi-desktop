@@ -74,6 +74,20 @@ try {
           },
           reconnect(time) { now = time; metrics = tracker.snapshot(time); render(); },
           reload() { render(); },
+          completed(rate, durationMs = 2000) {
+            streaming = false;
+            summary = { durationMs, outputTokens: rate * durationMs / 1000, estimated: false };
+            render();
+          },
+          showRates() {
+            flushSync(() => root.render(React.createElement(I18nProvider, null,
+              ...[9.9, 25, 65, 120].map(rate => React.createElement(MessageView, {
+                key: rate,
+                message: { ...message(), content: [{ type: 'text', text: '输出已完成。' }],
+                  generationSummary: { durationMs: 2000, outputTokens: rate * 2, estimated: false } }
+              }))
+            )));
+          },
           restart(time, count) {
             now = time; tokens = count; streaming = true; summary = undefined;
             tracker = new GenerationMetricsTracker();
@@ -104,7 +118,7 @@ try {
     define: { "process.env.NODE_ENV": '"production"' },
   });
   const styles = await readFile(join(root, "app/globals.css"), "utf8");
-  const themeRules = styles.slice(styles.indexOf(":root,"), styles.indexOf('[data-theme="mist"]'));
+  const themeRules = styles.slice(styles.indexOf(":root,"), styles.indexOf("/* WebKit reports"));
   await writeFile(join(temporary, "index.html"), `<!doctype html><html><head><meta charset="UTF-8"><style>${themeRules}body{margin:24px;font:14px Arial,sans-serif;background:var(--bg);color:var(--text)}</style></head><body><div id="root"></div><script src="./fixture.js"></script></body></html>`);
 
   async function run(config) {
@@ -136,48 +150,69 @@ try {
       }
       async function step(time, tokens, expected) {
         await evaluate(`fixture.step(${time},${tokens})`);
-        await check(`${time} ms: ${expected ?? "warming up"}`, "fixture.rate", expected);
+        await check(`${time} ms: no live speed`, "fixture.rate", expected);
       }
       async function shot(name) {
         await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
         await writeFile(join(config.output, name + ".png"), (await win.webContents.capturePage()).toPNG());
       }
       await check("No speed during warmup", "fixture.rate", null);
-      for (const [time, tokens, expected] of [[300,11,null],[600,20,null],[900,29,"≈30 t/s"],[1200,38,"≈30 t/s"]]) await step(time, tokens, expected);
-      await check("No filled speed badge", "getComputedStyle(document.querySelector('[data-token-rate]')).backgroundColor", "rgba(0, 0, 0, 0)");
+      for (const [time, tokens] of [[300,11],[600,20],[900,29],[1200,38]]) await step(time, tokens, null);
+      await check("Streaming token count updates", "fixture.text.includes('38')", true);
+      await check("No average while streaming", "fixture.average", null);
       await shot("generating");
-      for (const [time, expected] of [[1500,"≈24 t/s"],[2400,"≈15 t/s"],[2700,"≈0 t/s"],[10000,"≈0 t/s"]]) await step(time, 38, expected);
-      await shot("paused-zero");
+      await step(2000, 40, null);
+      for (const time of [2400,2700,10000]) await step(time, 40, null);
       await evaluate("fixture.end()");
-      await check("Stream end removes live speed", "fixture.rate", null);
-      await check("Final average uses official output count", "fixture.average", "· 42.5 t/s");
-      await check("Average is after the price", "fixture.text.indexOf('$0.0565') < fixture.text.indexOf('42.5 t/s')", true);
+      await check("Stream end has no live speed", "fixture.rate", null);
+      await check("Final average uses official output count", "fixture.average", "25.5 t/s");
+      await check("Average is after the price", "fixture.text.indexOf('$0.0565') < fixture.text.indexOf('25.5 t/s')", true);
       await evaluate("fixture.reload();fixture.layoutCheck()");
-      await check("Rerender keeps final average", "fixture.average", "· 42.5 t/s");
+      await check("Rerender keeps final average", "fixture.average", "25.5 t/s");
       await shot("completed");
-      await evaluate("document.documentElement.classList.add('dark')");
-      await shot("completed-dark");
-      await evaluate("document.documentElement.classList.remove('dark')");
       win.setSize(390, 320);
       await evaluate("fixture.layoutCheck()");
       await shot("completed-narrow");
       win.setSize(1000, 260);
       await evaluate("fixture.restart(20000,700)");
-      await step(21000, 730, "≈30 t/s");
+      await step(21000, 730, null);
       await evaluate("fixture.reconnect(24000)");
-      await step(24000, 730, "≈0 t/s");
-      for (const [time, tokens] of [[24300,739],[24600,748],[24900,757],[25200,766],[25500,775],[25800,784],[26100,793],[26400,802],[26700,811],[27000,820]]) await evaluate(`fixture.step(${time},${tokens})`);
-      await check("New output recovers without lifetime dilution", "fixture.rate", "≈30 t/s");
-      await shot("resumed");
+      await step(24000, 730, null);
+      await step(27000, 820, null);
+      await check("Reconnected token count continues updating", "fixture.text.includes('820')", true);
       await evaluate("fixture.end(true)");
       await check("Fallback average is marked estimated", "fixture.average.includes('≈')", true);
-      await evaluate("fixture.restart(40000,1);document.documentElement.classList.add('dark')");
-      await step(41000, 10, "≈9.0 t/s");
-      await check("Low speed is readable in dark mode", "getComputedStyle(document.querySelector('[data-token-rate]')).color", "rgb(250, 204, 21)");
-      await shot("slow-dark");
-      await step(42500, 10, "≈0 t/s");
-      await check("Stalled speed is readable in dark mode", "getComputedStyle(document.querySelector('[data-token-rate]')).color", "rgb(248, 113, 113)");
-      await shot("paused-dark");
+
+      const average = "document.querySelector('[data-generation-average]')";
+      const computed = "getComputedStyle(" + average + ")";
+      for (const theme of ["light", "dark", "mist", "rose", "pine"]) {
+        await evaluate("document.documentElement.dataset.theme = " + JSON.stringify(theme));
+        for (const duration of [799, 800, 1000, 1999]) {
+          await evaluate("fixture.completed(100," + duration + ")");
+          await check(theme + " hides average at " + duration + " ms", "fixture.average", null);
+        }
+        for (const rate of [9.9, 10, 40, 100]) {
+          await evaluate("fixture.completed(" + rate + ");fixture.layoutCheck()");
+          await check(theme + " average " + rate, "fixture.average", rate.toFixed(1) + " t/s");
+          await check(theme + " text color " + rate, computed + ".color === getComputedStyle(" + average + ".parentElement).color", true);
+          await check(theme + " bold " + rate, computed + ".fontWeight", "700");
+          await check(theme + " background " + rate, computed + ".backgroundImage", "none");
+          await check(theme + " motion " + rate, computed + ".animationName", "none");
+        }
+        win.setSize(1000, 540);
+        await evaluate("fixture.showRates()");
+        await shot("rates-" + theme);
+      }
+      win.setSize(390, 540);
+      await evaluate("fixture.layoutCheck()");
+      await shot("rates-narrow");
+      await evaluate("fixture.completed(100)");
+      await win.webContents.debugger.attach("1.3");
+      await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", {
+        features: [{ name: "forced-colors", value: "active" }]
+      });
+      await check("High contrast keeps speed readable", computed + ".color === 'rgba(0, 0, 0, 0)'", false);
+      win.webContents.debugger.detach();
       await check("No renderer errors", `${JSON.stringify(report.errors)}.length`, 0);
       report.passed = true;
     } catch (error) {

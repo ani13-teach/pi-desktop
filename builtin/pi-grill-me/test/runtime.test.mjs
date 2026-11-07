@@ -186,7 +186,7 @@ test('real SDK pause, reload, fork and tree navigation restore branch-local answ
   assert.equal(latest(h.manager).questions[0].answer, '全部'); assert.equal(latest(h.manager).questions[1].answer, undefined);
   const file = h.manager.getSessionFile();
   const reloaded = await fixture(t, [
-    () => [call('paused_status', {})], () => [{ type: 'text', text: '暂停时正常讨论。' }],
+    () => [call('paused_status', { mode: 'status' })], () => [{ type: 'text', text: '暂停时正常讨论。' }],
     () => [{ type: 'text', text: '空分支讨论。' }],
   ], choose, { cwd: h.cwd, manager: SessionManager.open(file) });
   await reloaded.session.prompt('讨论其他问题。');
@@ -202,6 +202,47 @@ test('real SDK pause, reload, fork and tree navigation restore branch-local answ
   await reloaded.session.prompt('另一条普通分支。'); assert.equal(latest(reloaded.manager), undefined);
   for (const f of [h, reloaded, fork]) { assertNoNotices(f.manager); assert.deepEqual(f.errors, []); f.assertOffline(); }
 });
+
+for (const api of ['anthropic-messages', 'openai-responses']) {
+  for (const timing of ['after_pause', 'queued_steering']) {
+    test(api + ': paused re-entry settles without another request (' + timing + ')', { timeout: 30000 }, async t => {
+      let pausing = true, h;
+      h = await fixture(t, [
+        () => [call('initial_pause', { query: '核验购物车价格', questions: [question('a'), question('b')] })],
+        request => [call('paused_reentry', { session_id: request.snapshot.id,
+          scope_change: '以购物车优惠价为准', questions: [question('b', { question: '补充后的问题' })] })],
+        () => [{ type: 'text', text: '恢复原问题后继续。' }],
+      ], async grill => {
+        if (grill.questionId === 'a' || !pausing) return choose(grill);
+        if (timing === 'queued_steering') assert.equal(await h.session.steer('应该以购物车优惠价为准。'), 'queued');
+        return undefined;
+      }, { api });
+      await h.session.prompt('先确认核验方式。');
+      const paused = structuredClone(latest(h.manager));
+      if (timing === 'after_pause') {
+        assert.equal(h.requests.length, 1); assert.equal(h.session.isIdle, true);
+        await h.session.prompt('应该以购物车优惠价为准。');
+      }
+      assert.equal(h.requests.length, 2, 'Re-entering a paused question must not start an automatic model follow-up');
+      assert.equal(h.session.isIdle, true); assert.equal(h.session.isStreaming, false);
+      assert.deepEqual(latest(h.manager), paused);
+      assert.deepEqual(h.dialogs.map(d => d.questionId), ['a', 'b']);
+      assert.ok(h.events.some(e => e.type === 'agent_settled'));
+      const results = h.session.messages.filter(m => m.role === 'toolResult');
+      assert.deepEqual(results.map(m => [m.toolCallId, m.details.status, m.isError]),
+        [['initial_pause', 'paused', false], ['paused_reentry', 'paused', false]]);
+      pausing = false;
+      await h.session.prompt('/grill-resume ' + paused.id + ' ' + paused.revision);
+      await h.session.waitForIdle();
+      assert.equal(latest(h.manager).status, 'completed');
+      assert.deepEqual(latest(h.manager).questions.map(q => q.answer), ['全部', '全部']);
+      assert.deepEqual(h.dialogs.map(d => d.questionId), ['a', 'b', 'b']);
+      assert.equal(h.requests.length, 3); assert.equal(h.session.isIdle, true);
+      assert.equal(h.session.getLastAssistantText(), '恢复原问题后继续。');
+      assert.deepEqual(h.errors, []); h.assertOffline();
+    });
+  }
+}
 
 test('real automatic compaction between tool rounds adds no plugin state projections or extra model requests', { timeout: 30000 }, async t => {
   const h = await fixture(t, [

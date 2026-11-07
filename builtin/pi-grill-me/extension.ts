@@ -159,7 +159,7 @@ export default function grillMe(pi: ExtensionAPI): void {
       const query = p.query === undefined ? undefined : text(p.query, 'query');
       if (p.session_id !== undefined && query !== undefined && view.snapshot?.query !== query) throw new Error('session_id 与 query 不匹配。');
       const questions = questionInputs(p.questions);
-      if (view.snapshot?.status === 'paused' && (!query || query === view.snapshot.query)) return result(view);
+      if (view.snapshot?.status === 'paused' && (!query || query === view.snapshot.query)) return result(view, true);
       if (p.input_only !== undefined && (typeof p.input_only !== 'boolean' || !p.question_id)) throw new Error('input_only 须指定 question_id。');
       if (p.question_id !== undefined) text(p.question_id, 'question_id', 80);
       if (p.reason !== undefined) text(p.reason, 'reason', 2000);

@@ -8,6 +8,7 @@ import type { SkillsResponse, PluginsResponse, SubagentProfilesResponse, Subagen
 import type { AuthModelCatalog } from "../../lib/auth-model-types";
 import type { McpOverview } from "../../lib/mcp-types";
 import type { EffectiveValues } from "../../components/automode-draft";
+import type { DesktopBridge } from "../../shared/contract";
 import type { BackupBridge, BackupScanPreview } from "../../shared/backup";
 
 // No production preload, backend, configuration or resource loader is imported.
@@ -33,7 +34,7 @@ const mcp: McpOverview = {
 };
 const longPath = "C:/synthetic-only/" + "long-engineering-folder/".repeat(12);
 const scan: BackupScanPreview = { entries: 72, bytes: 8192, kinds: { settings: 40, skills: 32 }, fingerprint: "synthetic-scan-v1", blockers: [], warnings: Array.from({ length: 65 }, (_, i) => `合成扫描警告 ${i}：${longPath}`), roots: Array.from({ length: 47 }, (_, i) => ({ id: `root-${i}`, kind: "agent", label: `配置目录 ${i}`, originalPath: longPath + i })), resources: Array.from({ length: 72 }, (_, i) => ({ id: `resource-${i}`, rootId: "root-0", relativePath: `settings/${i}.json`, label: `配置资源 ${i}`, kind: "settings", executable: false, sensitive: false, availability: "offlineReady" })) };
-const fixture = { exerciseBackup: false, restoredPreferences: {} as Record<string,string>, rollbackPreferences: {} as Record<string,string>, observed: {} as Record<string,unknown>, requests: [] as { url: string; method: string; body: any }[], forbidden: [] as string[], bridgeCalls: [] as string[], closes: 0, quoteChanges: 0, reloads: 0, confirms: [] as string[], confirmResult: false, failNext: "", deferNext: "", deferGet: "", finishGet: null as null | (() => void), projectOverrides: {} as Record<string, unknown>, setCwd: (_cwd: string) => {}, finishSave: null as null | (() => void), code: true, shell: true, current: structuredClone(effective), mount: () => {} };
+const fixture = { cacheExportMode: "success", cacheExportCalls: 0, finishLogExport: null as null | (() => void), exerciseBackup: false, restoredPreferences: {} as Record<string,string>, rollbackPreferences: {} as Record<string,string>, observed: {} as Record<string,unknown>, requests: [] as { url: string; method: string; body: any }[], forbidden: [] as string[], bridgeCalls: [] as string[], closes: 0, quoteChanges: 0, reloads: 0, confirms: [] as string[], confirmResult: false, failNext: "", deferNext: "", deferGet: "", finishGet: null as null | (() => void), projectOverrides: {} as Record<string, unknown>, setCwd: (_cwd: string) => {}, finishSave: null as null | (() => void), code: true, shell: true, current: structuredClone(effective), mount: () => {} };
 const autoState = (url: string) => {
   const cwd = new URL(url, "https://fixture.invalid").searchParams.get("cwd");
   const global = cwd?.endsWith("project-B") ? { ...fixture.current, classifierModel: "Synthetic/beta" } : fixture.current;
@@ -67,9 +68,17 @@ window.fetch = async (input, init) => {
   if (url.startsWith("/api/mcp?") && method === "GET") return json(mcp);
   if ((url === "/api/automode" || url.startsWith("/api/automode?")) && ["GET", "PUT"].includes(method)) { if (method === "PUT") Object.assign(fixture.current, body.patch); return json(autoState(url)); }
   if (url === "/api/agent/synthetic-session" && method === "POST" && body.type === "reload") return json({ success: true, data: {} });
+  if (url === "/api/agent/synthetic-session" && method === "POST" && body.type === "get_state") return json({ success: true, data: { isStreaming: false, pendingMessageCount: 0 } });
   return forbidden(method + " " + url);
 };
-const bridge: BackupBridge = {
+const bridge: BackupBridge & Pick<DesktopBridge, "exportCacheLog"> = {
+  async exportCacheLog() {
+    fixture.cacheExportCalls++;
+    if (fixture.cacheExportMode === "defer") await new Promise<void>(resolve => { fixture.finishLogExport = resolve; });
+    if (fixture.cacheExportMode === "cancel") return { cancelled: true };
+    if (fixture.cacheExportMode === "error") throw new Error("模拟导出失败");
+    return { cancelled: false, filePath: "C:/synthetic-only/" + "cache-log-folder/".repeat(12) + "cache.jsonl", events: 42, bytes: 8192 };
+  },
   async backupCreate() { fixture.bridgeCalls.push("create"); return { cancelled: true }; },
   async backupListCheckpoints() { return { checkpoints: [] }; },
   async backupRollback() {

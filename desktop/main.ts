@@ -1633,6 +1633,24 @@ function backupOwner(event: IpcMainInvokeEvent): number {
   }
   return event.sender.id;
 }
+let cacheExportBusy = false;
+ipcMain.handle(DESKTOP_CHANNEL.exportCacheLog, async event => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
+      !event.senderFrame || !isSameOrigin(event.senderFrame.url, APP_ORIGIN)) throw new Error("Only the main app window can export cache logs");
+  if (cacheExportBusy || backupBusy || backupRecoveryBlocked || !backupBooted) throw new Error("日志导出暂不可用，请稍后重试。");
+  cacheExportBusy = true;
+  try {
+    const selected = await dialog.showSaveDialog(mainWindow!, {
+      defaultPath: `pi-cache-${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`,
+      filters: [{ name: "Cache diagnostic log", extensions: ["jsonl"] }],
+    });
+    if (selected.canceled || !selected.filePath) return { cancelled: true };
+    if (backupBusy || backupRecoveryBlocked || !backend.running) throw new Error("日志导出暂不可用，请稍后重试。");
+    const result = await backend.request("cache.export", { filePath: selected.filePath }, 120_000);
+    return { cancelled: false, filePath: selected.filePath, ...result };
+  } finally { cacheExportBusy = false; }
+});
+
 ipcMain.handle(DESKTOP_CHANNEL.backupCreate, (event, input) => backupController.create(backupOwner(event), input));
 ipcMain.handle(DESKTOP_CHANNEL.backupListCheckpoints, event => backupController.checkpoints(backupOwner(event)));
 ipcMain.handle(DESKTOP_CHANNEL.backupRollback, (event, input) => backupController.rollback(backupOwner(event), input));
@@ -1697,6 +1715,7 @@ ipcMain.handle(DESKTOP_CHANNEL.invoke, async (event, method: BackendMethod, para
       windowRequests.delete(senderId);
     });
   }
+  if (String(method).startsWith("cache.")) throw new Error("Cache export is restricted to the native save dialog");
   if (String(method).startsWith("backup.")) throw new Error("Backup methods are restricted to the native backup service");
   if ((backupBusy || backupRecoveryBlocked || !backupBooted) && method !== "http.cancel") throw new Error("Backup or recovery in progress; wait for it to finish");
   const streamId = (params as { streamId?: string } | null)?.streamId;

@@ -236,7 +236,13 @@ test('pause ends only the current questioning turn; later writes and discussions
   const result = await h.clarify({ questions: [question('a'), question('b')] });
   assert.equal(result.value.status, 'paused'); assert.equal(result.terminate, true);
   const before = structuredClone(h.branch);
-  const repeated = await h.clarify(); assert.equal(repeated.terminate, undefined); assert.deepEqual(h.branch, before);
+  for (const params of [{}, { session_id: result.value.session_id }, { query: result.value.query },
+    { questions: [question('c')], scope_change: '补充需求' }]) {
+    const repeated = await h.clarify(params);
+    assert.equal(repeated.value.status, 'paused'); assert.equal(repeated.terminate, true);
+    assert.deepEqual(h.branch, before);
+  }
+  const status = await h.status(); assert.equal(status.terminate, undefined); assert.deepEqual(h.branch, before);
   for (const name of ['write', 'bash', 'Agent']) assert.equal(h.guard(name), undefined);
   assert.deepEqual(await h.hook('input', { source: 'rpc', text: '先讨论别的事' }), { action: 'continue' });
   h.reload(); h.selections.push(first); await h.command('grill-resume');

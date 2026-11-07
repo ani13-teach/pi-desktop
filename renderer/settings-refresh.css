@@ -105,6 +105,7 @@
 .general-footer-status .is-error,
 .general-feedback.is-error { color: var(--danger, #c62828); }
 .general-feedback { margin: 12px 0 0; color: var(--text-muted); font-size: 13px; }
+.cache-log-feedback { overflow-wrap: anywhere; }
 .general-settings-page .settings-general-error { font-size: 13px; overflow-wrap: anywhere; }
 
 @media (max-width: 1200px) {

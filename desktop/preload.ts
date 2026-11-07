@@ -30,6 +30,7 @@ const bridge: DesktopBridge = {
     await ipcRenderer.invoke(DESKTOP_CHANNEL.openLocalFile, options);
   },
 
+  exportCacheLog: () => ipcRenderer.invoke(DESKTOP_CHANNEL.exportCacheLog),
   backupBoot: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupBoot),
   backupCreate: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupCreate, options),
   backupListCheckpoints: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupListCheckpoints),

@@ -122,6 +122,7 @@ async function backend(route, overrides = {}) {
         // Networking is out of scope here; the stub keeps the request lifecycle
         // checks independent of how the outbound dispatcher is chosen.
         if (args.path.includes("system-proxy")) return { contents: "export const configureOutboundNetworking = () => {}; export const handleProxyMessage = () => false;" };
+        if (args.path.includes("cache-diagnostics")) return { contents: "export const getCacheDiagnostics = (dir) => ({ flush: () => globalThis.cacheLogFlush?.() ?? Promise.resolve(), exportTo: (path) => globalThis.cacheLogExport?.(dir, path) ?? Promise.resolve({ events: 0, bytes: 0 }) });" };
         if (args.path.includes("session-reader")) return { contents: 'export const getAgentDir = () => "fixture";' };
         if (args.path.includes("terminal-manager")) return { contents: "export const killTerminal = (id) => { globalThis.killed.push(id); globalThis.killTerminal?.(id); };" };
         if (args.path === "node:crypto") return { contents: "export const randomUUID = () => crypto.randomUUID();" };
@@ -319,6 +320,32 @@ test("shutdown seals new HTTP and npx requests before cleanup finishes", async (
   pending.resolve();
   await tick();
   assert.equal(fixture.context.messages.find(message => message.envelope?.id === "backend.shutdown").envelope.result.closed, true);
+});
+
+test("shutdown waits until cache diagnostics finish writing", async () => {
+  const pending = deferred(); let writes = 0, finished = false;
+  const fixture = await backend(async () => ({ kind: "buffered", ...buffered }), {
+    cacheLogFlush() { writes++; return pending.promise; },
+  });
+  const closing = fixture.handlers["backend.shutdown"]().then(result => { finished = true; return result; });
+  await tick(); assert.equal(writes, 1); assert.equal(finished, false);
+  pending.resolve(); assert.equal((await closing).closed, true);
+});
+
+test("cache export participates in maintenance and cannot start after shutdown", async () => {
+  const pending = deferred(); const calls = [];
+  const fixture = await backend(async () => ({ kind: "buffered", ...buffered }), {
+    cacheLogExport(dir, path) { calls.push([dir, path]); return pending.promise; },
+  });
+  const exporting = fixture.handlers["cache.export"]({ filePath: "C:/synthetic-only/export.jsonl" });
+  let stopped = false;
+  const closing = fixture.handlers["backend.shutdown"]().then(result => { stopped = true; return result; });
+  await tick(); assert.equal(stopped, false);
+  await assert.rejects(fixture.handlers["cache.export"]({ filePath: "another.jsonl" }), /shutting down|maintenance/i);
+  pending.resolve({ events: 12, bytes: 4096 });
+  assert.equal((await exporting).events, 12);
+  assert.equal((await closing).closed, true);
+  assert.deepEqual(calls, [["fixture", "C:/synthetic-only/export.jsonl"]]);
 });
 
 test("npx tree cleanup failures make shutdown closed false", async () => {

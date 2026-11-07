@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { getAgentDir, ModelRuntime, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
 import type { Api, Model, StreamOptions } from "@earendil-works/pi-ai";
 import { parseModelsConfigJson } from "./models-config-json";
+import { getCacheDiagnostics } from "./cache-diagnostics";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { normalizeDesktopProviders, resolveDesktopModelPatterns, resolveDesktopModelReference } from "./desktop-provider-config";
 
@@ -64,10 +65,19 @@ export async function createDesktopModelRuntime(options: CreateModelRuntimeOptio
       if (retention !== "short" && retention !== "long") return requestOptions;
       return { ...requestOptions, cacheRetention: retention } as T;
     };
+    const diagnostics = getCacheDiagnostics(agentDir);
+    const observeStream = <T extends StreamOptions>(model: Model<Api>, requestOptions: T | undefined, send: (options: T) => ReturnType<ModelRuntime["streamSimple"]>) => {
+      const request = diagnostics.begin(model, withCacheRetention(model, requestOptions));
+      try {
+        const result = send(request.options);
+        void result.result().then(message => request.finish(message), () => request.finish());
+        return result;
+      } catch (error) { request.finish(); throw error; }
+    };
     const stream = runtime.stream.bind(runtime);
-    runtime.stream = (model, context, requestOptions) => stream(withGoogleBasePath(model), context, withCacheRetention(model, requestOptions));
+    runtime.stream = (model, context, requestOptions) => observeStream(model, requestOptions, options => stream(withGoogleBasePath(model), context, options));
     const streamSimple = runtime.streamSimple.bind(runtime);
-    runtime.streamSimple = (model, context, requestOptions) => streamSimple(withGoogleBasePath(model), context, withCacheRetention(model, requestOptions));
+    runtime.streamSimple = (model, context, requestOptions) => observeStream(model, requestOptions, options => streamSimple(withGoogleBasePath(model), context, options));
     const refresh = runtime.refresh.bind(runtime);
     let refreshTail: Promise<unknown> = Promise.resolve();
     runtime.refresh = (refreshOptions) => {

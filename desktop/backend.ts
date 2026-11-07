@@ -187,6 +187,8 @@ function shutdown(): Promise<{ closed: boolean }> {
         ...sessions.map((session) => Promise.resolve().then(() => session.shutdown())),
       ]));
     }
+    const { getCacheDiagnostics } = await import("../lib/cache-diagnostics");
+    await getCacheDiagnostics(AGENT_DIR).flush();
     const failures = results.filter((result) => result.status === "rejected");
     for (const failure of failures) console.error("[backend] shutdown cleanup failed:", failure.reason);
     return { closed: failures.length === 0 };
@@ -220,6 +222,14 @@ const handlers: Record<string, Handler> = {
   },
 
   "http.request": request,
+
+  "cache.export": async (params: ParamsOf<"cache.export">) => {
+    maintenance.assertOpen();
+    return maintenance.track(async () => {
+      const { getCacheDiagnostics } = await import("../lib/cache-diagnostics");
+      return getCacheDiagnostics(AGENT_DIR).exportTo(params.filePath);
+    });
+  },
 
   "backup.resources": async () => {
     const { loadedBackupResources } = await import("./backup-resources");

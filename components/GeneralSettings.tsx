@@ -37,7 +37,7 @@ interface GeneralDraft {
   shell: boolean | null;
 }
 
-type IconKind = "appearance" | "chat" | "quick" | "code" | "shell" | "push" | "language" | "info";
+type IconKind = "appearance" | "chat" | "quick" | "code" | "shell" | "push" | "language" | "info" | "logs";
 
 export function GeneralSettingsIcon({ kind }: { kind: IconKind }) {
   const paths: Record<IconKind, ReactNode> = {
@@ -49,6 +49,7 @@ export function GeneralSettingsIcon({ kind }: { kind: IconKind }) {
     push: <><rect x="6" y="2" width="12" height="20" rx="2" /><path d="M11 18h2" /></>,
     language: <><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></>,
     info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7h.01" /></>,
+    logs: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6M8 12h8M8 16h5" /></>,
   };
   return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[kind]}</svg>;
 }
@@ -86,6 +87,9 @@ export function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEn
   const [pushStatus, setPushStatus] = useState<{ kind: "ok" | "error"; message: string } | null>(null);
   const [webAuthEnabled, setWebAuthEnabled] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [exportingLog, setExportingLog] = useState(false);
+  const exportingLogRef = useRef(false);
+  const [logStatus, setLogStatus] = useState<{ kind: "ok" | "error"; message: string } | null>(null);
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
 
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
@@ -194,6 +198,20 @@ export function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEn
       if (mounted.current) setPushStatus({ kind: "error", message: `${t("settings.pushRegisterFailed")} ${cause instanceof Error ? cause.message : String(cause)}` });
     } finally { if (mounted.current) setPushRegistering(false); }
   };
+  const exportCacheLog = async () => {
+    if (exportingLogRef.current) return;
+    exportingLogRef.current = true; setExportingLog(true); setLogStatus(null);
+    try {
+      if (!window.piDesktop?.exportCacheLog) throw new Error(t("settingsUi.cacheLogUnavailable"));
+      const result = await window.piDesktop.exportCacheLog();
+      if (!result.cancelled && mounted.current) setLogStatus({ kind: "ok", message: t("settingsUi.cacheLogExported", { path: result.filePath ?? "" }) });
+    } catch (cause) {
+      if (mounted.current) setLogStatus({ kind: "error", message: `${t("settingsUi.cacheLogFailed")} ${cause instanceof Error ? cause.message : String(cause)}` });
+    } finally {
+      exportingLogRef.current = false;
+      if (mounted.current) setExportingLog(false);
+    }
+  };
   const logOut = async () => {
     if (dirty && !window.confirm(t("settingsUi.discardConfirm"))) return;
     setLoggingOut(true); setError("");
@@ -235,6 +253,10 @@ export function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEn
           {loadErrors.shell && <p role="alert" className="settings-general-error">{loadErrors.shell} <ConfigButton size="small" onClick={() => setLoadVersion(value => value + 1)}>{t("settingsUi.retry")}</ConfigButton></p>}
         </Section>}
       </fieldset>
+      <Section icon="logs" title={t("settingsUi.cacheLogTitle")} hint={t("settingsUi.cacheLogHint")}>
+        <Row label={t("settingsUi.cacheLogExport")}><ConfigButton data-cache-log-export disabled={exportingLog || saving} onClick={() => void exportCacheLog()}>{exportingLog ? t("settingsUi.cacheLogExporting") : t("settingsUi.cacheLogExport")}</ConfigButton></Row>
+        {logStatus && <p role={logStatus.kind === "error" ? "alert" : "status"} className={`general-feedback cache-log-feedback ${logStatus.kind === "error" ? "is-error" : ""}`}>{logStatus.message}</p>}
+      </Section>
       <Section icon="push" title={t("settings.pushPermission")} hint={t("settingsUi.pushHint")}><Row label={t("settings.pushPermission")}><ConfigButton disabled={pushRegistering || saving} onClick={() => void registerPush()}>{pushRegistering ? t("settings.pushRegisterLoading") : t("settings.pushRegister")}</ConfigButton></Row>{pushStatus && <p role={pushStatus.kind === "error" ? "alert" : "status"} className={`general-feedback ${pushStatus.kind === "error" ? "is-error" : ""}`}>{pushStatus.message}</p>}</Section>
       <Section icon="language" title={t("common.language")} hint={t("settings.languageDescription")}>
         <div role="radiogroup" aria-label={t("common.language")} className="settings-language-options">{supportedLocales.map(plugin => <button key={plugin.id} type="button" role="radio" aria-checked={draft.locale === plugin.id} disabled={saving} onClick={() => update("locale", plugin.id as Locale)} className="settings-language-option"><span className="settings-language-radio">{draft.locale === plugin.id && <span className="settings-language-radio-dot" />}</span><span className="settings-language-label">{plugin.label}</span><span className="settings-language-code">{plugin.id}</span></button>)}</div>

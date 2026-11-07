@@ -71,6 +71,20 @@ async function runElectron(config) {
     await evaluate(`window.initialStorage=${storage}`);
     await check("八个设置标签", "document.querySelectorAll('.settings-section-tabs [role=tab]').length===8");
     await check("常规初始草稿干净", `document.querySelector('${save}').disabled`);
+    await act("document.querySelector('[data-cache-log-export]').scrollIntoView({block:'center'});fixture.cacheExportMode='defer'");
+    await click("[data-cache-log-export]"); await wait("typeof fixture.finishLogExport==='function'");
+    await check("日志导出中禁用按钮且不更改设置草稿", `document.querySelector('[data-cache-log-export]').disabled&&document.querySelector('[data-cache-log-export]').textContent==='正在导出…'&&document.querySelector('${save}').disabled`);
+    await click("[data-cache-log-export]");
+    await check("连续点击不会重复导出", "fixture.cacheExportCalls===1");
+    await act("fixture.finishLogExport()"); await wait("document.querySelector('.cache-log-feedback')?.textContent.includes('已导出至')");
+    await check("日志导出成功显示实际保存位置", "document.querySelector('.cache-log-feedback').getAttribute('role')==='status'&&document.querySelector('.cache-log-feedback').textContent.includes('cache.jsonl')");
+    await geometry("缓存日志长路径"); await shot("1440x1000-cache-log-success-light");
+    await act("fixture.cacheExportMode='cancel'"); await click("[data-cache-log-export]"); await wait("!document.querySelector('[data-cache-log-export]').disabled");
+    await check("取消保存不显示成功或错误", "!document.querySelector('.cache-log-feedback')");
+    await act("fixture.cacheExportMode='error'"); await click("[data-cache-log-export]"); await wait("document.querySelector('.cache-log-feedback[role=alert]')");
+    await check("日志导出失败有错误并可重试", "document.querySelector('.cache-log-feedback').textContent.includes('模拟导出失败')&&!document.querySelector('[data-cache-log-export]').disabled");
+    await act("fixture.cacheExportMode='cancel'"); await click("[data-cache-log-export]");
+    await act("document.querySelector('.general-settings-scroll').scrollTop=0");
     await click('.settings-theme-option input[value=dark]');
     await input('#settings-chat-content-width','1260'); await input('#settings-chat-content-font-size','19');
     await click('.general-settings-page [role=switch]');
@@ -155,6 +169,8 @@ async function runElectron(config) {
           await act("document.querySelector('.general-settings-scroll').scrollTop=100000");
           await check(`${w}x${h}: 常规内容独立滚动且底栏固定`, `document.querySelector('.general-settings-scroll').scrollTop>0&&Math.abs(document.querySelector('.general-settings-page .config-footer').getBoundingClientRect().top-${before})<1`);
           await shot(`${w}x${h}-general-bottom-light`);
+          await act("document.querySelector('[data-cache-log-export]').scrollIntoView({block:'center'})");
+          await geometry(`${w}x${h} cache logs`); await shot(`${w}x${h}-cache-log-light`);
           await act("document.querySelector('.general-settings-scroll').scrollTop=0");
         }
       }
@@ -162,6 +178,8 @@ async function runElectron(config) {
     await resize(1440,1000); await section('general');
     await act("document.documentElement.dataset.theme='dark';document.documentElement.classList.add('dark')");
     await geometry('1440x1000 dark'); await shot('1440x1000-general-dark');
+    await act("document.querySelector('[data-cache-log-export]').scrollIntoView({block:'center'})");
+    await shot('1440x1000-cache-log-dark');
     await section('mcp'); await shot('1440x1000-mcp-dark');
     // A late initial Shell read must not be converted into a spurious edit by saving Code Mode.
     await act("fixture.code=true;fixture.shell=true;fixture.deferGet='/api/tools/settings';fixture.finishGet=null;fixture.mount()");

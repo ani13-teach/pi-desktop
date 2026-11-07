@@ -11,6 +11,10 @@
 import type { BackupBridge } from "./backup";
 
 export interface BackendMethods {
+  "cache.export": {
+    params: { filePath: string };
+    result: { events: number; bytes: number };
+  };
   "app.info": {
     params: Record<string, never>;
     result: {
@@ -160,6 +164,7 @@ export interface DesktopBridge extends BackupBridge {
   pickDirectory: (defaultPath?: string) => Promise<string | null>;
   /** Reveals an authorized file in the system file manager, or opens an authorized directory. */
   openLocalFile: (options: { filePath: string; sourceSessionId?: string | null }) => Promise<void>;
+  exportCacheLog: () => Promise<{ cancelled: boolean; filePath?: string; events?: number; bytes?: number }>;
   /** Startup recovery must complete before renderer preferences and resources load. */
   backupBoot: () => Promise<void>;
   invoke: <M extends BackendMethod>(method: M, params: ParamsOf<M>) => Promise<ResultOf<M>>;
@@ -174,6 +179,7 @@ export const DESKTOP_CHANNEL = {
   push: "pi-desktop:push",
   pickDirectory: "pi-desktop:pick-directory",
   openLocalFile: "pi-desktop:open-local-file",
+  exportCacheLog: "pi-desktop:export-cache-log",
   backupBoot: "pi-desktop:backup-boot",
   backupCreate: "pi-desktop:backup-create",
   backupListCheckpoints: "pi-desktop:backup-list-checkpoints",

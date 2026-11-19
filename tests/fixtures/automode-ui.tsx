@@ -60,6 +60,7 @@ window.fetch = async (input, init) => {
   }
   if (url.startsWith("/api/agent/")) {
     if (body.type === "reload") return reply("Reload", { success: true, data: {} });
+    if (body.type === "get_state" && fixture.dormant) return reply("Runtime", { error: "Session is dormant", code: "session_dormant" }, 409);
     if (body.type === "get_state") return fixture.runtimeError
       ? reply("Runtime", { error: fixture.runtimeError }, 500)
       : reply("Runtime", { success: true, data: fixture.runtime });
@@ -73,7 +74,7 @@ fixture.render = (options = {}) => {
   Object.assign(fixture, options);
   root.render(
     <I18nProvider key={revision}>
-      <AutomodeConfig cwd={fixture.cwd} sessionId={fixture.sessionId} onReloaded={() => { fixture.reloads++; }} />
+      <AutomodeConfig cwd={fixture.cwd} sessionId={fixture.sessionId} active={fixture.active} onReloaded={() => { fixture.reloads++; }} />
     </I18nProvider>
   );
 };
@@ -82,7 +83,7 @@ fixture.mount = (options = {}) => {
   Object.assign(fixture, {
     trusted: true, modelsEmpty: false, loadFail: false, testFail: false,
     deferTest: false, finishTest: null, deferPlugin: false, deferRuntime: false, deferReload: false,
-    cwd: "C:/mock-project", sessionId: "mock-session", runtimeError: null,
+    cwd: "C:/mock-project", sessionId: "mock-session", active: true, dormant: false, runtimeError: null,
     current: structuredClone(effective), plugin: structuredClone(plugin), runtime: structuredClone(runtime),
   }, options);
   fixture.render();

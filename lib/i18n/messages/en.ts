@@ -862,6 +862,7 @@ export const enLocale: LocalePlugin = {
     "automode.pluginAbsent": "The pi-automode plugin is missing. Install it before use.",
     "automode.pluginDisabled": "Installed, disabled",
     "automode.pluginLoaded": "Loaded",
+    "automode.pluginDormant": "Installed, current session is inactive",
     "automode.pluginLoadFailed": "Could not load the pi-automode plugin: {error}",
     "automode.globalFile": "Global file",
     "automode.projectFile": "Project file",

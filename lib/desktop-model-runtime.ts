@@ -7,14 +7,9 @@ import { parseModelsConfigJson } from "./models-config-json";
 import { getCacheDiagnostics } from "./cache-diagnostics";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { normalizeDesktopProviders, resolveDesktopModelPatterns, resolveDesktopModelReference } from "./desktop-provider-config";
+import { withProviderRequestBaseUrl } from "./provider-base-url";
 
-// The Google SDK disables its default API version when a base URL is supplied.
-function withGoogleBasePath<TApi extends Api>(model: Model<TApi>): Model<TApi> {
-  if (model.api !== "google-generative-ai") return model;
-  const baseUrl = model.baseUrl.trim().replace(/\/+$/, "");
-  if (!/^https?:\/\/[^/?#]+$/i.test(baseUrl)) return model;
-  return { ...model, baseUrl: `${baseUrl}/v1beta` };
-}
+type ConfiguredProvider = { baseUrl?: unknown; models?: { id: string; baseUrl?: unknown; desktopCacheRetention?: unknown }[] };
 
 type ModelReference = { provider: string; modelId: string };
 export type DesktopModelRuntime = ModelRuntime & {
@@ -58,10 +53,18 @@ export async function createDesktopModelRuntime(options: CreateModelRuntimeOptio
       modelsStorePath: sdkOptions.modelsStorePath ?? join(sourcePath ? dirname(sourcePath) : agentDir, "models-store.json"),
       allowModelNetwork: sdkOptions.allowModelNetwork ?? false,
     }) as DesktopModelRuntime;
+    const getConfiguredProvider = (id: string) => {
+      const providers = currentConfig.providers as Record<string, ConfiguredProvider> | undefined;
+      return providers && Object.hasOwn(providers, id) ? providers[id] : undefined;
+    };
+    const requestModel = (model: Model<Api>) => {
+      const provider = getConfiguredProvider(model.provider);
+      const configuredBaseUrl = provider?.models?.find(entry => entry.id === model.id)?.baseUrl ?? provider?.baseUrl;
+      return withProviderRequestBaseUrl(model, model.baseUrl === configuredBaseUrl);
+    };
     const withCacheRetention = <T extends StreamOptions>(model: Model<Api>, requestOptions?: T): T | undefined => {
       if (model.api !== "anthropic-messages" || requestOptions?.cacheRetention === "none") return requestOptions;
-      const providers = currentConfig.providers as Record<string, { models?: { id: string; desktopCacheRetention?: unknown }[] }> | undefined;
-      const retention = providers?.[model.provider]?.models?.find(entry => entry.id === model.id)?.desktopCacheRetention;
+      const retention = getConfiguredProvider(model.provider)?.models?.find(entry => entry.id === model.id)?.desktopCacheRetention;
       if (retention !== "short" && retention !== "long") return requestOptions;
       return { ...requestOptions, cacheRetention: retention } as T;
     };
@@ -70,14 +73,18 @@ export async function createDesktopModelRuntime(options: CreateModelRuntimeOptio
       const request = diagnostics.begin(model, withCacheRetention(model, requestOptions));
       try {
         const result = send(request.options);
-        void result.result().then(message => request.finish(message), () => request.finish());
+        void result.result().then(message => request.finish(message), error => request.finish(undefined, error));
         return result;
-      } catch (error) { request.finish(); throw error; }
+      } catch (error) { request.finish(undefined, error); throw error; }
     };
     const stream = runtime.stream.bind(runtime);
-    runtime.stream = (model, context, requestOptions) => observeStream(model, requestOptions, options => stream(withGoogleBasePath(model), context, options));
+    runtime.stream = (model, context, requestOptions) => observeStream(model, requestOptions, options => stream(requestModel(model), context, options));
     const streamSimple = runtime.streamSimple.bind(runtime);
-    runtime.streamSimple = (model, context, requestOptions) => observeStream(model, requestOptions, options => streamSimple(withGoogleBasePath(model), context, options));
+    runtime.streamSimple = (model, context, requestOptions) => observeStream(model, requestOptions, options => streamSimple(requestModel(model), context, options));
+    const streamDeferred = runtime.streamDeferred.bind(runtime);
+    runtime.streamDeferred = (model, handle, options) => streamDeferred(requestModel(model), handle, options);
+    const cancelDeferred = runtime.cancelDeferred.bind(runtime);
+    runtime.cancelDeferred = (model, handle, options) => cancelDeferred(requestModel(model), handle, options);
     const refresh = runtime.refresh.bind(runtime);
     let refreshTail: Promise<unknown> = Promise.resolve();
     runtime.refresh = (refreshOptions) => {

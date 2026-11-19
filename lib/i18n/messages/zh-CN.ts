@@ -862,6 +862,7 @@ export const zhCNLocale: LocalePlugin = {
     "automode.pluginAbsent": "当前缺失pi-automode插件，请安装后再使用",
     "automode.pluginDisabled": "已安装，未启用",
     "automode.pluginLoaded": "已加载",
+    "automode.pluginDormant": "已安装，当前会话未启动",
     "automode.pluginLoadFailed": "pi-automode插件加载失败：{error}",
     "automode.globalFile": "全局文件",
     "automode.projectFile": "项目文件",

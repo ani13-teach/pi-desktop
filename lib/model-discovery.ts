@@ -1,3 +1,5 @@
+import { defaultProviderApiPath } from "./provider-base-url";
+
 export interface DiscoveredModel {
   id: string;
   name?: string;
@@ -59,9 +61,9 @@ export function buildModelsListUrl(baseUrl: string, api: string): URL {
   const trimmedPath = url.pathname.replace(/\/+$/, "");
 
   if (!/\/models$/i.test(trimmedPath)) {
-    let path = trimmedPath;
-    if (api === "anthropic-messages" && !/\/v\d+(?:beta)?$/i.test(path)) path += "/v1";
-    if (api === "google-generative-ai" && !/\/v\d+(?:beta)?$/i.test(path)) path += "/v1beta";
+    const versionedApi = api === "anthropic-messages" || api === "google-generative-ai";
+    const needsVersion = !trimmedPath || (versionedApi && !/\/v\d+(?:(?:alpha|beta)\d*)?$/i.test(trimmedPath));
+    const path = needsVersion ? trimmedPath + defaultProviderApiPath(api) : trimmedPath;
     url.pathname = `${path}/models`.replace(/\/+/g, "/");
   }
 

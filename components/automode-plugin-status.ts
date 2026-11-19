@@ -6,6 +6,7 @@ export interface AutomodePlugin {
 }
 
 export interface AutomodeRuntime {
+  runtimeActive?: boolean;
   extensionRuntime?: {
     loaded: Array<{ path: string; resolvedPath?: string }>;
     errors: Array<{ path: string; error: string }>;
@@ -13,7 +14,7 @@ export interface AutomodeRuntime {
 }
 
 export type PluginStatus =
-  | { kind: "loading" | "missing" | "disabled" | "pending" | "loaded" }
+  | { kind: "loading" | "missing" | "disabled" | "pending" | "dormant" | "loaded" }
   | { kind: "error"; error: string };
 
 const normalized = (path: string) => {
@@ -37,6 +38,7 @@ export function automodePluginStatus(
   if (!plugin.enabled) return { kind: "disabled" };
   if (sessionId && runtimeError) return { kind: "error", error: runtimeError };
   if (sessionId && !runtime) return { kind: "loading" };
+  if (sessionId && runtime?.runtimeActive === false) return { kind: "dormant" };
   const loaded = runtime?.extensionRuntime?.loaded.some(entry => matches(entry.path) || entry.resolvedPath && matches(entry.resolvedPath));
   return { kind: loaded ? "loaded" : "pending" };
 }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveSessionPath } from "@/lib/session-reader";
-import { startRpcSession, getRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
+import { startRpcSession, getRpcSession, setRpcSessionTools, runDormantSessionHistoryCommand } from "@/lib/rpc-manager";
 
 // POST /api/agent/[id] - Send a command to an existing session
 export async function POST(
@@ -61,6 +61,11 @@ export async function POST(
           ? { code: "prompt_rejected", accepted: false }
           : {}),
       }, { status: 404 });
+    }
+
+    if (body.type === "fork" || body.type === "navigate_tree") {
+      const result = await runDormantSessionHistoryCommand(id, filePath, body);
+      return NextResponse.json({ success: true, data: result });
     }
 
     if (["get_state", "get_tools", "get_commands"].includes(body.type)) {

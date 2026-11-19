@@ -862,6 +862,7 @@ export const zhTWLocale: LocalePlugin = {
     "automode.pluginAbsent": "目前缺少pi-automode外掛，請安裝後再使用",
     "automode.pluginDisabled": "已安裝，未啟用",
     "automode.pluginLoaded": "已載入",
+    "automode.pluginDormant": "已安裝，目前對話尚未啟動",
     "automode.pluginLoadFailed": "pi-automode外掛載入失敗：{error}",
     "automode.globalFile": "全域檔案",
     "automode.projectFile": "專案檔案",

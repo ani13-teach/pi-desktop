@@ -20,6 +20,7 @@ import {
   createProjectCommandBashOperations,
 } from "./project-command-env";
 import { cacheSessionPath, getLatestModelChange, invalidateSessionListCache, resolveSessionPath } from "./session-reader";
+import { forkSessionHistory, navigateSessionHistory, persistSessionNavigation } from "./session-history";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
 import { persistExplicitStartupPreferences } from "./startup-preferences";
 import { createDesktopModelRuntime } from "./desktop-model-runtime";
@@ -923,48 +924,9 @@ export class AgentSessionWrapper {
           throw new Error("Cannot fork while the session is running");
         }
         return this.withSessionReplacement("fork", async () => {
-          const entryId = command.entryId as string;
-          const sessionManager = this.inner.sessionManager;
-          const currentSessionFile = this.inner.sessionFile;
-
-          if (!sessionManager.isPersisted()) return { cancelled: true };
-          if (!currentSessionFile) throw new Error("Persisted session is missing a session file");
-
-          const entry = sessionManager.getEntry(entryId);
-          if (!entry) throw new Error("Invalid entry ID for forking");
-
-          const sessionDir = sessionManager.getSessionDir();
-          let newSessionFile: string;
-          let forkedManager: SessionManager;
-
-          if (!entry.parentId) {
-            // Fork before the first message: create an empty session linked to this one
-            forkedManager = SessionManager.create(sessionManager.getCwd(), sessionDir, {
-              parentSession: currentSessionFile,
-            });
-            newSessionFile = forkedManager.getSessionFile() as string;
-          } else {
-            // Fork after some history: copy path up to (but not including) the fork point
-            forkedManager = SessionManager.open(currentSessionFile, sessionDir);
-            const forkedPath = forkedManager.createBranchedSession(entry.parentId);
-            if (!forkedPath) throw new Error("Failed to create forked session");
-            newSessionFile = forkedPath;
-          }
-
-          if (!existsSync(newSessionFile)) {
-            const header = forkedManager.getHeader();
-            if (!header) throw new Error("Forked session is missing a session header");
-            const content = [header, ...forkedManager.getEntries()]
-              .map((forkedEntry) => JSON.stringify(forkedEntry))
-              .join("\n") + "\n";
-            writeFileSync(newSessionFile, content, { encoding: "utf8", flag: "wx" });
-          }
-
-          const newSessionId = forkedManager.getSessionId();
-          cacheSessionPath(newSessionId, newSessionFile);
-          invalidateSessionListCache();
-          await this.shutdownAfterSessionReplacement("fork");
-          return { cancelled: false, newSessionId };
+          const result = forkSessionHistory(this.inner.sessionManager, this.inner.sessionFile, command.entryId as string);
+          if (!result.cancelled) await this.shutdownAfterSessionReplacement("fork");
+          return result;
         });
       }
 
@@ -1023,6 +985,7 @@ export class AgentSessionWrapper {
           throw new Error("Cannot navigate while a shell command is running");
         }
         const result = await this.inner.navigateTree(command.targetId as string, {});
+        if (!result.cancelled) persistSessionNavigation(this.inner.sessionManager);
         return { cancelled: result.cancelled };
       }
 
@@ -2131,6 +2094,29 @@ export async function abortSubagent(sessionId: string) {
 function getLocks(): Map<string, Promise<{ session: AgentSessionWrapper; realSessionId: string }>> {
   if (!globalThis.__piStartLocks) globalThis.__piStartLocks = new Map();
   return globalThis.__piStartLocks;
+}
+
+export async function runDormantSessionHistoryCommand(
+  sessionId: string,
+  sessionFile: string,
+  command: Record<string, unknown>,
+): Promise<unknown> {
+  // Resolution of the file path may overlap explicit activation. Join it before
+  // choosing a manager, so disk writes cannot diverge from a live transcript.
+  const starting = getLocks().get(sessionId);
+  if (starting) {
+    try { await starting; } catch { /* Failed activation does not block persisted history operations. */ }
+  }
+  const live = getRpcSession(sessionId);
+  if (live?.isAlive()) return live.send(command);
+  if (!existsSync(sessionFile)) throw new Error("Session not found");
+  const manager = SessionManager.open(sessionFile);
+  if (manager.getSessionId() !== sessionId) throw new Error("Session ID does not match history file");
+  switch (command.type) {
+    case "fork": return forkSessionHistory(manager, sessionFile, command.entryId as string);
+    case "navigate_tree": return navigateSessionHistory(manager, command.targetId as string);
+    default: throw new Error("Unsupported history command");
+  }
 }
 
 function normalizeRpcCwd(cwd: string): string {

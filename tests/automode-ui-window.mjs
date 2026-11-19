@@ -221,6 +221,41 @@ const checks = async function () {
   assert(!button('重新加载会话').disabled, 'Load failure can be retried with reload');
   fixture.mount({ runtimeError: '模拟会话读取失败' });
   await wait(() => ready() && status()?.includes('模拟会话读取失败'));
+  fixture.mount({ runtimeError: 'Session is dormant' });
+  await wait(() => ready() && status()?.includes('插件加载失败'));
+  assert(testButton(rows()[0]).disabled, 'Only the structured dormancy code is treated as an inactive session');
+  fixture.mount({ dormant: true });
+  await wait(() => ready() && status() === '已安装，当前会话未启动');
+  assert(!testButton(rows()[0]).disabled, 'Dormancy does not disable independent model tests');
+  testButton(rows()[0]).click();
+  await wait(() => $(".automode-result")?.textContent.includes("125"));
+  assert(!fixture.requests.some(item => item.body?.type === 'ensure_session'), 'Reading dormant status never activates a session');
+  $('[role="switch"][aria-label="启用自动模式"]').click();
+  await settle();
+  fixture.dormant = false;
+  window.dispatchEvent(new Event('focus'));
+  await wait(() => status() === '已加载');
+  assert(!button('保存').disabled && $('[role="switch"][aria-label="启用自动模式"]').getAttribute('aria-checked') === 'false', 'Status refresh preserves unsaved settings');
+  button('放弃这次修改').click();
+  await settle();
+  fixture.dormant = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  await wait(() => status() === '已安装，当前会话未启动');
+  fixture.render({ active: false });
+  await settle();
+  const hiddenReads = fixture.requests.filter(item => item.body?.type === 'get_state').length;
+  window.dispatchEvent(new Event('focus'));
+  document.dispatchEvent(new Event('visibilitychange'));
+  await new Promise(r => setTimeout(r, 5200));
+  assert(fixture.requests.filter(item => item.body?.type === 'get_state').length === hiddenReads, 'Hidden settings tab stops focus, visibility and periodic status refreshes');
+  fixture.render({ active: true, dormant: false });
+  await wait(() => status() === '已加载');
+  fixture.dormant = true;
+  await wait(() => { window.dispatchEvent(new Event('focus')); return status() === '已安装，当前会话未启动'; });
+  fixture.dormant = false;
+  await new Promise(r => setTimeout(r, 5200));
+  await wait(() => status() === '已加载');
+  assert(!fixture.requests.some(item => item.body?.type === 'ensure_session'), 'Periodic refresh never activates a dormant session');
   fixture.mount({ plugin: { installed: true, enabled: false, paths: ['C:/mock-automode/extensions/auto-mode.ts'], error: null } });
   await wait(() => ready() && status() === '已安装，未启用');
   assert(testButton(rows()[0]).disabled, 'Disabled plugin has no runtime actions');
@@ -357,6 +392,15 @@ app.whenReady().then(async()=>{
       throw new Error('Missing plugin screenshot did not become ready');
     })()\`);
     await fs.writeFile(${JSON.stringify(join(artifacts, "missing.png"))}, (await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript(\`(async()=>{
+      fixture.mount({dormant:true});
+      for(let i=0;i<100;i++){
+        if(document.querySelector('.automode-header [role="status"]')?.textContent==='已安装，当前会话未启动')return;
+        await new Promise(r=>setTimeout(r,20));
+      }
+      throw new Error('Dormant session screenshot did not become ready');
+    })()\`);
+    await fs.writeFile(${JSON.stringify(join(artifacts, "dormant.png"))}, (await win.webContents.capturePage()).toPNG());
     await win.webContents.executeJavaScript(\`(async()=>{
       fixture.mount({runtime:{extensionRuntime:{loaded:[],errors:[{path:'C:/mock-automode/extensions/auto-mode.ts',error:'模拟插件工厂失败'}]}}});
       for(let i=0;i<100;i++){

@@ -37,7 +37,7 @@ test("the settings dialog registers an auto-mode tab", () => {
   assert.match(navigation, /"automode",/);
   assert.match(panel, /id: "automode", label: t\("common\.autoMode"\), requiresProject: false/);
   assert.match(panel, /if \(section === "automode"\) return <svg/);
-  assert.match(panel, /<AutomodeConfig cwd=\{cwd\} sessionId=\{sessionId\} onReloaded=\{onSessionReloaded\} onDirtyChange=\{setAutomodeDirty\} onSavingChange=\{setAutomodeSaving\} \/>/);
+  assert.match(panel, /<AutomodeConfig cwd=\{cwd\} sessionId=\{sessionId\} onReloaded=\{onSessionReloaded\} onDirtyChange=\{setAutomodeDirty\} onSavingChange=\{setAutomodeSaving\} active=\{section === "automode"\} \/>/);
 });
 
 test("the page reads the effective values, saves to one scope, and can reload the session", () => {

@@ -4,7 +4,7 @@ import test from "node:test";
 import ts from "typescript";
 
 const source = await readFile(new URL("./[id]/route.ts", import.meta.url), "utf8");
-function harness(existing, { path = "/history", readyError } = {}) {
+function harness(existing, { path = "/history", readyError, historyError } = {}) {
   const calls = [];
   const starts = [];
   const wrapper = existing ?? {
@@ -18,6 +18,11 @@ function harness(existing, { path = "/history", readyError } = {}) {
     "@/lib/session-reader": { resolveSessionPath: async () => path },
     "@/lib/rpc-manager": {
       getRpcSession: () => existing,
+      runDormantSessionHistoryCommand: async (id, file, command) => {
+        calls.push(["history", id, file, command]);
+        if (historyError) throw historyError;
+        return command.type === "fork" ? { cancelled: false, newSessionId: "child" } : { cancelled: false };
+      },
       startRpcSession: async (...args) => { calls.push("start"); starts.push(args); return { session: wrapper, realSessionId: wrapper.sessionId }; },
     },
   };
@@ -70,6 +75,35 @@ test("GET distinguishes dormant runtime from an existing background-active runti
   assert.deepEqual(dormant.calls, []);
   const active = harness({ isAlive: () => true, isBackgroundActive: () => true, send: async () => ({ isStreaming: false }) });
   assert.deepEqual(await (await active.get()).json(), { running: true, runtimeActive: true, backgroundActive: true, state: { isStreaming: false } });
+});
+
+for (const command of [{ type: "fork", entryId: "user-entry" }, { type: "navigate_tree", targetId: "user-entry" }]) {
+  test("dormant " + command.type + " edits history without starting a model runtime", async () => {
+    const h = harness();
+    const response = await h.post(command);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).data.cancelled, false);
+    assert.deepEqual(h.calls, [["history", "history", "/history", command]]);
+    assert.equal(h.starts.length, 0);
+  });
+  test("live " + command.type + " keeps runtime busy guards and extension handling", async () => {
+    const calls = [];
+    const h = harness({ isAlive: () => true, send: async body => { calls.push(body); return { cancelled: false }; } });
+    assert.equal((await h.post(command)).status, 200);
+    assert.deepEqual(calls, [command]);
+    assert.deepEqual(h.calls, []);
+  });
+}
+
+test("history failures reach the caller without activating a session", async () => {
+  const h = harness(undefined, { historyError: new Error("Invalid entry ID for forking") });
+  const response = await h.post({ type: "fork", entryId: "missing" });
+  assert.equal(response.status, 500);
+  assert.equal((await response.json()).error, "Invalid entry ID for forking");
+  assert.equal(h.starts.length, 0);
+  const missing = harness(undefined, { path: null });
+  assert.equal((await missing.post({ type: "fork", entryId: "missing" })).status, 404);
+  assert.deepEqual(missing.calls, []);
 });
 
 test("activation reports missing sessions and readiness errors", async () => {

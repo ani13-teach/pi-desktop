@@ -16,10 +16,10 @@ const RULE = `当推进任务遇到以下情况时，必须主动调用 \`grill_
 const schema = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
 const questionSchema = schema({
   question_id: Type.String({ minLength: 1, maxLength: 80 }), question: Type.String({ minLength: 1, maxLength: 1500 }),
-  options: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 2, maxItems: 8, uniqueItems: true, description: '选项正文，不加编号或推荐标记。' }),
+  options: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 2, maxItems: 8, description: '选项正文，不加编号或推荐标记。' }),
   recommendation: Type.String({ minLength: 1, maxLength: 500, description: '与某个选项文字完全一致。' }),
   recommendation_reason: Type.Optional(Type.String({ minLength: 1, maxLength: 1000, description: '推荐理由。' })),
-  prerequisites: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 80 }), { uniqueItems: true })),
+  prerequisites: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 80 }))),
   stage_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
   when: Type.Optional(Type.Array(schema({ question_id: Type.String({ minLength: 1, maxLength: 80 }),
     op: Type.Union([Type.Literal('eq'), Type.Literal('oneOf')]), values: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { minItems: 1 }) }))),
@@ -27,6 +27,40 @@ const questionSchema = schema({
 function strict(value: unknown, allowed: string[]): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('参数必须是对象。');
   for (const key of Object.keys(value)) if (!allowed.includes(key)) throw new Error(`禁止模型传入额外参数：${key}。`);
+}
+type InputSchema = TSchema & { items?: InputSchema; properties?: Record<string, InputSchema>; required?: string[]; description?: string };
+function nullableParameters<T extends TSchema>(value: T): T {
+  const definition = value as InputSchema;
+  const next = { ...definition };
+  if (definition.items) next.items = nullableParameters(definition.items);
+  if (definition.properties) {
+    const required = new Set<string>(definition.required ?? []);
+    next.properties = Object.fromEntries(Object.entries(definition.properties).map(([key, property]) => {
+      const nested = nullableParameters(property);
+      return [key, required.has(key) ? nested : Type.Optional(Type.Union([nested, Type.Null()],
+        property.description ? { description: property.description } : {}))];
+    }));
+  }
+  // prepareArguments removes optional nulls before the canonical input is used.
+  return next as T;
+}
+function prepareInput<T extends TSchema>(value: unknown, parameters: T): Static<T> {
+  const definition = parameters as InputSchema;
+  strict(value, [...Object.keys(definition.properties ?? {}), 'session_id', 'mode']);
+  if (Object.hasOwn(value, 'session_id') || Object.hasOwn(value, 'mode')) {
+    throw new Error('grill_clarify 不再接收 session_id 或 mode。请删除这两个参数后重试，只传需求和问题；插件会使用当前分支的流程。查询状态请用户使用 /grill-status。');
+  }
+  const clean = (input: unknown, definition: InputSchema): unknown => {
+    const items = definition.items;
+    if (Array.isArray(input) && items) return input.map(item => clean(item, items));
+    if (!input || typeof input !== 'object' || Array.isArray(input) || !definition.properties) return input;
+    const required = new Set<string>(definition.required ?? []);
+    const properties = definition.properties;
+    return Object.fromEntries(Object.entries(input).filter(([key, item]) =>
+      item !== null || required.has(key) || !Object.hasOwn(properties, key))
+      .map(([key, item]) => [key, properties[key] ? clean(item, properties[key]) : item]));
+  };
+  return clean(value, definition) as Static<T>;
 }
 function questionInputs(questions: unknown): QuestionInput[] {
   if (questions === undefined) return [];
@@ -137,30 +171,25 @@ async function resume(pi: ExtensionAPI, ctx: ExtensionContext, view: View): Prom
 }
 export default function grillMe(pi: ExtensionAPI): void {
   const parameters = schema({
-    query: Type.Optional(Type.String({ minLength: 1, maxLength: 8000 })),
-    session_id: Type.Optional(Type.String({ minLength: 1 })), reason: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
-    mode: Type.Optional(Type.Literal('status')), questions: Type.Optional(Type.Array(questionSchema, { maxItems: 64 })),
-    question_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })), input_only: Type.Optional(Type.Boolean()),
+    query: Type.Optional(Type.String({ minLength: 1, maxLength: 8000, description: '新建需求时填写；继续当前问答时省略，避免改写需求后启动另一流程。' })),
+    reason: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
+    questions: Type.Optional(Type.Array(questionSchema, { maxItems: 64 })),
+    question_id: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })), input_only: Type.Optional(Type.Boolean({ description: '为 true 时直接填写答案，须同时指定 question_id；默认 false。' })),
     stages: Type.Optional(Type.Array(schema({ stage_id: Type.String({ minLength: 1, maxLength: 80 }), title: Type.String({ minLength: 1, maxLength: 80 }), questions_complete: Type.Optional(Type.Boolean()) }), { maxItems: 32 })),
     requirements_complete: Type.Optional(Type.Boolean()), scope_change: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
   });
   pi.registerTool({ name: 'grill_clarify', label: 'grill_clarify', exposure: 'model-only', defaultActive: true, executionMode: 'sequential',
-    description: '向真实用户确认需求。能查到的事实先自己查，只问影响需求的关键问题；把全部已知问题一次放入 questions，没有问题就不调用。query 写需求概要，继续已有问答时可省略 session_id。题目间的依赖和条件用 prerequisites、when 表达。调用前无需另行征求同意。',
-    parameters,
-    async execute(_id, p: Static<typeof parameters>, signal, _update, ctx) {
-      strict(p, ['query', 'session_id', 'reason', 'mode', 'questions', 'question_id', 'input_only', 'stages', 'requirements_complete', 'scope_change']);
+    description: '向真实用户确认需求。能查到的事实先自己查，只问影响需求的关键问题；把全部已知问题一次放入 questions，没有问题就不调用。当前分支自动关联问答：新建时传 query 和 questions，继续时只传 questions。可选参数不用时省略或填 null。状态由用户通过 /grill-status 查看。题目间的依赖和条件用 prerequisites、when 表达。调用前无需另行征求同意。',
+    parameters: nullableParameters(parameters),
+    prepareArguments: args => prepareInput(args, parameters),
+    async execute(_id, raw: Static<typeof parameters>, signal, _update, ctx) {
+      const p = prepareInput(raw, parameters);
       let view = readView(ctx);
-      if (p.mode !== undefined && p.mode !== 'status') throw new Error('mode 只能是 status。');
-      if (p.session_id !== undefined && view.snapshot?.id !== p.session_id) throw new Error('流程 id 不属于当前会话分支。');
-      if (p.mode === 'status') {
-        if (Object.keys(p).some(k => !['mode', 'session_id'].includes(k))) throw new Error('status 纯读，不能混用变更参数。');
-        return result(view);
-      }
       const query = p.query === undefined ? undefined : text(p.query, 'query');
-      if (p.session_id !== undefined && query !== undefined && view.snapshot?.query !== query) throw new Error('session_id 与 query 不匹配。');
       const questions = questionInputs(p.questions);
       if (view.snapshot?.status === 'paused' && (!query || query === view.snapshot.query)) return result(view, true);
-      if (p.input_only !== undefined && (typeof p.input_only !== 'boolean' || !p.question_id)) throw new Error('input_only 须指定 question_id。');
+      if (p.input_only !== undefined && typeof p.input_only !== 'boolean') throw new Error('input_only 须为布尔值。');
+      if (p.input_only && !p.question_id) throw new Error('input_only 为 true 时须指定 question_id。');
       if (p.question_id !== undefined) text(p.question_id, 'question_id', 80);
       if (p.reason !== undefined) text(p.reason, 'reason', 2000);
       if (p.scope_change !== undefined) text(p.scope_change, 'scope_change', 2000);

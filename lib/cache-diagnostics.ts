@@ -5,6 +5,8 @@ import { createInterface } from "node:readline";
 import { join } from "node:path";
 import type { Api, AssistantMessage, Model, StreamOptions } from "@earendil-works/pi-ai";
 import { getOpenAICodexWebSocketDebugStats } from "@earendil-works/pi-ai/api/openai-codex-responses";
+import { describeFailure, type FailurePhase } from "./cache-diagnostics-error";
+import { CacheSummary } from "./cache-diagnostics-summary";
 
 type Json = Record<string, any>;
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value) ?? "undefined").digest("hex");
@@ -15,6 +17,8 @@ const FILE_COUNT = 11;
 const QUEUE_BYTES = 4 * 1024 * 1024;
 const ROUTE_HEADER = /^(x-(session-id|session-affinity|request-id|correlation-id|route[-\w]*|routing[-\w]*|cache[-\w]*|upstream[-\w]*|backend[-\w]*|served-by)|session[_-]id|conversation[_-]id|request-id|traceparent|cf-ray|anthropic-beta|openai-beta|x-stainless-retry-count|retry-after|age|via|server|cache-control)$/i;
 const SECRET_HEADER = /authorization|cookie|api[-_]?key|token|secret|credential|password/i;
+const CACHE_KEY_PATHS = new Set(["prompt_cache_key", "prompt_cache_retention", "cachedContent", "cacheId", "previous_response_id", "session_id", "sessionId", "cache_key", "config.cachedContent", "config.cacheId"]);
+const STABLE_SECTIONS = new Set(["system", "instructions", "systemInstruction", "tools", "toolConfig", "config.systemInstruction", "config.tools", "config.toolConfig"]);
 
 function redactor(secrets: unknown[]) {
   const values = secrets.filter((v): v is string => typeof v === "string" && v.length >= 4);
@@ -43,28 +47,35 @@ function endpoint(value: string, clean: (v: unknown) => string) {
 }
 
 export function describePayload(value: unknown, clean = redactor([])) {
-  const payload = object(value);
+  // Compare only fields that survive JSON serialization, without changing the SDK object.
+  const payload = object(JSON.parse(JSON.stringify(value) ?? "null"));
   const markers: Json[] = [];
   const keys: Json[] = [];
   const visit = (node: unknown, path: string) => {
     if (!node || typeof node !== "object") return;
     for (const [key, child] of Object.entries(node)) {
       const location = path ? `${path}.${key}` : key;
+      if (child === undefined) continue;
       if (key === "cache_control" || key === "cachePoint") {
         const marker = object(child);
         markers.push({ path: location, type: marker.type ?? null, ttl: marker.ttl ?? null,
           effectiveTtl: marker.ttl ?? (marker.type === "ephemeral" ? "5m" : null), sha256: hash(child) });
-      } else if (/^(prompt_cache_key|prompt_cache_retention|cachedContent|cacheId|previous_response_id|session_id|sessionId|cache_key)$/.test(key)) {
+      } else if (CACHE_KEY_PATHS.has(location) && (typeof child === "string" || typeof child === "number")) {
         keys.push({ path: location, value: clean(child), sha256: hash(child) });
-      } else visit(child, location);
+      } else if (!["input_schema", "parameters", "properties", "$defs", "definitions"].includes(key)) visit(child, location);
     }
   };
   visit(payload, "");
+  keys.sort((a, b) => a.path.localeCompare(b.path));
   const sections: Json = {};
-  for (const key of ["instructions", "system", "tools", "toolConfig", "systemInstruction", "generationConfig", "messages", "input", "contents", "inferenceConfig"]) {
-    if (payload[key] === undefined) continue;
-    const items = Array.isArray(payload[key]) ? payload[key] : [payload[key]];
-    sections[key] = { sha256: hash(payload[key]), bytes: Buffer.byteLength(JSON.stringify(payload[key])),
+  const sectionValues = Object.fromEntries([
+    ...["instructions", "system", "tools", "toolConfig", "systemInstruction", "generationConfig", "messages", "input", "contents", "inferenceConfig"].map(key => [key, payload[key]]),
+    ...["systemInstruction", "tools", "toolConfig", "generationConfig", "thinkingConfig"].map(key => [`config.${key}`, object(payload.config)[key]]),
+  ]);
+  for (const [key, value] of Object.entries(sectionValues)) {
+    if (value === undefined) continue;
+    const items = Array.isArray(value) ? value : [value];
+    sections[key] = { sha256: hash(value), bytes: Buffer.byteLength(JSON.stringify(value)),
       items: items.map((item: unknown, index: number) => {
         const entry = object(item);
         const blocks = entry.content ?? entry.parts;
@@ -72,8 +83,12 @@ export function describePayload(value: unknown, clean = redactor([])) {
           ...(Array.isArray(blocks) ? { blocks: blocks.map((block, blockIndex) => ({ index: blockIndex, type: object(block).type ?? null, sha256: hash(block), bytes: Buffer.byteLength(JSON.stringify(block)) })) } : {}) };
       }) };
   }
-  const excluded = new Set([...Object.keys(sections), "model", "prompt_cache_key", "cachedContent", "previous_response_id"]);
-  const parameters = Object.fromEntries(Object.entries(payload).filter(([key]) => !excluded.has(key)).map(([key, v]) => [key, { sha256: hash(v) }]));
+  const excluded = new Set([...Object.keys(sections), "model", ...CACHE_KEY_PATHS, "config"]);
+  const configParameters = Object.entries(object(payload.config)).filter(([key]) => !sections[`config.${key}`] && !CACHE_KEY_PATHS.has(`config.${key}`));
+  const parameters = Object.fromEntries([
+    ...Object.entries(payload).filter(([key]) => !excluded.has(key)),
+    ...configParameters.map(([key, value]) => [`config.${key}`, value]),
+  ].map(([key, v]) => [key, { sha256: hash(v) }]));
   return { sha256: hash(payload), bytes: Buffer.byteLength(JSON.stringify(payload)), sections, parameters, markers, keys };
 }
 
@@ -167,12 +182,13 @@ export class CacheDiagnostics {
     const comparison = comparePayload(previous?.payload, snapshot);
     this.record("request.payload", { requestId: id, source, ...snapshot, previousRequestId: previous?.id ?? null,
       sincePreviousMs: previous ? now - previous.time : null, comparison });
-    this.baselineBytes -= this.baselines.get(scope)?.bytes ?? 0;
-    this.baselines.delete(scope);
+    const baselineKey = `${scope}:${source}`;
+    this.baselineBytes -= this.baselines.get(baselineKey)?.bytes ?? 0;
+    this.baselines.delete(baselineKey);
     const bytes = Buffer.byteLength(JSON.stringify(snapshot));
-    this.baselines.set(scope, { id, time: now, payload: snapshot, bytes });
+    this.baselines.set(baselineKey, { id, time: now, payload: snapshot, bytes });
     this.baselineBytes += bytes;
-    while (this.baselines.size > 128 || this.baselineBytes > 16 * 1024 * 1024) {
+    while (this.baselines.size > 256 || this.baselineBytes > 16 * 1024 * 1024) {
       const key = this.baselines.keys().next().value!;
       this.baselineBytes -= this.baselines.get(key)!.bytes; this.baselines.delete(key);
     }
@@ -186,17 +202,24 @@ export class CacheDiagnostics {
     const sessionKey = hash(options?.sessionId ?? id);
     const identity = hash([model.provider, model.id, model.api, base]);
     const scope = hash([sessionKey, identity]);
-    const previous = this.baselines.get(scope), previousSession = this.sessions.get(sessionKey);
+    const previousHook = this.baselines.get(`${scope}:provider-hook`), previousWire = this.baselines.get(`${scope}:http-wire`);
+    const previousSession = this.sessions.get(sessionKey);
     const websocketBefore = model.api === "openai-codex-responses" && options?.sessionId ? getOpenAICodexWebSocketDebugStats(options.sessionId) : undefined;
     this.sessions.delete(sessionKey);
     this.sessions.set(sessionKey, { requestId: id, identity, time: started });
     if (this.sessions.size > 512) this.sessions.delete(this.sessions.keys().next().value!);
-    let attempts = 0, rawUsageCount = 0, responseObserved = false;
+    let attempts = 0, rawUsageCount = 0, responseObserved = false, finished = false;
+    let lastHttpStatus: number | undefined, transportFailure: ReturnType<typeof describeFailure> | undefined;
+    let currentPhase: FailurePhase = "request-setup";
+    const failurePhase = () => currentPhase;
+    const requestIdentity = { purpose: options?.sessionId?.startsWith("pi-automode-") ? "automode" : "conversation",
+      provider: clean(model.provider), model: clean(model.id), api: model.api };
     const observations = new Set<string>();
+    let hookComparison: Json | undefined, wireComparison: Json | undefined;
     const usageParts: Json = {};
     this.active.add(id);
     this.record("request.start", { requestId: id, sessionId: options?.sessionId ? clean(options.sessionId) : null,
-      provider: clean(model.provider), model: clean(model.id), api: model.api, endpoint: base,
+      ...requestIdentity, endpoint: base,
       previousSessionRequestId: previousSession?.requestId ?? null, identityChanged: previousSession ? previousSession.identity !== identity : null,
       sincePreviousSessionRequestMs: previousSession ? started - previousSession.time : null,
       cacheRetention: options?.cacheRetention ?? null, environmentRetention: options?.env?.PI_CACHE_RETENTION ?? process.env.PI_CACHE_RETENTION ?? null,
@@ -206,22 +229,24 @@ export class CacheDiagnostics {
     const wrapped = { ...options,
       onPayload: async (payload: unknown, actual: Model<Api>) => {
         const transformed = await options?.onPayload?.(payload, actual);
+        currentPhase = "waiting-response";
         safe(() => {
           const finalPayload = transformed === undefined ? payload : transformed;
-          const comparison = this.observe(id, scope, finalPayload, "provider-hook", clean, previous);
-          if (comparison.changedSections.some((s: string) => ["system", "instructions", "systemInstruction", "tools", "toolConfig"].includes(s))) observations.add("stable-prefix-section-changed");
-          if (comparison.cacheKeysChanged) observations.add("cache-key-changed");
-          if (comparison.breakpointsChanged) observations.add("cache-breakpoints-changed");
+          hookComparison = this.observe(id, scope, finalPayload, "provider-hook", clean, previousHook);
         });
         return transformed;
       },
       onResponse: async (response: { status: number; headers: Record<string, string> }, actual: Model<Api>) => {
-        safe(() => { responseObserved = true; this.record("response.headers", { requestId: id, source: "provider-hook", status: response.status, headers: describeHeaders(response.headers, clean) }); });
+        safe(() => { currentPhase = "reading-response"; responseObserved = true; lastHttpStatus = response.status; this.record("response.headers", { requestId: id, source: "provider-hook", status: response.status, headers: describeHeaders(response.headers, clean) }); });
         await options?.onResponse?.(response, actual);
       },
       onProviderStreamEvent: async (event: unknown, actual: Model<Api>) => {
         safe(() => {
+          currentPhase = "reading-response";
           const e = object(event);
+          if (e.error || e.type === "error" || e.type === "response.failed") {
+            transportFailure = describeFailure(e.error ?? e.response?.error ?? e, { phase: failurePhase(), httpStatus: lastHttpStatus });
+          }
           for (const [path, value] of [["usage", e.usage], ["message.usage", e.message?.usage], ["response.usage", e.response?.usage], ["usageMetadata", e.usageMetadata], ["metadata.usage", e.metadata?.usage]] as const) {
             if (!value) continue;
             const usage = numericTree(value);
@@ -236,6 +261,9 @@ export class CacheDiagnostics {
       const send = options?.fetch ?? globalThis.fetch;
       wrapped.fetch = (async (input, init) => {
         const attempt = ++attempts;
+        currentPhase = "waiting-response";
+        lastHttpStatus = undefined;
+        transportFailure = undefined;
         safe(() => {
           const headers = new Headers(input instanceof Request ? input.headers : undefined);
           new Headers(init?.headers).forEach((v, k) => headers.set(k, v));
@@ -248,21 +276,27 @@ export class CacheDiagnostics {
             routeAnnotations: { affinityHeaders: annotations, sessionIdProvided: !!options?.sessionId,
               affinityHeaderPresent: annotations.length > 0, conflictingSessionHeaders: annotations.filter(a => a.matchesSessionId === false).map(a => a.name) } });
           if (typeof init?.body === "string") {
-            try { this.observe(id, scope, JSON.parse(init.body), "http-wire", clean, previous); }
+            try { wireComparison = this.observe(id, scope, JSON.parse(init.body), "http-wire", clean, previousWire); }
             catch { this.record("request.body-unavailable", { requestId: id, attempt }); }
           }
         });
         try {
           const response = await send(input, init);
-          safe(() => { responseObserved = true; this.record("response.headers", { requestId: id, attempt, source: "http-wire", status: response.status, headers: describeHeaders(response.headers, clean) }); });
+          safe(() => { currentPhase = "reading-response"; responseObserved = true; lastHttpStatus = response.status; this.record("response.headers", { requestId: id, attempt, source: "http-wire", status: response.status, headers: describeHeaders(response.headers, clean) }); });
           return response;
         } catch (error) {
-          safe(() => this.record("request.transport-error", { requestId: id, attempt, aborted: options?.signal?.aborted === true, errorName: clean(error instanceof Error ? error.name : "Error") }));
+          safe(() => {
+            transportFailure = describeFailure(error, { phase: failurePhase(), httpStatus: lastHttpStatus,
+              aborted: options?.signal?.aborted === true, abortReason: options?.signal?.reason });
+            this.record("request.transport-error", { requestId: id, attempt, aborted: options?.signal?.aborted === true, error: transportFailure });
+          });
           throw error;
         }
       }) as typeof fetch;
     }
-    return { options: wrapped, finish: (message?: AssistantMessage) => safe(() => {
+    return { options: wrapped, finish: (message?: AssistantMessage, error?: unknown) => safe(() => {
+      if (finished) return;
+      finished = true;
       this.active.delete(id);
       const websocketAfter = model.api === "openai-codex-responses" && options?.sessionId ? getOpenAICodexWebSocketDebugStats(options.sessionId) : undefined;
       if (websocketAfter) {
@@ -281,8 +315,21 @@ export class CacheDiagnostics {
       if (!attempts) observations.add("http-wire-unobserved");
       if (typeof reportedRead === "number" && reportedRead < 0) observations.add("invalid-cache-read-count");
       if (typeof reportedWrite === "number" && reportedWrite < 0) observations.add("invalid-cache-write-count");
-      this.record("request.end", { requestId: id, observations: [...observations], durationMs: Date.now() - started, attempts, responseObserved, rawUsageCount,
-        wireObserved: attempts > 0, stopReason: message?.stopReason ?? "exception", normalizedUsage: numericTree(message?.usage),
+      const comparison = wireComparison ?? hookComparison;
+      if (comparison?.changedSections.some((section: string) => STABLE_SECTIONS.has(section))) observations.add("stable-prefix-section-changed");
+      if (comparison?.cacheKeysChanged) observations.add("cache-key-changed");
+      if (comparison?.breakpointsChanged) observations.add("cache-breakpoints-changed");
+      const stopReason = message?.stopReason ?? "exception";
+      const failed = error !== undefined || ["error", "aborted", "exception"].includes(stopReason);
+      let failure = failed ? describeFailure(error ?? message?.errorMessage, {
+        phase: failurePhase(), httpStatus: lastHttpStatus, stopReason,
+        aborted: options?.signal?.aborted === true, abortReason: options?.signal?.reason,
+      }) : null;
+      if (failure && failure.category === "unknown" && transportFailure) failure = transportFailure;
+      this.record("request.end", { requestId: id, ...requestIdentity,
+        comparisonSource: wireComparison ? "http-wire" : hookComparison ? "provider-hook" : null,
+        observations: [...observations], durationMs: Date.now() - started, attempts, responseObserved, rawUsageCount,
+        wireObserved: attempts > 0, stopReason, error: failure, normalizedUsage: numericTree(message?.usage),
         cacheRead: { state: typeof reportedRead !== "number" ? "not-reported" : reportedRead < 0 ? "invalid" : reportedRead > 0 ? "hit" : "zero", tokens: reportedRead ?? null },
         cacheWrite: { state: typeof reportedWrite !== "number" ? "not-reported" : reportedWrite < 0 ? "invalid" : reportedWrite > 0 ? "write" : "zero", tokens: reportedWrite ?? null } });
     }) };
@@ -292,11 +339,15 @@ export class CacheDiagnostics {
     const pending = this.tail.then(async () => {
       const temporary = `${filePath}.${randomUUID()}.tmp`;
       const file = await open(temporary, "wx", 0o600);
-      let events = 0, malformedLines = 0, hits = 0, zero = 0, unknown = 0;
+      let events = 0, malformedLines = 0;
+      const summary = new CacheSummary();
       try {
-        await file.write(JSON.stringify({ type: "export.metadata", schemaVersion: 1, exportedAt: new Date().toISOString(),
+        await file.write(JSON.stringify({ type: "export.metadata", schemaVersion: 2, exportedAt: new Date().toISOString(),
           maxBytes: this.maxBytes, runId: this.runId, activeRequestIds: [...this.active],
           rules: { cacheRead: "positive=hit; zero=reported-zero; absent=not-reported",
+            comparison: "same-source baselines; http-wire is authoritative when available",
+            usage: "normalized input + cacheRead + cacheWrite; ratios are fractions from 0 to 1",
+            outcomes: "stop/toolUse/length=success; aborted=cancelled; other endings=error; unmatched starts=unfinished",
             prefixChange: "SHA-256 comparison of serialized payload sections and ordered items",
             retention: "remove oldest complete JSONL records until total bytes <= maxBytes" } }) + "\n");
         for (let i = this.fileCount - 1; i >= 0; i--) {
@@ -308,16 +359,12 @@ export class CacheDiagnostics {
               if (!line) continue;
               let event;
               try { event = JSON.parse(line); } catch { malformedLines++; continue; }
-              if (event.type === "request.end") {
-                if (event.cacheRead?.state === "hit") hits++;
-                else if (event.cacheRead?.state === "zero") zero++;
-                else unknown++;
-              }
+              summary.add(event);
               await file.write(line + "\n"); events++;
             }
           } finally { input.destroy(); }
         }
-        await file.write(JSON.stringify({ type: "export.summary", events, hits, reportedZero: zero, notReported: unknown,
+        await file.write(JSON.stringify({ type: "export.summary", events, ...summary.finish(),
           droppedEvents: this.droppedEvents, writeErrors: this.writeErrors, malformedLines }) + "\n");
         await file.sync(); await file.close(); await rename(temporary, filePath);
         return { events, bytes: (await stat(filePath)).size };
@@ -339,12 +386,12 @@ export class CacheDiagnostics {
           try { events.push(JSON.parse(line)); } catch { malformedLines++; }
         }
       }
-      const ends = events.filter(e => e.type === "request.end");
-      return JSON.stringify({ schemaVersion: 1, exportedAt: new Date().toISOString(), runId: this.runId,
+      const summary = new CacheSummary();
+      for (const event of events) summary.add(event);
+      return JSON.stringify({ schemaVersion: 2, exportedAt: new Date().toISOString(), runId: this.runId,
         retention: { maxBytes: this.maxBytes, files: this.fileCount, rotationTargetBytes: this.fileBytes, oldestEvent: events[0]?.time ?? null, newestEvent: events.at(-1)?.time ?? null },
         recorder: { droppedEvents: this.droppedEvents, writeErrors: this.writeErrors, malformedLines, activeRequestIds: [...this.active] },
-        summary: { completedRequests: ends.length, hits: ends.filter(e => e.cacheRead.state === "hit").length,
-          reportedZero: ends.filter(e => e.cacheRead.state === "zero").length, notReported: ends.filter(e => e.cacheRead.state === "not-reported").length }, events }, null, 2);
+        summary: summary.finish(), events }, null, 2);
     });
     this.tail = pending.catch(() => undefined);
     return pending;

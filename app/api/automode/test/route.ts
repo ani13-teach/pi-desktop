@@ -8,7 +8,6 @@
 import { NextResponse } from "next/server";
 import { existsSync } from "fs";
 import { join } from "path";
-import { completeSimple } from "@earendil-works/pi-ai/compat";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createDesktopModelRuntime } from "@/lib/desktop-model-runtime";
 import { resolveDesktopModelReference } from "@/lib/desktop-provider-config";
@@ -74,7 +73,7 @@ export async function POST(req: Request) {
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const startedAt = Date.now();
     try {
-      const message = await completeSimple(model, {
+      const message = await runtime.completeSimple(model, {
         messages: [{
           role: "user",
           content: "Reply with a single digit: 0 or 1. Nothing else.",

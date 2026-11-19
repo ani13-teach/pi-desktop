@@ -5,6 +5,7 @@ import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/prom
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { validateToolArguments } from '@earendil-works/pi-ai';
 import { ExtensionRunner } from '../../../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/runner.js';
 
 const directory = dirname(fileURLToPath(import.meta.url));
@@ -20,6 +21,7 @@ const flowBundle = join(sandbox, 'flow.mjs');
 await build({ entryPoints: [join(directory, '..', 'src', 'flow.ts')], bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile: flowBundle, logLevel: 'silent' });
 const { planBatch } = await import(pathToFileURL(flowBundle).href);
 const first = (_title, choices) => choices[0];
+const nonNull = definition => definition.anyOf?.find(variant => variant.type !== 'null') ?? definition;
 const question = (id = 'scope', extra = {}) => ({ question_id: id, question: `选择 ${id}`, options: ['全部', '部分'], recommendation: '全部', ...extra });
 
 async function harness() {
@@ -61,7 +63,9 @@ async function harness() {
   h.reload();
   h.call = async (name, params, signal) => {
     assert.ok(h.tools.has(name), `not registered: ${name}`);
-    const result = await h.tools.get(name).execute('test-call', params, signal, undefined, h.ctx);
+    const tool = h.tools.get(name);
+    const args = validateToolArguments(tool, { name, arguments: tool.prepareArguments(params) });
+    const result = await tool.execute('test-call', args, signal, undefined, h.ctx);
     return { ...result, value: JSON.parse(result.content[0].text) };
   };
   h.command = (name, args = '') => h.commands.get(name).handler(args, h.ctx);
@@ -74,7 +78,10 @@ async function harness() {
   h.latest = () => structuredClone([...h.branch].reverse().find(e => e.customType === state.ENTRY)?.data);
   h.begin = async (query = '选择交付范围') => { await h.command('grill-me', query); return h.latest().id; };
   h.clarify = (params = {}, signal) => h.call('grill_clarify', params, signal);
-  h.status = id => h.clarify({ mode: 'status', ...(id ? { session_id: id } : {}) });
+  h.status = async () => {
+    await h.command('grill-status');
+    return { value: JSON.parse(h.notices.at(-1)[0]) };
+  };
   // Seed branch snapshots directly for focused legacy/guard tests, never register legacy tools.
   h.seed = async (questions = [question()], changes = {}) => {
     const view = state.readView(h.ctx);
@@ -120,11 +127,16 @@ test('registers one sequential clarification tool, no permission gates or reques
   assert.deepEqual(h.branch, []);
 });
 
-test('clarification guidance matches the concise wording without changing schema constraints', async () => {
+test('clarification schema omits uniqueItems while retaining supported constraints', async () => {
   const h = await harness();
   const tool = h.tools.get('grill_clarify');
-  assert.equal(tool.description, '向真实用户确认需求。能查到的事实先自己查，只问影响需求的关键问题；把全部已知问题一次放入 questions，没有问题就不调用。query 写需求概要，继续已有问答时可省略 session_id。题目间的依赖和条件用 prerequisites、when 表达。调用前无需另行征求同意。');
-  const questions = tool.parameters.properties.questions;
+  assert.match(tool.description, /当前分支自动关联问答/);
+  assert.match(tool.description, /新建时传 query 和 questions，继续时只传 questions/);
+  assert.match(tool.description, /可选参数不用时省略或填 null/);
+  assert.ok(tool.description.includes('/grill-status'));
+  assert.equal(Object.hasOwn(tool.parameters.properties, 'session_id'), false);
+  assert.equal(Object.hasOwn(tool.parameters.properties, 'mode'), false);
+  const questions = nonNull(tool.parameters.properties.questions);
   const fields = questions.items.properties;
   assert.equal(fields.options.description, '选项正文，不加编号或推荐标记。');
   assert.equal(fields.recommendation.description, '与某个选项文字完全一致。');
@@ -132,14 +144,91 @@ test('clarification guidance matches the concise wording without changing schema
   assert.equal(questions.maxItems, 64);
   assert.equal(fields.options.minItems, 2);
   assert.equal(fields.options.maxItems, 8);
-  assert.equal(fields.options.uniqueItems, true);
+  assert.equal(Object.hasOwn(fields.options, 'uniqueItems'), false);
+  assert.equal(Object.hasOwn(nonNull(fields.prerequisites), 'uniqueItems'), false);
+  assert.doesNotMatch(JSON.stringify(tool.parameters), /"uniqueItems"\s*:/);
   assert.equal(fields.options.items.minLength, 1);
   assert.equal(fields.options.items.maxLength, 500);
   assert.equal(fields.recommendation.minLength, 1);
   assert.equal(fields.recommendation.maxLength, 500);
-  assert.equal(fields.recommendation_reason.minLength, 1);
-  assert.equal(fields.recommendation_reason.maxLength, 1000);
+  assert.equal(nonNull(fields.recommendation_reason).minLength, 1);
+  assert.equal(nonNull(fields.recommendation_reason).maxLength, 1000);
   assert.deepEqual(questions.items.required, ['question_id', 'question', 'options', 'recommendation']);
+});
+
+test('obsolete ids and status calls give recovery instructions without changing either branch', async () => {
+  for (const existing of [false, true]) {
+    const h = await harness();
+    if (existing) {
+      h.selections.push(first);
+      await h.clarify({ query: '已有需求', questions: [question('a')] });
+    }
+    const before = structuredClone(h.branch), dialogs = h.dialogs.length;
+    const tool = h.tools.get('grill_clarify');
+    for (const params of [
+      ...['current', 'new', 'default', randomUUID(), h.latest()?.id].filter(Boolean).map(session_id =>
+        ({ session_id, mode: 'status', query: '新需求', questions: [question('b')] })),
+      { mode: 'status' }, { mode: 'status', questions: [question('b')] },
+      { session_id: null }, { mode: null },
+    ]) {
+      assert.throws(() => tool.prepareArguments(params), /请删除这两个参数.*当前分支.*\/grill-status/);
+      await assert.rejects(tool.execute('legacy', params, undefined, undefined, h.ctx), /请删除这两个参数/);
+      await assert.rejects(h.clarify(params), /请删除这两个参数/);
+      assert.deepEqual(h.branch, before); assert.equal(h.dialogs.length, dialogs);
+    }
+    h.selections.push(first);
+    const recovered = await h.clarify({ ...(existing ? {} : { query: '新需求' }), questions: [question('b')] });
+    assert.equal(recovered.value.status, 'completed');
+    if (existing) {
+      assert.equal(recovered.value.session_id, before.at(-1).data.id);
+      assert.deepEqual(recovered.value.questions.map(q => q.answer), ['全部', '全部']);
+    }
+  }
+});
+
+test('status command reads an empty, paused or completed branch without creating questions', async () => {
+  const h = await harness();
+  assert.deepEqual((await h.status()).value, { status: 'none' }); assert.deepEqual(h.branch, []);
+  h.selections.push(undefined); await h.clarify({ questions: [question()] });
+  for (const status of ['paused', 'completed']) {
+    const before = structuredClone(h.branch), dialogs = h.dialogs.length;
+    assert.equal((await h.status()).value.status, status);
+    assert.deepEqual(h.branch, before); assert.equal(h.dialogs.length, dialogs);
+    if (status === 'paused') { h.selections.push(first); await h.command('grill-resume'); }
+  }
+});
+
+test('optional nulls at every input level act as omitted fields without mutating the call', async () => {
+  const h = await harness(); h.selections.push(first, first);
+  const params = { query: '需求', reason: null, question_id: null, input_only: false, scope_change: null,
+    requirements_complete: null,
+    stages: [{ stage_id: 'scope', title: '范围', questions_complete: null }],
+    questions: [question('a', { stage_id: 'scope', recommendation_reason: null, prerequisites: null, when: null })] };
+  const before = structuredClone(params);
+  const done = await h.clarify(params);
+  assert.deepEqual(params, before); assert.equal(done.value.status, 'completed');
+  const continued = await h.clarify({ query: null, reason: null, stages: null, input_only: null,
+    question_id: null, scope_change: null, requirements_complete: null,
+    questions: [question('b', { stage_id: 'scope', recommendation_reason: null, prerequisites: null, when: null })] });
+  assert.equal(continued.value.session_id, done.value.session_id);
+  assert.deepEqual(continued.value.questions.map(q => q.answer), ['全部', '全部']);
+  assert.equal((await h.clarify({ questions: null })).value.status, 'completed');
+  const simple = await harness(); simple.selections.push(first);
+  assert.equal((await simple.clarify({ input_only: false, questions: [question('a', { stage_id: null })] })).value.status, 'completed');
+});
+
+test('nullable input schemas retain required fields and reject null question, stage and condition data', async () => {
+  for (const params of [
+    { questions: [null] }, { questions: [question('a', { question_id: null })] },
+    { questions: [question('a', { question: null })] }, { questions: [question('a', { options: null })] },
+    { questions: [question('a', { recommendation: null })] },
+    { stages: [null] }, { stages: [{ stage_id: null, title: '范围' }] },
+    { questions: [question('a'), question('b', { when: [{ question_id: null, op: 'eq', values: ['全部'] }] })] },
+    { input_only: true, questions: [question()] },
+  ]) {
+    const h = await harness();
+    await assert.rejects(h.clarify(params)); assert.deepEqual(h.branch, []); assert.deepEqual(h.dialogs, []);
+  }
 });
 
 test('manual start passes the actual requirement to the model without hidden state injection', async () => {
@@ -236,7 +325,7 @@ test('pause ends only the current questioning turn; later writes and discussions
   const result = await h.clarify({ questions: [question('a'), question('b')] });
   assert.equal(result.value.status, 'paused'); assert.equal(result.terminate, true);
   const before = structuredClone(h.branch);
-  for (const params of [{}, { session_id: result.value.session_id }, { query: result.value.query },
+  for (const params of [{}, { query: result.value.query },
     { questions: [question('c')], scope_change: '补充需求' }]) {
     const repeated = await h.clarify(params);
     assert.equal(repeated.value.status, 'paused'); assert.equal(repeated.terminate, true);
@@ -331,11 +420,28 @@ test('model-supplied answers, approvals and invalid batch graphs are rejected at
   }
 });
 
+test('duplicate options and prerequisites are rejected locally before changing task state', async () => {
+  for (const [questions, error] of [
+    [[question('a', { options: ['全部', '全部'] })], /选项不能重复/],
+    [[question('a', { options: ['全部', ' 全部 '] })], /选项不能重复/],
+    [[question('a'), question('b', { prerequisites: ['a', 'a'] })], /前置问题不能重复/],
+    [[question('a'), question('b', { prerequisites: ['a', ' a '] })], /前置问题不能重复/],
+  ]) {
+    const h = await harness();
+    await h.begin();
+    const before = structuredClone(h.branch);
+    await assert.rejects(h.clarify({ query: '新需求', questions }), error);
+    assert.deepEqual(h.branch, before);
+    assert.deepEqual(h.dialogs, []);
+  }
+});
+
 test('batch validation precedes replacing an existing branch task', async () => {
   const h = await harness(); await h.begin(); const before = structuredClone(h.branch);
   await assert.rejects(h.clarify({ query: '新需求', questions: [question('a', { recommendation: 'invalid' })] }));
   assert.deepEqual(h.branch, before);
-  await assert.rejects(h.clarify({ session_id: h.latest().id, query: '另一需求' }), /不匹配/);
+  await assert.rejects(h.clarify({ session_id: h.latest().id, query: '另一需求' }), /请删除这两个参数/);
+  assert.deepEqual(h.branch, before);
 });
 
 test('return-to-previous invalidates dependent answers and retains unrelated answers', async () => {
@@ -412,7 +518,8 @@ test('no UI cannot produce a human answer, and status is read-only', async () =>
   await assert.rejects(h.clarify({ questions: [question()] }), /没有人工对话框/);
   assert.equal(h.latest().questions[0].answer, undefined);
   const before = structuredClone(h.branch); await h.status(); assert.deepEqual(h.branch, before);
-  await assert.rejects(h.clarify({ mode: 'status', questions: [] }), /纯读/);
+  await assert.rejects(h.clarify({ mode: 'status', questions: [] }), /查询状态请用户使用/);
+  assert.deepEqual(h.branch, before);
 });
 
 test('legacy mirror directory and outside files are never touched', async () => {

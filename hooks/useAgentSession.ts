@@ -1738,15 +1738,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         entryId,
       });
       const { cancelled, newSessionId } = result ?? {};
-      if (!cancelled && newSessionId) {
+      if (!cancelled && newSessionId && sessionHookMountedRef.current && sessionIdRef.current === sid) {
         onSessionForked?.(newSessionId);
       }
     } catch (e) {
       console.error("Fork failed:", e);
+      if (sessionHookMountedRef.current && sessionIdRef.current === sid) {
+        addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
+      }
     } finally {
       setForkingEntryId(null);
     }
-  }, [onSessionForked]);
+  }, [addNotice, onSessionForked]);
 
   const handleNavigate = useCallback(async (entryId: string): Promise<boolean> => {
     if (bashRunningRef.current) return false;
@@ -1757,14 +1760,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         type: "navigate_tree",
         targetId: entryId,
       });
-      if (result?.cancelled || sessionIdRef.current !== sid) return false;
+      if (result?.cancelled || !sessionHookMountedRef.current || sessionIdRef.current !== sid) return false;
       await loadSession(sid);
       return sessionIdRef.current === sid;
     } catch (e) {
       console.error("Failed to navigate:", e);
+      if (sessionHookMountedRef.current && sessionIdRef.current === sid) {
+        addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
+      }
       return false;
     }
-  }, [loadSession]);
+  }, [addNotice, loadSession]);
 
   const handleLeafChange = useCallback(async (leafId: string | null) => {
     if (bashRunningRef.current) return;

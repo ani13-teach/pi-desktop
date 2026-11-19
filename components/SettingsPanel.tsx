@@ -222,7 +222,7 @@ export function SettingsPanel({ cwd, sessionId, initialSection, onClose, onSessi
             if (sections.some(item => item.id === target && (!item.requiresProject || cwd))) activateSection(target as SettingsSection);
           }} />)}
           {sectionHost("mcp", <McpConfig cwd={cwd} sessionId={sessionId} onReloaded={onSessionReloaded} active={section === "mcp"} />)}
-          {sectionHost("automode", <AutomodeConfig cwd={cwd} sessionId={sessionId} onReloaded={onSessionReloaded} onDirtyChange={setAutomodeDirty} onSavingChange={setAutomodeSaving} />)}
+          {sectionHost("automode", <AutomodeConfig cwd={cwd} sessionId={sessionId} onReloaded={onSessionReloaded} onDirtyChange={setAutomodeDirty} onSavingChange={setAutomodeSaving} active={section === "automode"} />)}
           {sectionHost("backup", <BackupSettings />)}
         </main>
       </div>

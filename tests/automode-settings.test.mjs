@@ -63,6 +63,16 @@ test("settings validation preserves known compatibility aliases and rejects inva
   }
 });
 
+test("dormant sessions stay distinct from plugin errors", () => {
+  const plugin = { installed: true, enabled: true, paths: ["C:/test/extensions/auto-mode.ts"], error: null };
+  const dormant = { runtimeActive: false };
+  assert.deepEqual(automodePluginStatus(plugin, dormant, null, "session"), { kind: "dormant" });
+  assert.deepEqual(automodePluginStatus({ ...plugin, installed: false }, dormant, null, "session"), { kind: "missing" });
+  assert.deepEqual(automodePluginStatus({ ...plugin, enabled: false }, dormant, null, "session"), { kind: "disabled" });
+  assert.deepEqual(automodePluginStatus({ ...plugin, error: "resolve failed" }, dormant, null, "session"), { kind: "error", error: "resolve failed" });
+  assert.deepEqual(automodePluginStatus(plugin, null, "connection failed", "session"), { kind: "error", error: "connection failed" });
+});
+
 test("plugin state distinguishes missing, installed, disabled, loaded and failed", () => {
   const plugin = { installed: true, enabled: true, paths: ["C:/test/extensions/auto-mode.ts"], error: null };
   assert.deepEqual(automodePluginStatus(null, null, null, null), { kind: "loading" });

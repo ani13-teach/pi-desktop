@@ -57,10 +57,10 @@ async function fixture(t, responses, select, options = {}) {
   assert.ok(session instanceof AgentSession);
   assert.ok(session.extensionRunner instanceof ExtensionRunner);
   assert.ok(session.getActiveToolNames().includes('grill_clarify'));
-  const errors = [], events = [], dialogs = [], requests = [];
+  const errors = [], events = [], dialogs = [], requests = [], notices = [];
   session.subscribe(event => events.push(structuredClone(event)));
   await session.bindExtensions({ mode: 'rpc', onError: error => errors.push(error), uiContext: {
-    setStatus() {}, notify() {},
+    setStatus() {}, notify: message => notices.push(message),
     select: async (title, options, optionsMetadata) => {
       const grill = optionsMetadata?.grill;
       assert.ok(grill, 'The real plugin must provide the human dialog metadata');
@@ -86,6 +86,21 @@ async function fixture(t, responses, select, options = {}) {
       fetch() { networkCalls++; throw new Error('NETWORK_FORBIDDEN'); },
     }).result();
     assert.ok(request.payload, captured.errorMessage);
+    const wireTool = request.payload.tools.find(tool => (tool.name ?? tool.function?.name) === 'grill_clarify');
+    assert.ok(wireTool);
+    const wireSchema = wireTool.input_schema ?? wireTool.parameters ?? wireTool.function?.parameters;
+    assert.equal(Object.hasOwn(wireSchema.properties, 'session_id'), false);
+    assert.equal(Object.hasOwn(wireSchema.properties, 'mode'), false);
+    const checkOptionalNulls = definition => {
+      if (definition.properties) for (const [key, property] of Object.entries(definition.properties)) {
+        if (!(definition.required ?? []).includes(key)) assert.ok(property.anyOf?.some(variant => variant.type === 'null'), key);
+        checkOptionalNulls(property);
+      }
+      if (definition.items) checkOptionalNulls(definition.items);
+      for (const variant of definition.anyOf ?? []) checkOptionalNulls(variant);
+    };
+    checkOptionalNulls(wireSchema);
+    assert.doesNotMatch(JSON.stringify(request.payload.tools), /"uniqueItems"\s*:/);
     assert.equal(captured.stopReason, 'error');
     assert.match(captured.errorMessage, /OFFLINE_PAYLOAD_CAPTURED/);
     const content = responses[index](request);
@@ -100,7 +115,7 @@ async function fixture(t, responses, select, options = {}) {
     stream.end();
     return stream;
   };
-  return { session, manager, requests, dialogs, events, errors, cwd,
+  return { session, manager, requests, dialogs, events, errors, notices, cwd,
     assertOffline: () => assert.equal(networkCalls, 0) };
 }
 
@@ -126,6 +141,40 @@ const assertNoNotices = manager => assert.equal(manager.getEntries().some(e => e
 const reasoning = { type: 'reasoning', id: 'rs_offline_fixture', summary: [{ type: 'summary_text', text: 'offline reasoning' }], encrypted_content: 'offline-encrypted-signature' };
 
 for (const api of ['anthropic-messages', 'openai-responses']) {
+  test(api + ': obsolete arguments fail before state changes and a corrected nullable call recovers', { timeout: 30000 }, async t => {
+    const h = await fixture(t, [
+      () => [call('obsolete_id', { session_id: 'new', mode: 'status', query: '需求', questions: [question('a')] })],
+      request => {
+        assert.equal(request.snapshot, undefined);
+        const error = request.messages.find(m => m.role === 'toolResult' && m.toolCallId === 'obsolete_id');
+        assert.equal(error.isError, true); assert.match(error.content[0].text, /请删除这两个参数/);
+        return [call('obsolete_status', { mode: 'status', questions: [question('a')] })];
+      },
+      request => {
+        assert.equal(request.snapshot, undefined);
+        const error = request.messages.find(m => m.role === 'toolResult' && m.toolCallId === 'obsolete_status');
+        assert.equal(error.isError, true); assert.match(error.content[0].text, /\/grill-status/);
+        return [call('corrected_call', { query: '需求', reason: null, input_only: false, question_id: null,
+          stages: null, requirements_complete: null, scope_change: null,
+          questions: [question('a', { recommendation_reason: null, prerequisites: null, stage_id: null, when: null })] })];
+      },
+      request => {
+        assert.equal(request.snapshot.status, 'completed');
+        assertPair(request.messages, 'corrected_call');
+        return [{ type: 'text', text: '继续处理需求。' }];
+      },
+    ], choose, { api });
+    await h.session.prompt('确认需求。');
+    assert.equal(h.requests.length, 4); assert.equal(h.dialogs.length, 1);
+    assert.equal(latest(h.manager).questions[0].answer, '全部');
+    const records = await persisted(h.manager);
+    const saved = SessionManager.open(h.manager.getSessionFile());
+    assert.equal(latest(saved).id, latest(h.manager).id);
+    assert.equal(latest(saved).questions[0].answer, '全部');
+    assert.ok(records.some(e => e.customType === 'grill-me/state'));
+    assert.deepEqual(h.errors, []); h.assertOffline();
+  });
+
   test(api + ': real SDK consecutive tool rounds preserve the complete history prefix without added user or state messages', { timeout: 30000 }, async t => {
     const h = await fixture(t, [
       () => [...(api === 'openai-responses' ? [{ type: 'thinking', thinking: 'offline reasoning', thinkingSignature: JSON.stringify(reasoning) }] : []),
@@ -186,12 +235,16 @@ test('real SDK pause, reload, fork and tree navigation restore branch-local answ
   assert.equal(latest(h.manager).questions[0].answer, '全部'); assert.equal(latest(h.manager).questions[1].answer, undefined);
   const file = h.manager.getSessionFile();
   const reloaded = await fixture(t, [
-    () => [call('paused_status', { mode: 'status' })], () => [{ type: 'text', text: '暂停时正常讨论。' }],
+    () => [{ type: 'text', text: '暂停时正常讨论。' }],
     () => [{ type: 'text', text: '空分支讨论。' }],
   ], choose, { cwd: h.cwd, manager: SessionManager.open(file) });
+  const count = reloaded.manager.getEntries().filter(e => e.customType === 'grill-me/state').length;
+  await reloaded.session.prompt('/grill-status');
+  assert.equal(reloaded.requests.length, 0); assert.equal(JSON.parse(reloaded.notices.at(-1)).status, 'paused');
+  assert.equal(reloaded.manager.getEntries().filter(e => e.customType === 'grill-me/state').length, count);
   await reloaded.session.prompt('讨论其他问题。');
-  assert.equal(reloaded.requests.length, 2); assert.equal(latest(reloaded.manager).status, 'paused');
-  noStateMessages(reloaded.requests[1].messages); assertPair(reloaded.requests[1].messages, 'pause_call');
+  assert.equal(reloaded.requests.length, 1); assert.equal(latest(reloaded.manager).status, 'paused');
+  noStateMessages(reloaded.requests[0].messages); assertPair(reloaded.requests[0].messages, 'pause_call');
   const forkManager = SessionManager.forkFrom(reloaded.manager.getSessionFile(), h.cwd, join(h.cwd, 'forks'));
   const fork = await fixture(t, [() => [{ type: 'text', text: 'fork讨论。' }]], choose, { cwd: h.cwd, manager: forkManager });
   assert.notEqual(fork.manager.getSessionId(), h.manager.getSessionId());
@@ -209,7 +262,7 @@ for (const api of ['anthropic-messages', 'openai-responses']) {
       let pausing = true, h;
       h = await fixture(t, [
         () => [call('initial_pause', { query: '核验购物车价格', questions: [question('a'), question('b')] })],
-        request => [call('paused_reentry', { session_id: request.snapshot.id,
+        () => [call('paused_reentry', {
           scope_change: '以购物车优惠价为准', questions: [question('b', { question: '补充后的问题' })] })],
         () => [{ type: 'text', text: '恢复原问题后继续。' }],
       ], async grill => {

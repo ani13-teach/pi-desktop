@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { sendAgentCommand } from "@/lib/agent-client";
+import { AgentCommandError, sendAgentCommand } from "@/lib/agent-client";
 import { formatModelSpecLabel } from "@/lib/model-label";
 import {
   buildPatch,
@@ -54,9 +54,10 @@ interface Props {
   onReloaded: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
+  active?: boolean;
 }
 
-export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSavingChange }: Props) {
+export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSavingChange, active = true }: Props) {
   const { t } = useI18n();
   const [state, setState] = useState<AutomodeResponse | null>(null);
   const [plugin, setPlugin] = useState<AutomodePlugin | null>(null);
@@ -81,6 +82,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
   const generation = useRef(0);
   const contextRef = useRef(cwd);
   contextRef.current = cwd;
+  const runtimeRequest = useRef(0);
   const runtimeContext = useRef({ cwd, sessionId, generation: 0 });
   if (runtimeContext.current.cwd !== cwd || runtimeContext.current.sessionId !== sessionId) {
     runtimeContext.current = { cwd, sessionId, generation: runtimeContext.current.generation + 1 };
@@ -123,21 +125,47 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
   const readRuntime = useCallback(async (signal?: AbortSignal) => {
     if (!sessionId) return;
     const requestGeneration = runtimeContext.current.generation;
-    const current = () => !signal?.aborted && requestGeneration === runtimeContext.current.generation;
+    const requestId = ++runtimeRequest.current;
+    const current = () => !signal?.aborted && requestGeneration === runtimeContext.current.generation && requestId === runtimeRequest.current;
     try {
       const next = await sendAgentCommand<AutomodeRuntime>(sessionId, { type: "get_state" }, { signal });
       if (current()) { setRuntime(next); setRuntimeError(null); }
     } catch (error) {
-      if (current()) { setRuntime(null); setRuntimeError(error instanceof Error ? error.message : String(error)); }
+      if (!current()) return;
+      if (error instanceof AgentCommandError && error.code === "session_dormant") {
+        setRuntime({ runtimeActive: false }); setRuntimeError(null);
+      } else {
+        setRuntime(null); setRuntimeError(error instanceof Error ? error.message : String(error));
+      }
     }
   }, [sessionId, cwd]);
 
   useEffect(() => {
-    const controller = new AbortController();
     setRuntime(null); setRuntimeError(null); setReloading(false);
-    void readRuntime(controller.signal);
-    return () => controller.abort();
+    return () => { runtimeContext.current.generation++; runtimeRequest.current++; };
   }, [readRuntime, cwd]);
+
+  useEffect(() => {
+    if (!active || !sessionId || reloading) return;
+    const controller = new AbortController();
+    let pending = false;
+    const refresh = async () => {
+      if (pending || controller.signal.aborted || document.visibilityState === "hidden") return;
+      pending = true;
+      try { await readRuntime(controller.signal); } finally { pending = false; }
+    };
+    void refresh();
+    // Read-only status queries neither activate history nor extend its idle timeout.
+    const timer = setInterval(() => void refresh(), 5000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [active, sessionId, reloading, readRuntime]);
 
   useEffect(() => {
     let cancelled = false;
@@ -321,6 +349,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
     : pluginStatus.kind === "missing" ? t("automode.pluginAbsent")
     : pluginStatus.kind === "disabled" ? t("automode.pluginDisabled")
     : pluginStatus.kind === "loaded" ? t("automode.pluginLoaded")
+    : pluginStatus.kind === "dormant" ? t("automode.pluginDormant")
     : pluginStatus.kind === "pending" ? t("automode.pluginInstalled")
     : t("i18n.loading");
   const placeholder = (value: string | number | null) => value === null || value === "" ? t("automode.inherited") : String(value);

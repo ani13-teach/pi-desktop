@@ -154,6 +154,33 @@ function fixture(t, extraOptions = {}) {
   return f;
 }
 
+for (const [action, command] of [["handleFork", "fork"], ["handleNavigate", "navigate_tree"]]) {
+  test(action + " exposes command failures in the existing notice shelf", async t => {
+    const f = fixture(t);
+    await f.seed();
+    const pending = f.hook[action]("tail");
+    assert.equal(JSON.parse(f.requests.at(-1).init.body).type, command);
+    f.requests.at(-1).respondWith(Response.json({ error: "History file is read-only" }, { status: 500 }));
+    await pending;
+    f.render();
+    assert.ok(f.hook.notices.some(notice => notice.type === "error" && notice.message === "History file is read-only"));
+    assert.equal(f.hook.forkingEntryId, null);
+    assert.deepEqual(f.hook.entryIds, ["tail"]);
+  });
+  test(action + " ignores a result after the selected session changes", async t => {
+    const forked = [];
+    const f = fixture(t, { onSessionForked: id => forked.push(id) });
+    await f.seed();
+    const pending = f.hook[action]("tail");
+    const request = f.requests.at(-1);
+    f.hook.sessionIdRef.current = "session-b";
+    request.respond({ success: true, data: { cancelled: false, newSessionId: "child-a" } });
+    await pending;
+    assert.deepEqual(forked, []);
+    assert.equal(f.requests.at(-1), request);
+  });
+}
+
 test("valid prepend changes messages and IDs without invoking obsolete scroll callbacks", async t => {
   const calls = [];
   const f = fixture(t, { onBeforeHistoryPrepend: () => calls.push("old") });

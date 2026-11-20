@@ -52,7 +52,7 @@ export function getTokenEstimateText(block: AssistantContentBlock): string | nul
 }
 
 export function averageTokenRate(summary: GenerationSummary | undefined): number | null {
-  if (!summary || !Number.isFinite(summary.durationMs) || summary.durationMs < 2000
+  if (!summary || !Number.isFinite(summary.durationMs) || summary.durationMs < 1200
     || !Number.isFinite(summary.outputTokens) || summary.outputTokens <= 0) return null;
   return summary.outputTokens * 1000 / summary.durationMs;
 }

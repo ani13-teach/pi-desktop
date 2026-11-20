@@ -15,6 +15,14 @@ export interface ChatDraft {
 
 const drafts = new Map<string, ChatDraft>();
 
+export function captureDrafts(): [string, ChatDraft][] {
+  return Array.from(drafts);
+}
+
+export function restoreDrafts(snapshot: [string, ChatDraft][]): void {
+  for (const [key, draft] of snapshot) setDraft(key, draft);
+}
+
 function cloneDraft(draft: ChatDraft): ChatDraft {
   return {
     value: draft.value,

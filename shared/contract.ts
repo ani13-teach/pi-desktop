@@ -49,6 +49,7 @@ export interface BackendMethods {
       method: string;
       headers?: Record<string, string>;
       bodyBase64?: string;
+      bodyBytes?: Uint8Array;
       streamId?: string;
     };
     result: {
@@ -166,6 +167,7 @@ export interface DesktopBridge extends BackupBridge {
   openLocalFile: (options: { filePath: string; sourceSessionId?: string | null }) => Promise<void>;
   exportCacheLog: () => Promise<{ cancelled: boolean; filePath?: string; events?: number; bytes?: number }>;
   /** Startup recovery must complete before renderer preferences and resources load. */
+  resumeTray?: () => Promise<{ drafts: [string, import("../lib/draft-store").ChatDraft][] } | null>;
   backupBoot: () => Promise<void>;
   invoke: <M extends BackendMethod>(method: M, params: ParamsOf<M>) => Promise<ResultOf<M>>;
   /** Start the backend again after it stopped or crashed. */
@@ -180,6 +182,7 @@ export const DESKTOP_CHANNEL = {
   pickDirectory: "pi-desktop:pick-directory",
   openLocalFile: "pi-desktop:open-local-file",
   exportCacheLog: "pi-desktop:export-cache-log",
+  resumeTray: "pi-desktop:resume-tray",
   backupBoot: "pi-desktop:backup-boot",
   backupCreate: "pi-desktop:backup-create",
   backupListCheckpoints: "pi-desktop:backup-list-checkpoints",

@@ -31,6 +31,7 @@ const bridge: DesktopBridge = {
   },
 
   exportCacheLog: () => ipcRenderer.invoke(DESKTOP_CHANNEL.exportCacheLog),
+  resumeTray: () => ipcRenderer.invoke(DESKTOP_CHANNEL.resumeTray),
   backupBoot: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupBoot),
   backupCreate: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupCreate, options),
   backupListCheckpoints: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupListCheckpoints),

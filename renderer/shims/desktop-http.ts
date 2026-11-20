@@ -288,7 +288,8 @@ export async function bridgeRequest(
       url: requested,
       method,
       headers: rawHeaders,
-      bodyBase64: bytes ? encodeBase64(bytes) : undefined,
+      ...(bytes && init.body instanceof FormData && url.pathname.startsWith("/api/agent/")
+        ? { bodyBytes: bytes } : { bodyBase64: bytes ? encodeBase64(bytes) : undefined }),
       streamId,
     }), init.signal);
     init.signal?.throwIfAborted();

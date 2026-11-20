@@ -534,6 +534,18 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, sessi
     };
   }, [activeLeafId, directoryKey, isMobile, messages.length, session?.id, sessionIdRef]);
 
+  const trayAnchor = useRef<{ id: string; offset: number } | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const entry = params.get("entry");
+    if (!entry || loading || !activeLeafId || params.get("session") !== session?.id) return;
+    trayAnchor.current = { id: entry, offset: Number(params.get("offset")) || 0 };
+    params.delete("entry");
+    params.delete("offset");
+    window.history.replaceState(window.history.state, "", window.location.pathname + "?" + params);
+    setPendingQuestionJump({ entryId: entry, key: directoryKey });
+  }, [activeLeafId, directoryKey, loading, session?.id]);
+
   const questions = questionDirectory?.key === directoryKey ? questionDirectory.questions : [];
 
   const handleJumpToQuestion = useCallback((entryId: string) => {
@@ -602,7 +614,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, sessi
       child instanceof HTMLElement && child.dataset.entryId === entryId
     ));
     if (!(element instanceof HTMLElement)) return;
-    scrollToMessage(element);
+    scrollToMessage(element, trayAnchor.current?.id === entryId ? trayAnchor.current.offset : undefined);
+    trayAnchor.current = null;
     setPendingQuestionJump(null);
     setQuestionJumpReady(false);
   }, [entryIds, messages.length, pendingQuestionJump, questionJumpReady, scrollToMessage, visibleCount]);
@@ -819,6 +832,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, sessi
         )}
         {!isEmptyNew && <>
         <div
+          data-tray-busy={sessionBusy || loading || quoteInputOpen || Boolean(extensionDialog || extensionCustomUi) || queuedMessages.steering.length > 0 || queuedMessages.followUp.length > 0}
+          data-chat-viewport
           ref={scrollContainerRef}
           className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-4 [scrollbar-width:none]"
           style={{ overflowAnchor: "none" }}

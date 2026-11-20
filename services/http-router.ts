@@ -114,6 +114,7 @@ export type RouterRequest = {
   headers?: Record<string, string>;
   /** Base64 for binary payloads; omit for empty bodies. */
   bodyBase64?: string;
+  bodyBytes?: Uint8Array;
   /** Aborted when the caller stops reading a streaming response. */
   signal?: AbortSignal;
 };
@@ -146,8 +147,8 @@ function buildRequest(input: RouterRequest): NextRequest {
   // Requests come from the app window, which is same-origin by construction.
   if (!headers.has("host")) headers.set("host", url.host);
 
-  const hasBody = input.method !== "GET" && input.method !== "HEAD" && input.bodyBase64;
-  const body = hasBody ? base64ToBytes(input.bodyBase64!) : undefined;
+  const body = input.method === "GET" || input.method === "HEAD" ? undefined
+    : input.bodyBytes ?? (input.bodyBase64 ? base64ToBytes(input.bodyBase64) : undefined);
 
   const init = { method: input.method, headers, body, signal: input.signal };
   // The helpers are attached right after construction, so the cast below is

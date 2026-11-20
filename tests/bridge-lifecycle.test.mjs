@@ -27,6 +27,21 @@ async function renderer(invoke) {
 
 const buffered = { status: 200, statusText: "", headers: [], bodyBase64: btoa("answer"), streamed: false };
 
+test("image commands cross the desktop bridge as bytes and preserve file content", async () => {
+  const form = new FormData();
+  form.append("command", JSON.stringify({ type: "prompt", message: "图" }));
+  form.append("image", new Blob([new Uint8Array([0, 128, 255])], { type: "image/png" }), "image");
+  const { bridgeRequest } = await renderer(async (_method, params) => {
+    assert.equal(params.bodyBase64, undefined);
+    const request = new Request("http://localhost", { method: "POST", headers: params.headers, body: params.bodyBytes });
+    const received = await request.formData();
+    assert.equal(JSON.parse(received.get("command")).message, "图");
+    assert.deepEqual([...new Uint8Array(await received.get("image").arrayBuffer())], [0, 128, 255]);
+    return buffered;
+  });
+  assert.equal(await (await bridgeRequest("/api/agent/session", { method: "POST", body: form })).text(), "answer");
+});
+
 test("abort rejects a pending request immediately and cancels its backend id", async () => {
   const pending = deferred();
   const calls = [];

@@ -12,7 +12,22 @@ export async function POST(
   let promptAccepted = false;
 
   try {
-    const body = await req.json() as { type: string; [key: string]: unknown };
+    let body: { type: string; [key: string]: unknown };
+    if (req.headers.get("content-type")?.startsWith("multipart/form-data")) {
+      const { parseFormDataWithinLimit } = await import("@/lib/bounded-form-data");
+      const { MAX_ATTACHED_IMAGES, MAX_ATTACHED_IMAGE_BYTES } = await import("@/lib/image-attachments");
+      const form = await parseFormDataWithinLimit(req, 100 * 1024 * 1024);
+      body = JSON.parse(String(form.get("command")));
+      commandType = body.type;
+      const files = form.getAll("image");
+      if (files.length > MAX_ATTACHED_IMAGES) throw new Error("Too many images");
+      const images = [];
+      for (const file of files) {
+        if (typeof file === "string" || !file.type.startsWith("image/") || file.size > MAX_ATTACHED_IMAGE_BYTES) throw new Error("Invalid image attachment");
+        images.push({ type: "image", mimeType: file.type, data: Buffer.from(await file.arrayBuffer()).toString("base64") });
+      }
+      body.images = images;
+    } else body = await req.json();
     commandType = typeof body.type === "string" ? body.type : undefined;
     const requestedToolNames = body.toolNames;
     if (

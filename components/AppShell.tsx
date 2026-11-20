@@ -37,7 +37,7 @@ import {
 } from "@/lib/browser-notifications";
 import { setupPushSubscription } from "@/lib/push-client";
 import { getInitialNavigation } from "@/lib/initial-navigation";
-import { rekeyDraft } from "@/lib/draft-store";
+import { captureDrafts, rekeyDraft } from "@/lib/draft-store";
 import {
   clearLastOpen,
   getLastOpenSession,
@@ -519,6 +519,37 @@ export function AppShell() {
   // Guards the async workspace restore so a slow response from an earlier
   // switch cannot resurrect a session into a project the user already left.
   const workspaceRestoreTokenRef = useRef(0);
+
+  useEffect(() => {
+    const host = window as Window & { captureTrayState?: () => unknown };
+    host.captureTrayState = () => {
+      const viewport = document.querySelector<HTMLElement>("[data-chat-viewport]");
+      if (settingsSection || fileTabs.length || terminalTabs.length || runningSessionIds.size
+        || projectTrustDialogOpen || pendingQuotePrompt || document.querySelector('[role="dialog"], [data-tray-busy="true"]')) return null;
+      const drafts = captureDrafts();
+      const query = new URLSearchParams();
+      if (selectedSession) {
+        query.set("session", selectedSession.id);
+        if (viewport && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > 4) {
+          const top = viewport.getBoundingClientRect().top;
+          const anchor = Array.from(viewport.querySelectorAll<HTMLElement>("[data-entry-id]"))
+            .find(element => element.getBoundingClientRect().bottom > top);
+          if (!anchor?.dataset.entryId) return null;
+          query.set("entry", anchor.dataset.entryId);
+          query.set("offset", String(anchor.getBoundingClientRect().top - top));
+        }
+      }
+      else if (newSessionCwd ?? activeCwd) {
+        const cwd = (newSessionCwd ?? activeCwd)!;
+        query.set("cwd", cwd);
+        const active = drafts.find(([key]) => key === activeNewSessionDraftKeyRef.current);
+        if (active) active[0] = `new:initial:${cwd}:${cwd}`;
+      }
+      return { drafts, query: query.toString() };
+    };
+    return () => { delete host.captureTrayState; };
+  }, [settingsSection, fileTabs, terminalTabs, runningSessionIds, projectTrustDialogOpen,
+    pendingQuotePrompt, selectedSession, newSessionCwd, activeCwd]);
 
   const invalidateWorkspaceRestore = useCallback(() => {
     workspaceRestoreTokenRef.current += 1;

@@ -77,6 +77,7 @@ export type BackendRequest = {
   method: string;
   headers?: Record<string, string>;
   bodyBase64?: string;
+  bodyBytes?: Uint8Array;
   streamId?: string;
 };
 

@@ -78,10 +78,24 @@ export async function sendAgentCommand<T = unknown>(
   command: Record<string, unknown>,
   options: { signal?: AbortSignal } = {},
 ): Promise<T> {
+  let payload: BodyInit;
+  const images = command.images;
+  if (typeof window !== "undefined" && window.piDesktop && Array.isArray(images) && images.length) {
+    const form = new FormData();
+    const { images: _images, ...fields } = command;
+    form.append("command", JSON.stringify(fields));
+    for (const image of images) {
+      const binary = atob(image.data);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+      form.append("image", new Blob([bytes], { type: image.mimeType }), "image");
+    }
+    payload = form;
+  } else payload = JSON.stringify(command);
   const res = await fetch(`/api/agent/${encodeURIComponent(sessionId)}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(command),
+    headers: typeof payload === "string" ? { "Content-Type": "application/json" } : undefined,
+    body: payload,
     signal: options.signal,
   });
   const body = (await res.json().catch(() => ({}))) as {

@@ -264,7 +264,7 @@ class BackendHost {
       execPath: process.execPath,
       cwd: app.getPath("home"),
       stdio: ["ignore", "pipe", "pipe", "ipc"],
-      serialization: "json",
+      serialization: "advanced",
     });
     this.child = child;
     const createdBefore = Date.now();
@@ -523,6 +523,17 @@ const trayPage = join(rendererDir, "tray.html");
 const trayPageUrl = pathToFileURL(trayPage).href;
 const trayChannel = "pi-desktop:tray-action";
 
+type TraySnapshot = { drafts: [string, import("../lib/draft-store").ChatDraft][]; query: string };
+let sleepingWindow: TraySnapshot | null = null;
+
+ipcMain.handle(DESKTOP_CHANNEL.resumeTray, (event) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame
+    || !isSameOrigin(event.sender.getURL(), APP_ORIGIN)) return null;
+  const snapshot = sleepingWindow;
+  sleepingWindow = null;
+  return snapshot && { drafts: snapshot.drafts };
+});
+
 function showMainWindow(): void {
   if (quitting) return;
   trayWindow?.hide();
@@ -659,6 +670,31 @@ function createWindow(): void {
   window.once("ready-to-show", () => {
     if (!quitting) window.show();
   });
+  let sleepTimer: NodeJS.Timeout | undefined;
+  let visibilityGeneration = 0;
+  const cancelSleep = () => {
+    visibilityGeneration++;
+    clearTimeout(sleepTimer);
+  };
+  const scheduleSleep = () => {
+    cancelSleep();
+    const generation = visibilityGeneration;
+    const hidden = () => generation === visibilityGeneration && !quitting && !window.isDestroyed() && !window.isVisible();
+    sleepTimer = setTimeout(async () => {
+      try {
+        if (!hidden() || backupBusy || !backupBooted || !backend.running) return;
+        if ((await backend.request("backup.status", {}, 5_000)).busy || !hidden()) return;
+        const snapshot = await window.webContents.executeJavaScript("window.captureTrayState?.()") as TraySnapshot | null;
+        if (!snapshot || !hidden() || backupBusy) return;
+        sleepingWindow = snapshot;
+        window.destroy();
+      } catch { /* Keep the hidden window when state cannot be captured. */ }
+      finally { if (hidden()) scheduleSleep(); }
+    }, 60_000);
+  };
+  window.on("hide", scheduleSleep);
+  window.on("show", cancelSleep);
+  window.once("closed", cancelSleep);
   window.on("close", (event) => {
     if (tray && !quitting) {
       event.preventDefault();
@@ -677,7 +713,8 @@ function createWindow(): void {
   // browser — including the OAuth links the login flow prints.
   attachNavigationPolicy(window);
 
-  void window.loadURL(`${APP_ORIGIN}/index.html`);
+  const query = sleepingWindow?.query;
+  void window.loadURL(`${APP_ORIGIN}/index.html${query ? `?${query}` : ""}`);
   mainWindow = window;
 }
 

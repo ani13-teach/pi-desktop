@@ -187,7 +187,7 @@ try {
       const computed = "getComputedStyle(" + average + ")";
       for (const theme of ["light", "dark", "mist", "rose", "pine"]) {
         await evaluate("document.documentElement.dataset.theme = " + JSON.stringify(theme));
-        for (const duration of [799, 800, 1000, 1999]) {
+        for (const duration of [799, 800, 1000, 1199]) {
           await evaluate("fixture.completed(100," + duration + ")");
           await check(theme + " hides average at " + duration + " ms", "fixture.average", null);
         }

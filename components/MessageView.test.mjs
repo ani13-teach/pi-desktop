@@ -42,9 +42,10 @@ test("completed average is after the price, before copy, and distinguishes estim
   assert.doesNotMatch(html, /≈/);
   assert.match(renderMessage({ ...base, generationSummary: { ...base.generationSummary, estimated: true } }), /≈42.5 t\/s/);
   assert.doesNotMatch(renderMessage({ ...base, generationSummary: undefined }), /data-generation-average/);
-  for (const durationMs of [500, 799, 800, 1000, 1999]) {
+  for (const durationMs of [500, 799, 800, 1000, 1199]) {
     assert.doesNotMatch(renderMessage({ ...base, generationSummary: { ...base.generationSummary, durationMs } }), /data-generation-average/);
   }
+  assert.match(renderMessage({ ...base, generationSummary: { ...base.generationSummary, durationMs: 1200 } }), /data-generation-average/);
   assert.doesNotMatch(renderMessage(base, { isStreaming: true }), /data-generation-average/);
 });
 

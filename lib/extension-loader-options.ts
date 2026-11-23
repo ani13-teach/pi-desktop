@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createEventBus, DefaultPackageManager, SettingsManager, type EventBus } from "@earendil-works/pi-coding-agent";
 import type { DefaultResourceLoaderOptions } from "./subagent-core/desktop-host";
 import { getProjectTrustStatus } from "./project-trust";
+import { desktopResourceHome, isDesktopResourcePath } from "./desktop-resource-paths";
 import { canonicalPluginPath, pathIsInside } from "./plugin-classification";
 import { readSubagentPluginManifest, SUBAGENT_PLUGIN_SELECT_EVENT } from "./subagent-plugin-manifest";
 import { readOfficialPlugins, officialPluginEnabled, matchesOfficialPlugin, removedExtensionPaths, isRemovedExtension, migrateLegacyPluginDeclarations, type OfficialPluginOptions } from "./official-plugins";
@@ -55,6 +56,9 @@ export async function filteredSubagentLoaderOptions(
   await settingsManager.reload();
   const manager = new DefaultPackageManager({ cwd: options.cwd, agentDir: options.agentDir, settingsManager });
   const resolved = await manager.resolve(async () => "skip");
+  for (const kind of ["extensions", "skills", "prompts", "themes"] as const) {
+    resolved[kind] = resolved[kind].filter(entry => isDesktopResourcePath(entry.path));
+  }
   const shadowedRoots = manager.listConfiguredPackages().flatMap(pkg =>
     pkg.installedPath && matchesOfficialPlugin(official, pkg.installedPath) ? [canonicalPluginPath(pkg.installedPath)] : []);
   const shadowed = (path: string, baseDir?: string) => matchesOfficialPlugin(official, path)
@@ -121,7 +125,7 @@ export async function filteredSubagentLoaderOptions(
     !shadowed(path) && (trusted || !insideProject(path)));
   const additionalExtensionPaths = paths.map(entry => entry.path);
   const additional = {
-    skills: [...new Set([...explicitResources(options.additionalSkillPaths ?? []), ...(options.noSkills ? [] : resources("skills"))])],
+    skills: [...new Set([...explicitResources(options.additionalSkillPaths ?? []), ...(options.noSkills ? [] : [...resources("skills"), ...(process.env.PI_DESKTOP_DATA_ROOT && existsSync(join(desktopResourceHome(), ".agents", "skills")) ? [join(desktopResourceHome(), ".agents", "skills")] : [])])])],
     prompts: [...new Set([...explicitResources(options.additionalPromptTemplatePaths ?? []), ...(options.noPromptTemplates ? [] : resources("prompts"))])],
     themes: [...new Set([...explicitResources(options.additionalThemePaths ?? []), ...(options.noThemes ? [] : resources("themes"))])],
   };

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { runNpx } from "@/lib/npx";
+import { desktopSkillInstallEnvironment } from "@/lib/desktop-resource-paths";
 import type { SkillInstallScope } from "@/lib/api-types";
 import { buildSkillUpdateArgs } from "@/lib/skill-updates";
 import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
@@ -43,7 +44,7 @@ export async function POST(req: Request) {
       signal: req.signal,
       timeout: 60_000,
       cwd: scope === "project" ? cwd : undefined,
-      env: { ...process.env, FORCE_COLOR: "0" },
+      env: scope === "global" ? desktopSkillInstallEnvironment() : { ...process.env, FORCE_COLOR: "0" },
     });
 
     req.signal.throwIfAborted();

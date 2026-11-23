@@ -28,6 +28,7 @@ import { PORTABLE_BACKUP_PREFERENCE_KEYS, validateBackupUiState } from "../share
 import { openLocalFile } from "./local-file-open";
 import { ProcessTreeScope } from "./process-tree";
 import { createQuitHandler } from "./quit-lifecycle";
+import { configureDesktopDataEnvironment, defaultDesktopDataRoot, desktopAgentDir, desktopHomeDir, migrateLegacyDesktopData } from "../lib/desktop-data-paths";
 
 import {
   APP_ORIGIN,
@@ -59,6 +60,11 @@ import {
 // main.ts is always bundled to CommonJS, so __dirname is the reliable anchor.
 const here = __dirname;
 const appRoot = resolve(here, "..", "..");
+const legacyUserHome = homedir();
+const explicitAgentDir = Boolean(process.env.PI_CODING_AGENT_DIR);
+
+// Keep the Desktop runtime independent from legacy pi-web/global Pi data.
+configureDesktopDataEnvironment(defaultDesktopDataRoot());
 const rendererDir = join(appRoot, "dist", "renderer");
 /**
  * In a packaged build the backend is unpacked next to the asar archive, because
@@ -1630,7 +1636,7 @@ const preferenceParticipant = {
 };
 let checkpointPasswordPromise: Promise<string> | undefined;
 const backupController = new BackupController({
-  homeDir: homedir(), appVersion: app.getVersion(), applicationDir: appRoot,
+  homeDir: desktopHomeDir(), appVersion: app.getVersion(), applicationDir: appRoot,
   info: () => backend.request("app.info", {}, 10_000), stopped: withStoppedBackend, ui: preferenceParticipant,
   pickProjects: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openDirectory", "multiSelections"] }); return s.canceled ? null : s.filePaths; },
   pickMapping: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openDirectory"] }); return s.canceled ? null : s.filePaths[0] ?? null; },
@@ -1790,11 +1796,7 @@ ipcMain.handle(DESKTOP_CHANNEL.restartBackend, async () => {
 // ---------------------------------------------------------------------------
 
 function startupAgentDir(): string {
-  const configured = process.env.PI_CODING_AGENT_DIR;
-  return configured
-    ? resolve(app.getPath("home"), configured === "~" ? homedir() : configured.startsWith("~/") || configured.startsWith("~\\")
-      ? join(homedir(), configured.slice(2)) : configured)
-    : join(homedir(), ".pi", "agent");
+  return desktopAgentDir();
 }
 // Only old decrypt-only staging directories can be removed. New transaction
 // originals are handled by recoverTransactions before any resources initialize.
@@ -1823,6 +1825,7 @@ if (!singleInstance) {
   });
 
   void app.whenReady().then(async () => {
+    if (!explicitAgentDir) await migrateLegacyDesktopData(join(legacyUserHome, ".pi", "agent"));
     protocol.handle(APP_SCHEME, (request) => serveRequest(request));
     // Renderer backupBoot recovers transactions before preferences initialize
     // and only then starts the backend; no half-restored resources are loaded.
@@ -1845,8 +1848,9 @@ if (!singleInstance) {
     }
 
     app.on("activate", () => showMainWindow());
-  }).catch(() => {
-    dialog.showErrorBox("Pi Desktop", "Could not remove an interrupted restore's temporary files. Check the agent directory before restarting.");
+  }).catch((error) => {
+    console.error("[startup]", error instanceof Error ? error.message : "Desktop startup failed");
+    dialog.showErrorBox("Pi Desktop", "启动失败，请检查数据目录的迁移或恢复状态后重试。");
     app.quit();
   });
 

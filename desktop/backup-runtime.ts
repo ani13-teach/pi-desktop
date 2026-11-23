@@ -1,4 +1,3 @@
-import { createDesktopModelRuntime } from "../lib/desktop-model-runtime";
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
@@ -28,18 +27,23 @@ export interface BackupRuntimeDependencies {
 const CORE_FAILURE = "Restored model, credential or settings configuration could not be loaded.";
 
 async function runtimeDependencies(): Promise<BackupRuntimeDependencies> {
-  const [sdk, trust, agents, cache, rpc, mcp] = await Promise.all([
+  const [sdk, trust, agents, cache, rpc, mcp, filtering, models] = await Promise.all([
     import("@earendil-works/pi-coding-agent"), import("../lib/project-trust"),
     import("../lib/subagents"), import("../lib/models-cache"), import("../lib/rpc-manager"),
-    import("../lib/mcp-runtime"),
+    import("../lib/mcp-runtime"), import("../lib/extension-loader-options"), import("../lib/desktop-model-runtime"),
   ]);
   return {
     cwd: process.cwd(),
-    loadServices: async (cwd) => sdk.createAgentSessionServices({
-      modelRuntime: await createDesktopModelRuntime({ agentDir: sdk.getAgentDir() }),
-      cwd, agentDir: sdk.getAgentDir(),
-      resourceLoaderReloadOptions: trust.projectTrustReloadOptions(cwd, sdk.getAgentDir()),
-    }),
+    loadServices: async (cwd) => {
+      const agentDir = sdk.getAgentDir();
+      const settingsManager = sdk.SettingsManager.create(cwd, agentDir);
+      return sdk.createAgentSessionServices({
+        modelRuntime: await models.createDesktopModelRuntime({ agentDir }),
+        cwd, agentDir, settingsManager,
+        resourceLoaderOptions: await filtering.filteredSubagentLoaderOptions({ cwd, agentDir, settingsManager }, settingsManager),
+        resourceLoaderReloadOptions: trust.projectTrustReloadOptions(cwd, agentDir),
+      });
+    },
     readAgents: agents.listSubagentProfiles,
     invalidateModelsCache: cache.invalidateModelsCache,
     validateSession: async (snapshot) => {

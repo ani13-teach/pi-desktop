@@ -7,13 +7,16 @@ try { entry = createRequire(import.meta.url).resolve('@earendil-works/pi-coding-
 catch { entry = fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent')); }
 const dist = dirname(entry);
 const version = JSON.parse(readFileSync(join(dirname(dist), 'package.json'), 'utf8')).version;
-if (version !== '1.4.0') throw new Error('MCP adapter must be reviewed before vendoring a different core version.');
+if (version !== '1.5.2') throw new Error('MCP adapter must be reviewed before vendoring a different core version.');
 const original = readFileSync(join(dist, 'extensions/mcp/index.js'), 'utf8');
 let body = original;
 const imports = [];
 body = body.replace(/^import ([\s\S]*?) from "([^"\n]+)";\n/gm, (line, binding, specifier) => {
   if (specifier.startsWith('node:')) return line;
-  imports.push(`    const ${binding} = await import(pathToFileURL(resolve(mcpDir, ${JSON.stringify(specifier)})).href);`);
+  const target = specifier.startsWith('.')
+    ? `pathToFileURL(resolve(mcpDir, ${JSON.stringify(specifier)})).href`
+    : `pathToFileURL(resolveCorePackage(${JSON.stringify(specifier)})).href`;
+  imports.push(`    const ${binding} = await import(${target});`);
   return '';
 });
 const nodeImports = body.match(/^import .* from "node:[^"]+";\n/gm).join('');
@@ -120,5 +123,5 @@ patch('            return serverLog;', `            return { write(name, message
                 // Keep diagnostic event metadata, never server-provided payloads or logger strings.
                 serverLog.write?.(name, { level: levels.includes(message?.level) ? message.level : "info", data: "MCP diagnostic body omitted for privacy." });
             } };`);
-const header = `${nodeImports}import { getPackageDir, VERSION } from "@earendil-works/pi-coding-agent";\nimport { pathToFileURL } from "node:url";\n\n// Vendored MIT implementation, pi-coding-agent 1.4.0. See SOURCE.md.\nexport function createObservedMcpExtension(options = {}) {\n    return async (pi) => {\n        const dist = join(getPackageDir(), "dist");\n        const version = VERSION;\n        if (version !== "1.4.0") throw new Error("MCP adapter is incompatible with this core version; update the adapter first.");\n        const mcpDir = join(dist, "extensions", "mcp");\n${imports.join('\n')}\n`;
+const header = `${nodeImports}import { createRequire } from "node:module";\nimport { existsSync, readFileSync } from "node:fs";\nimport { getPackageDir, VERSION } from "@earendil-works/pi-coding-agent";\nimport { pathToFileURL } from "node:url";\n\n// Vendored MIT implementation, pi-coding-agent 1.5.2. See SOURCE.md.\nfunction resolveCorePackage(name) {\n    const require = createRequire(join(getPackageDir(), "package.json"));\n    const base = require.resolve.paths(name).map(directory => join(directory, name)).find(directory => existsSync(join(directory, "package.json")));\n    if (!base) throw new Error("Missing core dependency: " + name);\n    const pkg = JSON.parse(readFileSync(join(base, "package.json"), "utf8"));\n    return resolve(base, pkg.exports?.["."]?.import ?? pkg.main);\n}\nexport function createObservedMcpExtension(options = {}) {\n    return async (pi) => {\n        const dist = join(getPackageDir(), "dist");\n        const version = VERSION;\n        if (version !== "1.5.2") throw new Error("MCP adapter is incompatible with this core version; update the adapter first.");\n        const mcpDir = join(dist, "extensions", "mcp");\n${imports.join('\n')}\n`;
 writeFileSync(new URL('./core.mjs', import.meta.url), header + body + '\n        await createMcpExtension(options)(pi);\n    };\n}\n');

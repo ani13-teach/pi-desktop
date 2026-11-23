@@ -10,6 +10,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const { MarkdownBody } = await jiti.import("./MarkdownBody.tsx");
 const { normalizeDisplayMath } = await jiti.import("../lib/markdown.ts");
+const { resolveLocalFileHref } = await jiti.import("../lib/file-links.ts");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
 function renderMarkdown(markdown, props = {}) {
@@ -70,6 +71,21 @@ test("does not double-encode spaces, Chinese or literal percent escapes in Windo
     const html = renderMarkdown(`[file](${href})`);
     assert.ok(html.includes(`/${name}\"`), html);
     assert.doesNotMatch(html, /target=|rel=/);
+  }
+});
+
+test("resolves rendered slash-prefixed Windows links to native drive paths", () => {
+  const cases = [
+    ["/C:/Users/me/report.md:25:6", "C:/Users/me/report.md"],
+    ["/C:/Users/me/项目 文档.md:25", "C:/Users/me/项目 文档.md"],
+    ["/d:/reports/%E4%B8%AD%E6%96%87%20report.md#L10", "d:/reports/中文 report.md"],
+  ];
+  for (const [href, expected] of cases) {
+    const html = renderMarkdown(`[report](<${href}>)`, { cwd: "D:/other/project" });
+    assert.doesNotMatch(html, /target=|rel=/);
+    const renderedHref = html.match(/<a href="([^"]+)"/)?.[1];
+    assert.ok(renderedHref, html);
+    assert.equal(resolveLocalFileHref(renderedHref, "D:/other/project"), expected);
   }
 });
 

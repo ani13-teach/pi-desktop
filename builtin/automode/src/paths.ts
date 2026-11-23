@@ -15,7 +15,7 @@ import {
   resolve,
 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HOME, PATH_BEARING_TOOLS, PROFILE_FILES } from "./constants.ts";
+import { AGENT_DIR, HOME, PATH_BEARING_TOOLS, PROFILE_FILES } from "./constants.ts";
 
 /** Source and bundled entries retain the same package-relative safety boundary. */
 export function automodeRuntimePaths(moduleUrl: string) {
@@ -269,7 +269,7 @@ export function isSafetyControlPath(path: string, cwd: string): boolean {
       return normalized === normalizedRoot || normalized.startsWith(normalizedRoot + "/");
     })) return true;
   const piAgentRoot = normalizeProtectedPathForMatch(
-    resolve(HOME, ".pi/agent"),
+    AGENT_DIR,
   );
   const globalExtensions = `${piAgentRoot}/extensions`;
   const globalSettings = `${piAgentRoot}/settings`;
@@ -307,7 +307,7 @@ export function isSafetyControlPath(path: string, cwd: string): boolean {
 /** Ordinary extension files need review, but are not safety controls by location alone. */
 export function isOrdinaryExtensionPath(path: string, cwd: string): boolean {
   if (isSafetyControlPath(path, cwd)) return false;
-  const globalRoot = normalizeProtectedPathForMatch(resolve(HOME, ".pi/agent/extensions"));
+  const globalRoot = normalizeProtectedPathForMatch(resolve(AGENT_DIR, "extensions"));
   return [resolve(path), resolvePathForPolicy(path)].some((candidate) => {
     if (!candidate) return false;
     const normalized = normalizeProtectedPathForMatch(candidate);

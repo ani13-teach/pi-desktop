@@ -791,9 +791,9 @@ export function createPiAutomode(options: PiAutomodeOptions = {}) {
       promptSnippet:
         "Inspect active pi-automode state and diagnostic information without changing it",
       parameters: Type.Object({
-        action: StringEnum(INSPECTION_ACTIONS, {
+        action: Type.Unsafe<(typeof INSPECTION_ACTIONS)[number]>(StringEnum(INSPECTION_ACTIONS, {
           description: "The read-only auto-mode view to return",
-        }),
+        })),
       }),
       async execute(_toolCallId, params, signal, _onUpdate, ctx) {
         if (signal?.aborted) throw new Error("Auto-mode inspection cancelled");

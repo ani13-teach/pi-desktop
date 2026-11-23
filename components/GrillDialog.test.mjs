@@ -266,7 +266,7 @@ async function taskBarChecks() {
   window.showTask();await tick();window.respondMode='reject';q('[data-grill-task-action=resume]').click();await tick();assert(q('[role=alert]')&&!q('[data-grill-task-action=resume]').disabled,'Task bar error and retry');
   window.respondMode='defer';q('[data-grill-task-action=resume]').click();q('[data-grill-task-action=resume]').click();await tick();assert(window.results.length===2&&q('[data-grill-task-action=cancel]').disabled,'Pending task action duplicate blocked');
   window.pending.shift()();await tick();window.respondMode='ok';q('[data-grill-task-action=cancel]').click();await tick();assert(window.results.at(-1).action==='cancel','Task bar delegates single lightweight end confirmation to backend');
-  assert(q('[data-grill-task-bar]').textContent.includes('当前澄清已暂停；独立任务请新建会话')&&!q('[data-grill-task-bar]').textContent.includes('sessionId'),'Paused status has no wire JSON');
+  assert(q('[data-grill-task-bar]').textContent.includes('需求问答已暂停')&&!q('[data-grill-task-bar]').textContent.includes('sessionId'),'Paused status has no wire JSON');
   assert(document.documentElement.scrollWidth<=innerWidth,'Paused narrow layout has no horizontal overflow');
   assert(!window.renderErrors.length,window.renderErrors.join(';'));
   return ['open hidden; busy/pending disabled; error retry; resume/cancel delegated; paused text and narrow layout'];

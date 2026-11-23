@@ -1,5 +1,6 @@
 /** Real backend IPC regression; only synthetic temp history, no model prompt. */
 import assert from "node:assert/strict";
+import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -32,8 +33,10 @@ const sessionId = randomUUID();
 const timestamp = new Date().toISOString();
 await writeFile(join(historyDir, "history.jsonl"), [
   { type: "session", version: 3, id: sessionId, cwd: project, timestamp },
-  { type: "message", id: "fixture1", parentId: null, timestamp, message: { role: "user", content: "Synthetic resource lifecycle history", timestamp: Date.now() } },
+  { type: "model_change", id: "fixture-model", parentId: null, timestamp, provider: "openrouter", modelId: getBuiltinModels("openrouter")[0].id },
+  { type: "message", id: "fixture1", parentId: "fixture-model", timestamp, message: { role: "user", content: "Synthetic resource lifecycle history", timestamp: Date.now() } },
 ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+await writeFile(join(agentDir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key: "offline-fixture-not-a-real-key" } }));
 const env = {
   ...process.env,
   HOME: sandbox, USERPROFILE: sandbox, APPDATA: join(sandbox, "roaming"), LOCALAPPDATA: join(sandbox, "local"),

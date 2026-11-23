@@ -1,5 +1,6 @@
 /** Real compiled desktop IPC, isolated configuration and local MCP process. No model requests. */
 import assert from "node:assert/strict";
+import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -16,8 +17,10 @@ await writeFile(join(agentDir, "mcp.json"), JSON.stringify(config));
 const id = randomUUID(), timestamp = new Date().toISOString();
 await writeFile(join(agentDir, "sessions/fixture/history.jsonl"), [
   { type: "session", version: 3, id, cwd: project, timestamp },
-  { type: "message", id: "fixture-user", parentId: null, timestamp, message: { role: "user", content: "Local MCP fixture only", timestamp: Date.now() } },
+  { type: "model_change", id: "fixture-model", parentId: null, timestamp, provider: "openrouter", modelId: getBuiltinModels("openrouter")[0].id },
+  { type: "message", id: "fixture-user", parentId: "fixture-model", timestamp, message: { role: "user", content: "Local MCP fixture only", timestamp: Date.now() } },
 ].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+await writeFile(join(agentDir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key: "offline-fixture-not-a-real-key" } }));
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|CLIENT_KEY|NPM_CONFIG_USERCONFIG|^(?:PI_|XDG_|OPENAI|ANTHROPIC|GOOGLE|GEMINI|AWS_|AZURE_|GCP_|CLOUDSDK_|VERTEX_))/i.test(key)) delete env[key];
 Object.assign(env, { HOME: sandbox, USERPROFILE: sandbox, APPDATA: join(sandbox, "roaming"), LOCALAPPDATA: join(sandbox, "local"), PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_TELEMETRY: "0", PI_DESKTOP_IDLE_TIMEOUT_MS: "0" });
@@ -40,7 +43,7 @@ try {
   const cold = await request("/api/mcp" + query); check("MCP GET does not wake dormant history", cold.status === 200 && cold.json.session.runtimeActive === false);
   const activation = await request("/api/agent/" + id, "POST", { type: "ensure_session" }); check("real desktop session binds default extensions", activation.status === 200);
   let state = await request("/api/mcp" + query, "POST", { action: "check", sessionId: id });
-  check("default compiled MCP connects", state.status === 200 && state.json.session.provider === "builtin" && state.json.session.snapshot.servers[0].state === "connected");
+  check("default compiled MCP connects", state.status === 200 && state.json.session.provider === "plugin" && state.json.session.snapshot.servers[0].state === "connected");
   check("all fixture tools discovered with indirect exposure", state.json.session.snapshot.servers[0].tools.length === 2 && state.json.session.snapshot.servers[0].tools.every(tool => tool.exposure === "codemode"));
   check("credentials and arguments masked over IPC", !JSON.stringify(state.json).includes("masked-test-secret") && state.json.config.global.servers[0].config.args === "__PI_DESKTOP_REDACTED__");
   check("check makes no business call", !(await readFile(ledger, "utf8")).includes("tools/call"));

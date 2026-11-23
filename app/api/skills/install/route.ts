@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { runNpx } from "@/lib/npx";
+import { desktopSkillInstallEnvironment } from "@/lib/desktop-resource-paths";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { getProjectTrustStatus } from "@/lib/project-trust";
@@ -45,7 +46,7 @@ export async function POST(req: Request) {
       signal: req.signal,
       timeout: 60000,
       cwd: !isGlobal && cwd ? cwd : undefined,
-      env: { ...process.env, FORCE_COLOR: "0" },
+      env: isGlobal ? desktopSkillInstallEnvironment() : { ...process.env, FORCE_COLOR: "0" },
     });
 
     req.signal.throwIfAborted();

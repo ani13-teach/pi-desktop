@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { AGENT_DIR } from "./constants.ts";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import type {
   ClassifierIo,
@@ -78,8 +78,8 @@ export type LoggerOptions = {
 };
 
 export const DEFAULT_AUTOMODE_LOG_ROOT = join(
-  homedir(),
-  ".pi/agent/extensions/pi-automode/logs",
+  AGENT_DIR,
+  "extensions/pi-automode/logs",
 );
 
 const VALID_SESSION_ID =

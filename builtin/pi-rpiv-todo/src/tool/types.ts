@@ -79,7 +79,7 @@ export interface TaskMutationParams {
 // ---------------------------------------------------------------------------
 
 export const TodoParamsSchema = Type.Object({
-	action: StringEnum(["create", "update", "list", "get", "delete", "clear"] as const),
+	action: Type.Unsafe<TaskAction>(StringEnum(["create", "update", "list", "get", "delete", "clear"] as const)),
 	subject: Type.Optional(Type.String({ description: "Task subject line (required for create)" })),
 	description: Type.Optional(Type.String({ description: "Long-form task description" })),
 	activeForm: Type.Optional(
@@ -88,10 +88,10 @@ export const TodoParamsSchema = Type.Object({
 		}),
 	),
 	status: Type.Optional(
-		StringEnum(["pending", "in_progress", "completed", "deleted"] as const, {
+		Type.Unsafe<TaskStatus>(StringEnum(["pending", "in_progress", "completed", "deleted"] as const, {
 			description:
 				"Set this task's status (update): one of pending, in_progress, completed, deleted. When action is list, filters returned tasks by this status.",
-		}),
+		})),
 	),
 	blockedBy: Type.Optional(
 		Type.Array(Type.Number(), {

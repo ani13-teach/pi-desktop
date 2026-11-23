@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "fs";
 import { homedir } from "os";
+import { desktopResourceHome } from "./desktop-resource-paths";
 import { isAbsolute, join, relative, resolve, sep } from "path";
 import type { SkillInfo, SkillInstallInfo, SkillInstallScope } from "@/lib/api-types";
 
@@ -123,19 +124,20 @@ export function annotateSkillsWithInstallInfo(
   {
     cwd,
     agentDir,
-    globalLockPath = getGlobalSkillsLockPath(),
+    globalLockPath = getGlobalSkillsLockPath({ homeDir: desktopResourceHome(), xdgStateHome: process.env.PI_DESKTOP_DATA_ROOT ? "" : process.env.XDG_STATE_HOME }),
     projectLockPath = join(cwd, "skills-lock.json"),
   }: AnnotateSkillOptions,
 ): SkillInfo[] {
   const globalEntries = readSkillLock(globalLockPath);
   const projectEntries = readSkillLock(projectLockPath);
   const globalSkillsRoot = join(agentDir, "skills");
+  const sharedSkillsRoot = join(desktopResourceHome(), ".agents", "skills");
   const projectSkillsRoot = join(cwd, ".pi", "skills");
 
   return skills.map((skill) => {
     if (!existsSync(skill.filePath)) return skill;
 
-    const install = isWithin(skill.filePath, globalSkillsRoot)
+    const install = isWithin(skill.filePath, globalSkillsRoot) || Boolean(process.env.PI_DESKTOP_DATA_ROOT) && isWithin(skill.filePath, sharedSkillsRoot)
       ? getInstallInfo(globalEntries, skill.name, "global")
       : isWithin(skill.filePath, projectSkillsRoot)
         ? getInstallInfo(projectEntries, skill.name, "project")

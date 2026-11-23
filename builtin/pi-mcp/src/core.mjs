@@ -1,23 +1,33 @@
 import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { existsSync, readFileSync } from "node:fs";
 import { getPackageDir, VERSION } from "@earendil-works/pi-coding-agent";
 import { pathToFileURL } from "node:url";
 
-// Vendored MIT implementation, pi-coding-agent 1.4.0. See SOURCE.md.
+// Vendored MIT implementation, pi-coding-agent 1.5.2. See SOURCE.md.
+function resolveCorePackage(name) {
+    const require = createRequire(join(getPackageDir(), "package.json"));
+    const base = require.resolve.paths(name).map(directory => join(directory, name)).find(directory => existsSync(join(directory, "package.json")));
+    if (!base) throw new Error("Missing core dependency: " + name);
+    const pkg = JSON.parse(readFileSync(join(base, "package.json"), "utf8"));
+    return resolve(base, pkg.exports?.["."]?.import ?? pkg.main);
+}
 export function createObservedMcpExtension(options = {}) {
     return async (pi) => {
         const dist = join(getPackageDir(), "dist");
         const version = VERSION;
-        if (version !== "1.4.0") throw new Error("MCP adapter is incompatible with this core version; update the adapter first.");
+        if (version !== "1.5.2") throw new Error("MCP adapter is incompatible with this core version; update the adapter first.");
         const mcpDir = join(dist, "extensions", "mcp");
+    const { createMcpToolName, mcpNamespace } = await import(pathToFileURL(resolveCorePackage("@earendil-works/pi-mcp")).href);
     const { getAgentDir } = await import(pathToFileURL(resolve(mcpDir, "../../config.js")).href);
-    const { mcpNamespace } = await import(pathToFileURL(resolve(mcpDir, "../../core/mcp-servers.js")).href);
+    const { sliceHead } = await import(pathToFileURL(resolve(mcpDir, "../../core/tools/truncate.js")).href);
     const { openBrowser } = await import(pathToFileURL(resolve(mcpDir, "../../utils/open-browser.js")).href);
     const { CODEMODE_TOOL_NAME } = await import(pathToFileURL(resolve(mcpDir, "../codemode/tool.js")).href);
     const { TOOL_SEARCH_TOOL_NAME } = await import(pathToFileURL(resolve(mcpDir, "../tool-search/tool.js")).href);
     const { getMcpToolExposure, loadMcpConfig, updateMcpServerConfig, } = await import(pathToFileURL(resolve(mcpDir, "./config.js")).href);
     const { createMcpResourceToolDefinitions, LIST_MCP_RESOURCE_TEMPLATES_TOOL, LIST_MCP_RESOURCES_TOOL, READ_MCP_RESOURCE_TOOL, } = await import(pathToFileURL(resolve(mcpDir, "./resources.js")).href);
     const { loadMcpRuntime } = await import(pathToFileURL(resolve(mcpDir, "./runtime.lazy.js")).href);
-    const { createMcpToolDefinition, createMcpToolName, createMcpToolRenderers } = await import(pathToFileURL(resolve(mcpDir, "./tools.js")).href);
+    const { createMcpToolDefinition, createMcpToolRenderers } = await import(pathToFileURL(resolve(mcpDir, "./tools.js")).href);
     const { showMcpManager } = await import(pathToFileURL(resolve(mcpDir, "./ui.js")).href);
 /**
  * Built-in MCP integration.
@@ -103,7 +113,7 @@ function serversSectionIntro(reaches) {
 function truncate(text, max) {
     if (text.length <= max)
         return text;
-    return max <= 1 ? "" : `${text.slice(0, max - 1).trimEnd()}…`;
+    return max <= 1 ? "" : `${sliceHead(text, max - 1).trimEnd()}…`;
 }
 /** First line of the configured description, or of the server instructions once connected. */
 function serverSummary(server) {

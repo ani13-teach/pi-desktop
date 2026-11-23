@@ -1,4 +1,4 @@
-import { Type, type Static, type TSchema } from '@earendil-works/pi-ai';
+import { Type, type Static, type TSchema } from 'typebox';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { active, branchStates, commit, editAnswer, frontier, newSnapshot, publishTaskStatus, readView, recordAnswer, reopen, summary, text, type Snapshot, type View } from './src/state.ts';
 import { planBatch, type QuestionInput } from './src/flow.ts';
@@ -51,6 +51,7 @@ function prepareInput<T extends TSchema>(value: unknown, parameters: T): Static<
     throw new Error('grill_clarify 不再接收 session_id 或 mode。请删除这两个参数后重试，只传需求和问题；插件会使用当前分支的流程。查询状态请用户使用 /grill-status。');
   }
   const clean = (input: unknown, definition: InputSchema): unknown => {
+    if (input === null) throw new Error("必填内容不能为 null。");
     const items = definition.items;
     if (Array.isArray(input) && items) return input.map(item => clean(item, items));
     if (!input || typeof input !== 'object' || Array.isArray(input) || !definition.properties) return input;

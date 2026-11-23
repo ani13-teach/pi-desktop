@@ -2,6 +2,7 @@ import os from "node:os";
 import { resolve } from "node:path";
 
 export const HOME = os.homedir();
+export const AGENT_DIR = resolve(process.env.PI_CODING_AGENT_DIR ?? resolve(HOME, ".pi/agent"));
 
 /** Built-in protected paths. Writes to these go to the classifier regardless of allow rules. */
 export const DEFAULT_PROTECTED_PATHS = [
@@ -169,9 +170,9 @@ Valid decision/tier combinations:
 If an allow exception or explicit user intent overrides a soft-deny rule, return allow with tier allow or explicit_intent, never soft_deny.`;
 
 export const PI_GLOBAL_SETTINGS = [
-  resolve(HOME, ".pi/agent/extensions/pi-automode/config.json"),
+  resolve(AGENT_DIR, "extensions/pi-automode/config.json"),
 ];
-export const PI_LEGACY_GLOBAL_SETTINGS = resolve(HOME, ".pi/agent/automode.json");
+export const PI_LEGACY_GLOBAL_SETTINGS = resolve(AGENT_DIR, "automode.json");
 export const PI_PROJECT_LOCAL_SETTINGS = [".pi/automode.local.json"];
 export const PI_PROJECT_SHARED_SETTINGS = [".pi/automode.json"];
 

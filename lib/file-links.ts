@@ -113,7 +113,8 @@ export function resolveLocalFileHref(
   let candidateKind: "absolute" | "relative" | null = null;
   const decodedHref = safeDecode(cleanHref);
   const isBackslashUncPath = decodedHref.startsWith("\\\\");
-  const normalizedHref = normalizeFilePathSlashes(decodedHref);
+  // Markdown links may use URL-style /C:/ roots for Windows drive paths.
+  const normalizedHref = normalizeFilePathSlashes(decodedHref.replace(/^\/([a-zA-Z]:[\\/])/, "$1"));
   const lowerHref = normalizedHref.toLowerCase();
 
   if (lowerHref.startsWith("/api/") || lowerHref.startsWith("/_next/")) return null;

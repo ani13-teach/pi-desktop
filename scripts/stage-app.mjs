@@ -56,7 +56,10 @@ export function stageApp(binaryPath, { isolate = false } = {}) {
     return { binary: binaryPath, cleanup: () => {} };
   }
 
-  const stagedRoot = mkdtempSync(join(tmpdir(), "pi-desktop-check-"));
+  // A user-level node_modules also contaminates copies in AppData/Temp.
+  const temporaryBase = process.platform === "win32" && ancestorsWithNodeModules(join(tmpdir(), "app", "Pi Desktop.exe")).length
+    ? join(process.env.PUBLIC ?? "C:\\Users\\Public", "Documents") : tmpdir();
+  const stagedRoot = mkdtempSync(join(temporaryBase, "pi-desktop-check-"));
   const appDir = join(stagedRoot, "app");
   cpSync(dirname(binaryPath), appDir, { recursive: true });
   const binary = join(appDir, binaryPath.split(/[\\/]/).pop());

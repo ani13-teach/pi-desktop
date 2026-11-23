@@ -142,7 +142,7 @@ test("reload re-reads official switches and manifests without restoring shadowed
 test("production official automode preserves configuration and one guard under explicit child selection", { timeout: 30000 }, async t => {
   const f = await fixture(t);
   const home = join(f.root, "home");
-  const configPath = join(home, ".pi/agent/extensions/pi-automode/config.json");
+  const configPath = join(f.agentDir, "extensions/pi-automode/config.json");
   const config = JSON.stringify({ autoMode: { enabled: true, classifierModel: "fixture/mock", classifierReasoningLevel: "low", log: { enabled: false } }, permissions: { deny: ["Bash(never-run-fixture-command)"] } }, null, 2);
   await f.file(configPath, config);
   await f.file(f.entry, `export { default } from ${JSON.stringify(fileURLToPath(new URL("../builtin/automode/extension.ts", import.meta.url)))};`);

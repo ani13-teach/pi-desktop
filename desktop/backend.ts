@@ -37,6 +37,7 @@ type PendingRequest = {
 // that has not returned response headers yet.
 const requests = new Map<string, PendingRequest>();
 const maintenance = new BackupMaintenanceBarrier();
+let localCleanupActive = false;
 const STREAM_IDLE_MS = 5 * 60 * 1000;
 let shutdownPromise: Promise<{ closed: boolean }> | undefined;
 let activatingBackup = false;
@@ -83,6 +84,7 @@ export type BackendRequest = {
 
 function request(input: BackendRequest) {
   maintenance.assertOpen();
+  if (localCleanupActive) throw new Error("Local cleanup in progress");
   // Keep the full request alive independently of the cancellable transport map.
   return maintenance.track(() => runRequest(input));
 }
@@ -200,6 +202,27 @@ function shutdown(): Promise<{ closed: boolean }> {
 type Handler = (params: never) => Promise<unknown> | unknown;
 
 const handlers: Record<string, Handler> = {
+  "cleanup.run": async (params: ParamsOf<"cleanup.run">) => {
+    maintenance.assertOpen();
+    if (runtimeBusy() || localCleanupActive) throw new Error("Project is busy; retry cleanup when tasks and terminals are idle");
+    localCleanupActive = true;
+    try {
+      return await maintenance.track(async () => {
+        const { getAllowedFileRoots } = await import("../lib/file-access");
+        const { resolve } = await import("node:path");
+        const { realpath } = await import("node:fs/promises");
+        const target = resolve(await realpath(params.cwd));
+        const roots = await getAllowedFileRoots();
+        let authorized = false;
+        for (const root of roots) {
+          try { if (resolve(await realpath(root)).toLowerCase() === target.toLowerCase()) authorized = true; } catch { /* stale workspace */ }
+        }
+        if (!authorized) throw new Error("Cleanup requires an open project directory");
+        const { cleanLocalArtifacts } = await import("../lib/local-maintenance");
+        return cleanLocalArtifacts(target, Date.now(), { protectedPaths: [...params.protectedPaths, AGENT_DIR] });
+      });
+    } finally { localCleanupActive = false; }
+  },
   "app.info": () => ({
     pid: process.pid,
     nodeVersion: process.versions.node,

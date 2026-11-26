@@ -10,7 +10,7 @@ const testAgentDir = await mkdtemp(join(tmpdir(), "pi-desktop-subagent-settings-
 process.env.PI_CODING_AGENT_DIR = testAgentDir;
 
 const jiti = createJiti(import.meta.url, {
-  alias: { "@": process.cwd() },
+  alias: { "@": process.cwd(), "next/server": `${process.cwd()}/desktop/shims/next-server.ts` },
   interopDefault: true,
   moduleCache: false,
 });
@@ -30,38 +30,34 @@ function request(body, contentType = "application/json") {
   });
 }
 
-test("settings route defaults off and persists both switch states", async () => {
+test("settings route reads and persists concurrency", async () => {
   let response = await GET();
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { enabled: false, maxConcurrent: 10 });
+  assert.deepEqual(await response.json(), { maxConcurrent: 10 });
 
-  response = await PUT(request({ enabled: true }));
+  response = await PUT(request({ maxConcurrent: 2 }));
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { enabled: true, maxConcurrent: 10 });
+  assert.deepEqual(await response.json(), { maxConcurrent: 2 });
   assert.deepEqual(
     JSON.parse(await readFile(join(testAgentDir, "agents", "settings.json"), "utf8")),
-    { version: 1, builtInEnabled: true },
+    { version: 1, maxConcurrent: 2 },
   );
-
-  response = await PUT(request({ enabled: false }));
-  assert.deepEqual(await response.json(), { enabled: false, maxConcurrent: 10 });
+  assert.deepEqual(await (await GET()).json(), { maxConcurrent: 2 });
 });
 
-test("settings route validates mutations", async () => {
-  let response = await PUT(request({ enabled: "yes" }));
-  assert.equal(response.status, 400);
-  assert.deepEqual(await response.json(), { error: "enabled must be a boolean" });
-
-  response = await PUT(request({ enabled: true }, "text/plain"));
-  assert.equal(response.status, 415);
-  assert.deepEqual(await response.json(), { error: "Content-Type must be application/json" });
-});
-
-test("settings route validates and persists concurrency", async () => {
-  let response = await PUT(request({ maxConcurrent: 2 }));
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { enabled: false, maxConcurrent: 2 });
-  response = await PUT(request({ maxConcurrent: 0 }));
+test("settings route rejects invalid and unsupported mutations", async () => {
+  let response = await PUT(request({ maxConcurrent: 0 }));
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, /between 1 and 32/);
+
+  response = await PUT(request({ enabled: true }));
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "maxConcurrent is required" });
+
+  response = await PUT(request({ maxConcurrent: 2, enabled: true }));
+  assert.equal(response.status, 400);
+
+  response = await PUT(request({ maxConcurrent: 2 }, "text/plain"));
+  assert.equal(response.status, 415);
+  assert.deepEqual(await response.json(), { error: "Content-Type must be application/json" });
 });

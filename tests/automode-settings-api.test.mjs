@@ -105,6 +105,7 @@ test("discovery reads the official manifest and independent switch without execu
   assert.deepEqual(body.plugin.paths, [entry]);
   assert.equal(body.plugin.path, location);
   assert.equal(body.plugin.version, "1.14.0");
+  assert.deepEqual(body.builtin, { version: "1.14.0", basedOn: null });
   assert.equal(await readFile(settingsPath, "utf8"), before);
   await save(settingsPath, { officialPlugins: { automode: false } });
   const disabledSettings = await readFile(settingsPath, "utf8");

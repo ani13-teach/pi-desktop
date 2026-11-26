@@ -164,7 +164,7 @@ export async function GET(req: Request) {
 
     return NextResponse.json({
       cwd,
-      builtin: { version: null, basedOn: null },
+      builtin: { version: plugin.version, basedOn: null },
       plugin,
       paths: state.paths,
       trusted: state.trusted,

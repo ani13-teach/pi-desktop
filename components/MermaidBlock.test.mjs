@@ -68,11 +68,13 @@ function renderCode(props) {
   );
 }
 
-test("CodeBlock highlights code when not streaming", () => {
+test("CodeBlock immediately renders readable numbered code before the highlighter loads", () => {
   const html = renderCode({ code: "const x = 1;", lang: "javascript" });
 
-  assert.match(html, /class="token/);
-  assert.match(html, /const/);
+  assert.doesNotMatch(html, /class="token/);
+  assert.match(html, /react-syntax-highlighter-line-number/);
+  assert.match(html, /const x = 1;/);
+  assert.match(html, />Copy</);
 });
 
 test("CodeBlock renders plain text without tokenization while streaming", () => {

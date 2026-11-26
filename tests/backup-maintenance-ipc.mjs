@@ -1,8 +1,8 @@
 /** IPC maintenance regressions with delayed bodies, real /api/agent/new, and async stream cleanup. */
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
+import { fork, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile, utimes, lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ const sandbox = await mkdtemp(join(tmpdir(), "pi-backup-maintenance-"));
 const fixtureRouter = `
 import { appendFileSync } from "node:fs";
 import { POST as newSession } from "./app/api/agent/new/route.ts";
+import { allowFileRoot } from "./lib/allowed-roots.ts";
 const gates = new Map();
 function event(name, detail) { process.send?.({ kind: "fixture.event", name, detail }); }
 function record(name) { appendFileSync(process.env.FIXTURE_LEDGER, name + "\\n"); }
@@ -29,6 +30,7 @@ function buffered(value, status = 200) { return { kind: "buffered", status, stat
 export async function handleRequest(input) {
   const url = new URL(input.url, "http://127.0.0.1");
   const phase = url.searchParams.get("phase") || "body";
+  if (url.pathname === "/fixture/cleanup-root") { allowFileRoot(process.cwd()); return buffered({ ok: true }); }
   if (url.pathname === "/fixture/new") {
     const req = new Request("http://127.0.0.1/api/agent/new", { method: "POST", body: Buffer.from(input.bodyBase64, "base64"), headers: { "content-type": "application/json" }, signal: input.signal });
     const json = req.json.bind(req);
@@ -145,12 +147,28 @@ try {
     } }], banner: { js: 'import { createRequire as __fixtureRequire } from "node:module"; globalThis.require = __fixtureRequire(import.meta.url);' } });
   await buildSubagentFactory({ outfile: join(output, "pi-subagents.mjs") });
 
+  active = await startBackend();
+  execFileSync("git", ["init", "--quiet", active.project]);
+  await writeFile(join(active.project, ".gitignore"), ".tmp-*\n");
+  const stale = join(active.project, ".tmp-stale.log");
+  await writeFile(stale, "old");
+  const old = new Date(Date.now() - 10 * 86400000); await utimes(stale, old, old);
+  await assert.rejects(active.call("cleanup.run", { cwd: active.project, protectedPaths: [] }), /open project/);
+  await active.call("http.request", { url: "/fixture/cleanup-root", method: "GET" });
+  const cleaned = await active.call("cleanup.run", { cwd: active.project, protectedPaths: [] });
+  check("cleanup removes ignored stale files through real backend IPC", cleaned.removed === 1 && cleaned.bytes === 3);
+  await assert.rejects(lstat(stale), { code: "ENOENT" });
+  check("cleanup releases request admission", (await active.call("http.request", { url: "/fixture/plain", method: "GET" })).status === 200);
+  await active.stop(); active = undefined;
+
   for (const phase of ["body", "request"]) {
     active = await startBackend();
     check(phase + " status snapshot starts idle", (await active.call("backup.status")).busy === false);
     const input = post(active.project, phase), result = outcome(active.call("http.request", input));
     await active.wait(phase + "-wait");
     check(phase + " handler is genuinely in flight", (await active.call("backup.status")).busy === true);
+    await assert.rejects(active.call("cleanup.run", { cwd: active.project, protectedPaths: [] }), /busy/);
+    check(phase + " cleanup refuses active project work", true);
     check(phase + " cancellation retains normal acknowledgement", (await active.call("http.cancel", { streamId: input.streamId })).cancelled === true);
     check(phase + " cancelled handler remains busy", (await active.call("backup.status")).busy === true);
     check(phase + " quiesce refuses before handler settles", (await active.call("backup.quiesce")).busy === true);

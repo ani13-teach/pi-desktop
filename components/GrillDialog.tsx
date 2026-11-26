@@ -145,7 +145,7 @@ function GrillPanel({ request, grill, onRespond, draftScope }: Props) {
     {collapsed ? <button type="button" aria-expanded={false} onClick={() => setCollapsed(false)} style={{ ...buttonStyle, pointerEvents: "auto", width: "min(760px, 100%)" }}>
       Grill Me · {heading} · {t("chat.extensionExpand")} {countdown}
     </button> : <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-busy={loading || busy} aria-label={heading} data-grill-screen={grill.screen}
-      style={{ pointerEvents: "auto", width: "min(760px, 100%)", maxHeight: "100%", minWidth: 0, display: "flex", flexDirection: "column", background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "0 20px 60px rgba(0,0,0,.28)", overflow: "hidden", outline: "none" }}>
+      style={{ pointerEvents: "auto", width: "min(760px, 100%)", maxHeight: "100%", minWidth: 0, display: "flex", flexDirection: "column", background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: "var(--dialog-radius, 12px)", boxShadow: "var(--dialog-shadow, 0 20px 60px rgba(0,0,0,.28))", overflow: "hidden", outline: "none" }}>
       <header style={{ flexShrink: 0, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "10px 14px", borderBottom: "1px solid var(--border)" }}>
         <span style={{ color: "var(--accent)", fontSize: 12, fontWeight: 600 }}>Grill Me</span>
         <span style={{ flex: 1, fontSize: 12, color: "var(--text-dim)" }}>{screenLabel}</span>{countdown}

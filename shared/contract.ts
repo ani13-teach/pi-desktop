@@ -11,6 +11,10 @@
 import type { BackupBridge } from "./backup";
 
 export interface BackendMethods {
+  "cleanup.run": {
+    params: { cwd: string; protectedPaths: string[] };
+    result: { removed: number; bytes: number; skipped: number };
+  };
   "cache.export": {
     params: { filePath: string };
     result: { events: number; bytes: number };
@@ -166,6 +170,9 @@ export interface DesktopBridge extends BackupBridge {
   /** Reveals an authorized file in the system file manager, or opens an authorized directory. */
   openLocalFile: (options: { filePath: string; sourceSessionId?: string | null }) => Promise<void>;
   exportCacheLog: () => Promise<{ cancelled: boolean; filePath?: string; events?: number; bytes?: number }>;
+  getLocalCleanupEnabled: () => Promise<boolean>;
+  setLocalCleanupEnabled: (enabled: boolean) => Promise<boolean>;
+  cleanLocalArtifacts: (cwd: string) => Promise<{ removed: number; bytes: number; skipped: number }>;
   /** Startup recovery must complete before renderer preferences and resources load. */
   resumeTray?: () => Promise<{ drafts: [string, import("../lib/draft-store").ChatDraft][] } | null>;
   backupBoot: () => Promise<void>;
@@ -182,6 +189,9 @@ export const DESKTOP_CHANNEL = {
   pickDirectory: "pi-desktop:pick-directory",
   openLocalFile: "pi-desktop:open-local-file",
   exportCacheLog: "pi-desktop:export-cache-log",
+  getLocalCleanupEnabled: "pi-desktop:get-local-cleanup-enabled",
+  setLocalCleanupEnabled: "pi-desktop:set-local-cleanup-enabled",
+  cleanLocalArtifacts: "pi-desktop:clean-local-artifacts",
   resumeTray: "pi-desktop:resume-tray",
   backupBoot: "pi-desktop:backup-boot",
   backupCreate: "pi-desktop:backup-create",

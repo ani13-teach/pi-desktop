@@ -428,6 +428,7 @@ export const zhCNLocale: LocalePlugin = {
     "files.addAllUploadedFiles": "将所有上传的文件添加到聊天",
     "files.dismissUploadResults": "关闭上传结果",
     "files.loading": "正在加载文件...",
+    "files.viewerLoadFailed": "文件查看器加载失败。",
     "files.noFiles": "未找到文件",
     "files.explorer": "文件浏览器",
     "files.location": "位置",

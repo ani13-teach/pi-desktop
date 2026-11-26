@@ -1,9 +1,7 @@
 "use client";
 
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
-import { vs } from "react-syntax-highlighter/dist/cjs/styles/prism";
-import { vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";
+import { useSyntaxRuntime } from "./useSyntaxRuntime";
 import { useTheme } from "@/hooks/useTheme";
 import { useI18n } from "@/hooks/useI18n";
 import { copyText } from "@/lib/clipboard";
@@ -270,6 +268,9 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   const { isDark } = useTheme();
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const syntax = useSyntaxRuntime(!isStreaming);
+  const SyntaxHighlighter = syntax?.SyntaxHighlighter;
+  const lines = useMemo(() => code.split("\n"), [code]);
 
   const copy = () => {
     copyText(code).then(() => {
@@ -292,7 +293,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
           </button>
         </div>
       </div>
-      {isStreaming ? (
+      {isStreaming || !SyntaxHighlighter ? (
         <pre
           style={{
             margin: 0,
@@ -303,12 +304,31 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
             background: "color-mix(in srgb, var(--bg) 92%, var(--bg-panel))",
           }}
         >
-          <code style={{ fontFamily: "var(--font-mono)" }}>{code}</code>
+          <code style={{ fontFamily: "var(--font-mono)", tabSize: 4 }} >
+            {isStreaming ? code : lines.map((line, index) => (
+              <span key={index}>
+                <span
+                  aria-hidden="true"
+                  className="linenumber react-syntax-highlighter-line-number"
+                  style={{
+                    display: "inline-block",
+                    minWidth: `${String(lines.length).length + 0.25}em`,
+                    paddingRight: "1em",
+                    textAlign: "right",
+                    userSelect: "none",
+                    color: "var(--text-dim)",
+                    fontStyle: "normal",
+                  }}
+                >{index + 1}</span>
+                {line}{index < lines.length - 1 ? "\n" : ""}
+              </span>
+            ))}
+          </code>
         </pre>
       ) : (
         <SyntaxHighlighter
           language={lang || "text"}
-          style={isDark ? vscDarkPlus : vs}
+          style={isDark ? syntax!.vscDarkPlus : syntax!.vs}
           showLineNumbers
           lineNumberStyle={{ color: "var(--text-dim)", fontStyle: "normal" }}
           customStyle={{
@@ -317,9 +337,10 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
             fontSize: "calc(12.5px + var(--chat-font-size-offset, 0px))",
             lineHeight: 1.62,
             borderRadius: 0,
+            border: 0,
             background: "color-mix(in srgb, var(--bg) 92%, var(--bg-panel))",
           }}
-          codeTagProps={{ style: { fontFamily: "var(--font-mono)" } }}
+          codeTagProps={{ style: { fontFamily: "var(--font-mono)", lineHeight: "inherit" } }}
         >
           {code}
         </SyntaxHighlighter>

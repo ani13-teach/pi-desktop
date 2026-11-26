@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import { deferredModuleUrl } from "./scripts/deferred-module-url.mjs";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { readFileSync } from "node:fs";
@@ -24,7 +25,7 @@ export default defineConfig({
   // Relative asset paths: the renderer is served from pi-app://app/, and a
   // leading slash would resolve against the scheme root instead.
   base: "./",
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), deferredModuleUrl()],
   resolve: {
     alias: [
       // Next.js APIs the ported pi-desktop UI expects, mapped onto the desktop.

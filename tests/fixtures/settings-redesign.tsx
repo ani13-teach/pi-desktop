@@ -34,7 +34,7 @@ const mcp: McpOverview = {
 };
 const longPath = "C:/synthetic-only/" + "long-engineering-folder/".repeat(12);
 const scan: BackupScanPreview = { entries: 72, bytes: 8192, kinds: { settings: 40, skills: 32 }, fingerprint: "synthetic-scan-v1", blockers: [], warnings: Array.from({ length: 65 }, (_, i) => `合成扫描警告 ${i}：${longPath}`), roots: Array.from({ length: 47 }, (_, i) => ({ id: `root-${i}`, kind: "agent", label: `配置目录 ${i}`, originalPath: longPath + i })), resources: Array.from({ length: 72 }, (_, i) => ({ id: `resource-${i}`, rootId: "root-0", relativePath: `settings/${i}.json`, label: `配置资源 ${i}`, kind: "settings", executable: false, sensitive: false, availability: "offlineReady" })) };
-const fixture = { cacheExportMode: "success", cacheExportCalls: 0, finishLogExport: null as null | (() => void), exerciseBackup: false, restoredPreferences: {} as Record<string,string>, rollbackPreferences: {} as Record<string,string>, observed: {} as Record<string,unknown>, requests: [] as { url: string; method: string; body: any }[], forbidden: [] as string[], bridgeCalls: [] as string[], closes: 0, quoteChanges: 0, reloads: 0, confirms: [] as string[], confirmResult: false, failNext: "", deferNext: "", deferGet: "", finishGet: null as null | (() => void), projectOverrides: {} as Record<string, unknown>, setCwd: (_cwd: string) => {}, finishSave: null as null | (() => void), code: true, shell: true, current: structuredClone(effective), mount: () => {} };
+const fixture = { cleanupEnabled: false, cleanupCalls: 0, cleanupMode: "success", finishCleanup: null as null | (() => void), cacheExportMode: "success", cacheExportCalls: 0, finishLogExport: null as null | (() => void), exerciseBackup: false, restoredPreferences: {} as Record<string,string>, rollbackPreferences: {} as Record<string,string>, observed: {} as Record<string,unknown>, requests: [] as { url: string; method: string; body: any }[], forbidden: [] as string[], bridgeCalls: [] as string[], closes: 0, quoteChanges: 0, reloads: 0, confirms: [] as string[], confirmResult: false, failNext: "", deferNext: "", deferGet: "", finishGet: null as null | (() => void), projectOverrides: {} as Record<string, unknown>, setCwd: (_cwd: string) => {}, finishSave: null as null | (() => void), code: true, shell: true, current: structuredClone(effective), mount: () => {} };
 const autoState = (url: string) => {
   const cwd = new URL(url, "https://fixture.invalid").searchParams.get("cwd");
   const global = cwd?.endsWith("project-B") ? { ...fixture.current, classifierModel: "Synthetic/beta" } : fixture.current;
@@ -71,7 +71,15 @@ window.fetch = async (input, init) => {
   if (url === "/api/agent/synthetic-session" && method === "POST" && body.type === "get_state") return json({ success: true, data: { isStreaming: false, pendingMessageCount: 0 } });
   return forbidden(method + " " + url);
 };
-const bridge: BackupBridge & Pick<DesktopBridge, "exportCacheLog"> = {
+const bridge: BackupBridge & Pick<DesktopBridge, "exportCacheLog" | "getLocalCleanupEnabled" | "setLocalCleanupEnabled" | "cleanLocalArtifacts"> = {
+  async getLocalCleanupEnabled() { return fixture.cleanupEnabled; },
+  async setLocalCleanupEnabled(enabled) { fixture.cleanupEnabled = enabled; return enabled; },
+  async cleanLocalArtifacts() {
+    fixture.cleanupCalls++;
+    if (fixture.cleanupMode === "defer") await new Promise<void>(resolve => { fixture.finishCleanup = resolve; });
+    if (fixture.cleanupMode === "error") throw new Error("Project is busy");
+    return { removed: 3, bytes: 1048576, skipped: 2 };
+  },
   async exportCacheLog() {
     fixture.cacheExportCalls++;
     if (fixture.cacheExportMode === "defer") await new Promise<void>(resolve => { fixture.finishLogExport = resolve; });

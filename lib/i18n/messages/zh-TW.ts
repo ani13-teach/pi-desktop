@@ -428,6 +428,7 @@ export const zhTWLocale: LocalePlugin = {
     "files.addAllUploadedFiles": "將所有上傳的檔案加入聊天",
     "files.dismissUploadResults": "關閉上傳結果",
     "files.loading": "正在載入檔案...",
+    "files.viewerLoadFailed": "檔案檢視器載入失敗。",
     "files.noFiles": "找不到檔案",
     "files.explorer": "檔案瀏覽器",
     "files.location": "位置",

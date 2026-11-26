@@ -14,7 +14,7 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, writeFileSync, rmSync } from "node:fs";
-import { readFile, lstat, readdir, rm } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename, lstat, readdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -661,6 +661,7 @@ function createWindow(): void {
     minHeight: 480,
     backgroundColor: "#1a1a1a",
     title: "Pi Desktop",
+    icon: join(rendererDir, "icons", "icon-192.png"),
     show: false,
     webPreferences: {
       preload: join(here, "preload.cjs"),
@@ -1677,6 +1678,56 @@ function backupOwner(event: IpcMainInvokeEvent): number {
   return event.sender.id;
 }
 let cacheExportBusy = false;
+let localCleanupEnabled = false;
+let localCleanupBusy = false;
+const localCleanupSettingsPath = () => join(app.getPath("userData"), "local-cleanup.json");
+
+async function loadLocalCleanupEnabled(): Promise<boolean> {
+  try {
+    const raw = JSON.parse(await readFile(localCleanupSettingsPath(), "utf8")) as { enabled?: unknown };
+    return raw.enabled === true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    console.warn("[local-cleanup] settings could not be read:", error instanceof Error ? error.message : String(error));
+    return false;
+  }
+}
+
+async function saveLocalCleanupEnabled(enabled: boolean): Promise<boolean> {
+  const path = localCleanupSettingsPath();
+  await mkdir(join(path, ".."), { recursive: true });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, JSON.stringify({ enabled }, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
+    await rename(temporary, path);
+  } finally { await rm(temporary, { force: true }); }
+  localCleanupEnabled = enabled;
+  return enabled;
+}
+
+async function runLocalCleanup(cwd: string): Promise<{ removed: number; bytes: number; skipped: number }> {
+  if (localCleanupBusy || backupBusy || backupRecoveryBlocked || !backupBooted || quitting) throw new Error("Cleanup is temporarily unavailable");
+  localCleanupBusy = true;
+  try {
+    return await backend.request("cleanup.run", { cwd, protectedPaths: [here, rendererDir, process.execPath, app.getPath("userData")] }, 120_000);
+  } finally {
+    localCleanupBusy = false;
+  }
+}
+
+ipcMain.handle(DESKTOP_CHANNEL.getLocalCleanupEnabled, event => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || !event.senderFrame || !isSameOrigin(event.senderFrame.url, APP_ORIGIN)) throw new Error("Only the main app window can read cleanup settings");
+  return localCleanupEnabled;
+});
+ipcMain.handle(DESKTOP_CHANNEL.setLocalCleanupEnabled, async (event, enabled: unknown) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || !event.senderFrame || !isSameOrigin(event.senderFrame.url, APP_ORIGIN) || typeof enabled !== "boolean") throw new Error("Invalid cleanup settings request");
+  if (backupBusy || backupRecoveryBlocked || !backupBooted || quitting) throw new Error("Cleanup settings are temporarily unavailable");
+  return saveLocalCleanupEnabled(enabled);
+});
+ipcMain.handle(DESKTOP_CHANNEL.cleanLocalArtifacts, async (event, cwd: unknown) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || !event.senderFrame || !isSameOrigin(event.senderFrame.url, APP_ORIGIN) || typeof cwd !== "string" || !isAbsolute(cwd)) throw new Error("Invalid cleanup workspace");
+  return runLocalCleanup(cwd);
+});
 ipcMain.handle(DESKTOP_CHANNEL.exportCacheLog, async event => {
   if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
       !event.senderFrame || !isSameOrigin(event.senderFrame.url, APP_ORIGIN)) throw new Error("Only the main app window can export cache logs");
@@ -1758,6 +1809,7 @@ ipcMain.handle(DESKTOP_CHANNEL.invoke, async (event, method: BackendMethod, para
       windowRequests.delete(senderId);
     });
   }
+  if (String(method).startsWith("cleanup.")) throw new Error("Cleanup is restricted to the native maintenance service");
   if (String(method).startsWith("cache.")) throw new Error("Cache export is restricted to the native save dialog");
   if (String(method).startsWith("backup.")) throw new Error("Backup methods are restricted to the native backup service");
   if ((backupBusy || backupRecoveryBlocked || !backupBooted) && method !== "http.cancel") throw new Error("Backup or recovery in progress; wait for it to finish");
@@ -1825,6 +1877,7 @@ if (!singleInstance) {
   });
 
   void app.whenReady().then(async () => {
+    localCleanupEnabled = await loadLocalCleanupEnabled();
     if (!explicitAgentDir) await migrateLegacyDesktopData(join(legacyUserHome, ".pi", "agent"));
     protocol.handle(APP_SCHEME, (request) => serveRequest(request));
     // Renderer backupBoot recovers transactions before preferences initialize

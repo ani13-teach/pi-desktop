@@ -310,9 +310,10 @@ Desktop 普通顶层后台 Agent 现在登记任务归属，默认在下一次�
 npm install --include=dev        # 这台机器上 NODE_ENV=production，必须显式带上 dev
 npm run build                    # 编译主进程 / preload / 后台 + 构建界面
 npm start                        # 先构建、复制随包 npm，再启动开发版；不是热更新
-npm run typecheck                # 类型检查
+npm run check:quick              # 提交前：类型检查、编译后台、真实 IPC、核心 Web/API/备份与隔离桌面回归
+npm run check:release            # 发布前：完整回归、构建、安装包内容核对与隔离窗口验收
 
-npm test                         # 后台路由端到端（走真实 IPC）
+npm test                         # 与 check:quick 相同，失败时停止后续检查
 npm run test:models-config       # 模型设置保存后同步 enabledModels（用临时 agent 目录，不碰真实配置）
 npm run test:prompt              # 再加一次真实模型对话
 npm run test:desktop             # 桌面桥接、取消、重连、导航和npm复制的定向回归
@@ -323,14 +324,20 @@ npm run test:web                 # 界面和业务逻辑测试，具体收集范
 npm run test:window              # 窗口检查 + 运行时端口采样 + 采样进程退出检查
 npm run test:window:packaged     # 同一套检查，对安装包产物跑（见下）
 node scripts/verify-packaged-codemode.mjs  # 包内 Code Mode 专项；仓库外隔离、本地模拟模型
-npm run test:resilience          # 提交后刷新 / 后台崩溃两个场景（需要真实模型）
+npm run test:resilience          # 刷新 / 后台崩溃两个场景（需要真实模型）
 npm run test:chat                # 真正在输入框发送、停止、继续对话（需要真实模型）
 
 npm run vendor:npm               # 把 npm 复制到打包位置（技能安装要用，见下）
 npm run upgrade:pi               # 升级 pi 内核到最新版并重新编译
-npm run package                  # 生成 Windows x64 安装包（release/）
-npm run package:dir              # 只生成免安装目录（release/win-unpacked）
+npm run package                  # 生成 Windows x64 安装包（release/out/）
+npm run package:dir              # 只生成免安装目录（release/out/win-unpacked）
 ```
+
+提交前运行 `npm test` 或 `npm run check:quick`。发布前运行 `npm run check:release`，任一步失败即停止并返回非零退出码。
+快速检查自动编译后台，核心测试清单见 `scripts/check-core.mjs`，桌面测试使用临时配置目录。
+发布检查追加完整 Web / API、桌面备份、自动模式与插件专项、真实浏览器交互和完整构建，复用本机 Electron 生成 `release/check/Pi Desktop Setup <版本号>.exe`。
+安装包验收检查压缩数据完整性、包内版本、当前构建文件及安装器载荷一致性，再运行托盘退出、隔离窗口和包内 Code Mode 检查。
+真实模型聊天与崩溃恢复仍通过 `test:prompt`、`test:chat`、`test:resilience` 单独执行，需要可用账号。发布检查使用本地测试数据，不请求真实模型。
 
 对**打包后**的产物跑同一套检查：
 
@@ -338,7 +345,7 @@ npm run package:dir              # 只生成免安装目录（release/win-unpack
 npm run test:window:packaged
 ```
 
-它会先把默认 `release/win-unpacked/` 产物复制到临时目录再跑，不会自动重新打包。
+它会先把默认 `release/out/win-unpacked/` 产物复制到临时目录再跑，不会自动重新打包。
 独立输出目录的包需明确指定程序路径，例如当前 0.2.13：
 
 ```bash
@@ -647,12 +654,9 @@ pi-desktop 服务就这样被误报成“应用在监听 30141”）。
 界面、服务路由、样式和桌面适配在本仓库中独立维护。修改后重新构建并执行相关回归测试。
 Pi 内核与内置第三方组件分别管理版本和依赖，保留各自的许可证与必要版权声明。
 
-`node scripts/run-web-tests.mjs --list` 可列出当前实际收集的文件与数量。
-它只收集 `lib/`、`components/`、`hooks/`，不收集 `app/api` 和 `tests/`。
-当前排除8个完整文件，并按名称过滤5条环境相关用例，具体名单和理由在该脚本的
-`SKIP` / `SKIP_TESTS` 中；即使命令成功，也不能说整个项目测试全过。
-排除文件中有混合测试，包含桌面也使用的设置界面检查；不能全部称为“只测web入口”。
-上文失败表是历史记录，不等于当前脚本还会运行这些用例。源码正则测试也不等于真实界面操作检查。
+`node scripts/run-web-tests.mjs --list` 可列出完整 Web / API 回归的收集文件。
+提交前快速检查只运行清单式核心测试和桌面定向回归；发布检查再运行完整 Web / API、隔离桌面与备份测试。
+Web / API 脚本按名称过滤当前 Windows 环境无法执行的少数用例，并排除8个文件；详细清单与原因见 `scripts/run-web-tests.mjs` 的 `SKIP` / `SKIP_TESTS`。
 
 ## 安全边界
 

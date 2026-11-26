@@ -31,6 +31,9 @@ const bridge: DesktopBridge = {
   },
 
   exportCacheLog: () => ipcRenderer.invoke(DESKTOP_CHANNEL.exportCacheLog),
+  getLocalCleanupEnabled: () => ipcRenderer.invoke(DESKTOP_CHANNEL.getLocalCleanupEnabled),
+  setLocalCleanupEnabled: (enabled) => ipcRenderer.invoke(DESKTOP_CHANNEL.setLocalCleanupEnabled, enabled),
+  cleanLocalArtifacts: (cwd) => ipcRenderer.invoke(DESKTOP_CHANNEL.cleanLocalArtifacts, cwd),
   resumeTray: () => ipcRenderer.invoke(DESKTOP_CHANNEL.resumeTray),
   backupBoot: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupBoot),
   backupCreate: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupCreate, options),

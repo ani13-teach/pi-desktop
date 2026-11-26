@@ -67,7 +67,7 @@ async function runElectron(config) {
     win.webContents.on("console-message",event=>{if(event.level==='error')report.runtimeErrors.push(event.message);});
     win.webContents.on("render-process-gone",(_event,details)=>report.runtimeErrors.push(JSON.stringify(details)));
     await win.loadFile(config.html);
-    await wait("document.querySelectorAll('.general-settings-page [role=switch]:not(:disabled)').length===4 && document.documentElement.lang==='zh-CN'");
+    await wait("document.querySelectorAll('.general-settings-fields [role=switch]:not(:disabled)').length===4 && document.documentElement.lang==='zh-CN'");
     await evaluate(`window.initialStorage=${storage}`);
     await check("八个设置标签", "document.querySelectorAll('.settings-section-tabs [role=tab]').length===8");
     await check("常规初始草稿干净", `document.querySelector('${save}').disabled`);
@@ -84,6 +84,21 @@ async function runElectron(config) {
     await act("fixture.cacheExportMode='error'"); await click("[data-cache-log-export]"); await wait("document.querySelector('.cache-log-feedback[role=alert]')");
     await check("日志导出失败有错误并可重试", "document.querySelector('.cache-log-feedback').textContent.includes('模拟导出失败')&&!document.querySelector('[data-cache-log-export]').disabled");
     await act("fixture.cacheExportMode='cancel'"); await click("[data-cache-log-export]");
+    await click(".local-cleanup-settings [role=switch]");
+    await check("清理开关先保留为草稿", `!fixture.cleanupEnabled&&!document.querySelector('${save}').disabled`);
+    await click(save); await wait("fixture.cleanupEnabled");
+    await check("保存后清理开关生效", `document.querySelector('${save}').disabled`);
+    await act("fixture.cleanupMode='defer';document.querySelector('[data-local-cleanup]').scrollIntoView({block:'center'})");
+    await click("[data-local-cleanup]"); await wait("typeof fixture.finishCleanup==='function'");
+    await check("清理中锁定操作并防重复", "document.querySelector('[data-local-cleanup]').disabled&&document.querySelector('.settings-dialog-close').disabled&&fixture.cleanupCalls===1");
+    await act("fixture.finishCleanup()"); await wait("document.querySelector('.local-cleanup-settings [role=status]')");
+    await check("清理显示实际数量空间和跳过项", "document.querySelector('.local-cleanup-settings [role=status]').textContent.includes('3 项')&&document.querySelector('.local-cleanup-settings [role=status]').textContent.includes('1.0 MB')&&document.querySelector('.local-cleanup-settings [role=status]').textContent.includes('跳过 2')");
+    await geometry("清理结果"); await shot("1440x1000-local-cleanup-light");
+    await resize(720,600); await geometry("清理最窄桌面"); await shot("720x600-local-cleanup-light"); await resize(1440,1000);
+    await act("fixture.cleanupMode='error'"); await click("[data-local-cleanup]");
+    await wait("document.querySelector('.local-cleanup-settings [role=alert]')");
+    await check("清理失败显示原因可重试", "document.querySelector('.local-cleanup-settings [role=alert]').textContent.includes('Project is busy')&&!document.querySelector('[data-local-cleanup]').disabled");
+    await click(".local-cleanup-settings [role=switch]"); await click(save); await wait("!fixture.cleanupEnabled");
     await act("document.querySelector('.general-settings-scroll').scrollTop=0");
     await click('.settings-theme-option input[value=dark]');
     await input('#settings-chat-content-width','1260'); await input('#settings-chat-content-font-size','19');
@@ -112,7 +127,7 @@ async function runElectron(config) {
     // Discard the defaults draft by closing with confirmation, then remount from saved preferences.
     await act("fixture.confirmResult=true"); await click('.settings-dialog-close');
     await check("确认丢弃关闭", "fixture.closes===1&&!document.querySelector('[role=dialog]')");
-    await act("fixture.mount()"); await wait("document.querySelectorAll('.general-settings-page [role=switch]:not(:disabled)').length===4");
+    await act("fixture.mount()"); await wait("document.querySelectorAll('.general-settings-fields [role=switch]:not(:disabled)').length===4");
     await act("fixture.confirmResult=false");
     await click('.general-settings-page .general-settings-fields > section:nth-child(4) [role=switch]');
     await click(save); await wait(`document.querySelector('${save}').disabled&&!document.querySelector('.general-settings-page fieldset').disabled`);
@@ -220,7 +235,7 @@ async function runElectron(config) {
     await check("旧项目逆序响应不会覆盖当前项目编辑器", "document.querySelector('.automode-model-row').innerText.includes('工程 Beta')&&!document.querySelector('.automode-footer [role=alert]')");
     // Restore through the actual BackupSettings handlers and shared event while old drafts are mounted.
     await act("fixture.mount();fixture.exerciseBackup=true;fixture.restoredPreferences={'pi-theme':'light','pi-locale':'en','pi-chat-content-width':'1380','pi-chat-content-font-size':'18','pi-thinking-expanded':'false'};fixture.rollbackPreferences={'pi-theme':'dark','pi-locale':'zh-CN','pi-chat-content-width':'1260','pi-chat-content-font-size':'20','pi-thinking-expanded':'true'}");
-    await wait("document.querySelectorAll('.general-settings-page [role=switch]:not(:disabled)').length===4");
+    await wait("document.querySelectorAll('.general-settings-fields [role=switch]:not(:disabled)').length===4");
     await input('#settings-chat-content-width','1800');
     await section('automode'); await wait("document.querySelectorAll('.automode-model-row').length===2");
     await click('.automode-model-row [aria-label="下移"]');
@@ -234,7 +249,7 @@ async function runElectron(config) {
     await check("恢复后保留备份组件和结果回退按钮", "document.querySelector('.backup-settings')===backupHost&&document.querySelector('.backup-result').textContent.includes('Restored 5 items')&&document.querySelector('.backup-result button')!==null");
     await check("恢复不改变设置弹窗尺寸", "(()=>{const r=document.querySelector('.settings-dialog-surface').getBoundingClientRect();return r.width===settingsRect.width&&r.height===settingsRect.height})()");
     await check("恢复清除隐藏的旧常规与自动模式草稿", "!document.querySelector('.general-settings-page')&&!document.querySelector('.automode-header')");
-    await section('general'); await wait("document.querySelector('#settings-chat-content-width')?.value==='1380'&&document.querySelectorAll('.general-settings-page [role=switch]:not(:disabled)').length===4");
+    await section('general'); await wait("document.querySelector('#settings-chat-content-width')?.value==='1380'&&document.querySelectorAll('.general-settings-fields [role=switch]:not(:disabled)').length===4");
     await check("恢复后的常规页从新配置加载且草稿干净", "document.querySelector('input[value=light]').checked&&document.querySelector('#settings-chat-content-font-size').value==='18'&&document.querySelector('.general-settings-page .config-footer-actions button:last-child').disabled&&document.querySelector('.general-settings-fields > section:nth-child(4) [role=switch]').getAttribute('aria-checked')==='false'&&document.querySelector('.general-settings-fields > section:nth-child(5) [role=switch]').getAttribute('aria-checked')==='false'");
     await section('automode'); await wait("document.querySelector('.automode-model-row')?.innerText.includes('工程 Alpha')");
     await check("自动模式旧草稿不覆盖恢复的模型顺序", "document.querySelector('.automode-model-row').innerText.includes('工程 Alpha')&&document.querySelector('.automode-footer-actions button:first-child').disabled");

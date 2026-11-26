@@ -44,27 +44,26 @@ function evaluate(node, bindings = {}) {
 const t = (key, params) => params?.model ? `${params.model} [${key}]` : key;
 const render = (node, bindings) => renderToStaticMarkup(evaluate(node, bindings));
 const attr = (name) => (node) => ts.isJsxAttribute(node) && node.name.getText() === name;
-const labelExpr = (file) => one(file, attr("selectedLabel")).initializer.expression;
-const translation = (file, key) => one(file, (node) => ts.isCallExpression(node)
-  && node.expression.getText() === "t" && node.arguments[0]?.getText() === JSON.stringify(key));
+const labelExpr = (file) => one(file, node => attr("selectedLabel")(node)
+  && node.initializer?.expression?.getText().startsWith("draft.model &&")).initializer.expression;
 
 const discovered = one("ModelsConfig", (node) => ts.isJsxSelfClosingElement(node)
   && node.tagName.getText() === "ModelLabel" && node.getText().includes("model.name"));
 const configured = one("ModelsConfig", (node) => ts.isJsxExpression(node)
   && node.expression?.getText().startsWith("m.id ?"));
 
-test("discovered and configured models show their own channel without mutating the entries", () => {
+test("provider-scoped model lists show names and raw IDs without mutating the entries", () => {
   for (const provider of ["哈尔", "openai-codex"]) {
     const model = Object.freeze({ id: "vendor/shared-id", name: "Shared Model" });
     const html = render(discovered, { model, name: provider });
-    assert.ok(html.includes(`title="Shared Model (${provider})"`));
-    assert.ok(html.includes(`>(${provider})</span>`));
+    assert.ok(html.includes('title="Shared Model"'));
+    assert.ok(!html.includes(`>(${provider})</span>`));
     const configuredHtml = render(configured, { m: model, pName: provider });
-    assert.ok(configuredHtml.includes(`title="vendor/shared-id (${provider})"`));
+    assert.ok(configuredHtml.includes('title="vendor/shared-id"'));
     assert.deepEqual(model, { id: "vendor/shared-id", name: "Shared Model" });
   }
   for (const name of [undefined, ""]) {
-    assert.match(render(discovered, { model: { id: "raw-id", name }, name: "relay" }), /title="raw-id \(relay\)"/);
+    assert.match(render(discovered, { model: { id: "raw-id", name }, name: "relay" }), /title="raw-id"/);
   }
   assert.equal(render(configured, { m: { id: "" }, pName: "relay" }), "i18n.newModel");
   const idLine = one("ModelsConfig", (node) => ts.isJsxExpression(node)
@@ -99,18 +98,23 @@ test("unavailable agent labels use the channel while selection and saves retain 
   assert.equal(evaluate(labelExpr("AgentsConfig"), { draft: { model: "legacy-id" }, selectedModelAvailable: false }),
     "legacy-id [agents.modelUnavailable]");
   const source = sources.AgentsConfig.text;
-  assert.match(source, /onChange=\{\(provider, modelId\) => update\("model", `\$\{provider\}\/\$\{modelId\}`\)\}/);
-  assert.match(source, /JSON\.stringify\(\{ cwd, scope: targetScope, profile: draft \}\)/);
+  const selectionHelper = one("AgentsConfig", node => ts.isFunctionDeclaration(node)
+    && node.name?.getText() === "withProfileModelSelection");
+  const withProfileModelSelection = evaluate(selectionHelper);
+  const callback = one("AgentsConfig", node => attr("onChange")(node)
+    && node.initializer?.expression?.getText().includes('withProfileModelSelection(current, "model",'));
+  let updated = draft;
+  evaluate(callback.initializer.expression, {
+    withProfileModelSelection,
+    setDraft: updater => { updated = updater(updated); },
+  })("new-relay", "vendor/new-id");
+  assert.equal(updated.model, "new-relay/vendor/new-id");
+  assert.equal(updated.modelIdentityVersion, 1);
+  assert.match(source, /JSON\.stringify\(\{\s*cwd,\s*scope: targetScope,\s*profile: draft,/);
   assert.equal(draft.model, "relay/vendor/missing-id");
 });
 
-test("automode inheritance and unavailable selections format only their display values", () => {
-  const inherited = translation("AutomodeConfig", "automode.inheritedModel");
-  for (const [spec, expected] of [["relay/vendor/id", "vendor/id (relay)"], ["default", "default"], ["legacy-id", "legacy-id"]]) {
-    const effective = Object.freeze({ classifierModel: spec });
-    assert.equal(evaluate(inherited, { effective }), `${expected} [automode.inheritedModel]`);
-    assert.equal(effective.classifierModel, spec);
-  }
+test("automode unavailable selections format only their display values", () => {
   const unavailable = one("AutomodeConfig", (node) => ts.isVariableDeclaration(node)
     && node.name.getText() === "selectedLabel").initializer;
   const bindings = { current: "relay/vendor/missing", loading: false, options: [] };

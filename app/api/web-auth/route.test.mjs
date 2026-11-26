@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test, { after, before, beforeEach } from "node:test";
 import { createJiti } from "jiti";
-import { NextRequest } from "next/server.js";
 
 const originalPassword = process.env.PI_DESKTOP_PASSWORD;
 const jiti = createJiti(import.meta.url, {
-  alias: { "@": process.cwd() },
+  alias: {
+    "@": process.cwd(),
+    "next/server": `${process.cwd()}/desktop/shims/next-server.ts`,
+    "next/server.js": `${process.cwd()}/desktop/shims/next-server.ts`,
+  },
   interopDefault: true,
   moduleCache: false,
 });
@@ -21,7 +24,7 @@ after(() => {
 });
 
 function request(method, body, headers = {}) {
-  return new NextRequest("http://localhost/api/web-auth", {
+  const request = new Request("http://localhost/api/web-auth", {
     method,
     headers: {
       Host: "localhost",
@@ -32,6 +35,14 @@ function request(method, body, headers = {}) {
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  Object.defineProperty(request, "cookies", {
+    value: { get: (name) => {
+      const cookie = request.headers.get("cookie") ?? "";
+      const pair = cookie.split(";").map((item) => item.trim()).find((item) => item.startsWith(`${name}=`));
+      return pair ? { name, value: decodeURIComponent(pair.slice(name.length + 1)) } : undefined;
+    } },
+  });
+  return request;
 }
 
 test("logs in with one password and reports the signed session", async () => {

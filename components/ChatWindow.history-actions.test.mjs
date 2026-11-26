@@ -15,17 +15,20 @@ import {createRoot} from 'react-dom/client';
 import {ChatWindow} from './components/ChatWindow';
 import {I18nProvider} from './hooks/useI18n';
 localStorage.setItem('pi-locale','en');
-const f=window.fixture={requests:[],forked:[],errors:[],failure:true,edited:false};
+const f=window.fixture={requests:[],forked:[],errors:[],sources:[],failure:true,edited:false,running:false};
+window.EventSource=class {readyState=1;constructor(){f.sources.push(this);queueMicrotask(()=>this.emit({type:'connected',isStreaming:f.running}));}emit(data){if(this.readyState===1)this.onmessage?.({data:JSON.stringify(data)});}close(){this.readyState=2;}};
+f.start=()=>{f.running=true;f.sources.at(-1).emit({type:'agent_start'});};
 window.addEventListener('error',e=>f.errors.push(e.message));
 window.addEventListener('unhandledrejection',e=>f.errors.push(String(e.reason)));
-f.wait=async check=>{for(let i=0;i<500;i++){if(check())return;await new Promise(r=>setTimeout(r,30));}throw Error('Timed out: '+document.body.textContent);};
+f.wait=async check=>{for(let i=0;i<500;i++){if(check())return;await new Promise(r=>setTimeout(r,30));}throw Error('Timed out: '+document.body.textContent+' '+JSON.stringify({running:f.running,forked:f.forked,requests:f.requests}));};
 const user={role:'user',content:'当前源码版本号多少',timestamp:1};
 const assistant={role:'assistant',content:[{type:'text',text:'当前本机源码的默认打包版本是 0.0.11。'}],timestamp:2,api:'openai-completions',provider:'removed-provider',model:'removed-model',stopReason:'stop',usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
 window.fetch=async(input,options={})=>{
  const u=new URL(String(input),'https://fixture.invalid'),body=options.body?JSON.parse(options.body):null;
  f.requests.push({url:u.pathname,body});
  if(u.pathname==='/api/models')return Response.json({models:{},modelList:[]});
- if(u.pathname==='/api/sessions/fixture/state'||(u.pathname==='/api/agent/fixture'&&options.method!=='POST'))return Response.json({running:false,runtimeActive:false});
+ if(u.pathname==='/api/sessions/fixture/state'||(u.pathname==='/api/agent/fixture'&&options.method!=='POST'))return Response.json({running:f.running,runtimeActive:true,state:{isStreaming:f.running}});
+ if(u.pathname==='/api/agent/fixture'&&body?.type==='get_tools')return Response.json({success:true,data:[]});
  if(u.pathname==='/api/sessions/fixture/questions')return Response.json({questions:[]});
  if(u.pathname==='/api/sessions/fixture')return Response.json({sessionId:'fixture',filePath:'fixture.jsonl',tree:[],leafId:f.edited?'marker':'a1',context:{messages:f.edited?[]:[user,assistant],entryIds:f.edited?[]:['u1','a1'],oldestEntryId:f.edited?null:'u1',hasMore:false,thinkingLevel:'off',model:{provider:'removed-provider',modelId:'removed-model'}}});
  if(u.pathname==='/api/agent/fixture'&&['fork','navigate_tree'].includes(body?.type)){
@@ -88,10 +91,15 @@ app.whenReady().then(async()=>{let win;try{
  await click('Edit from here');await js("fixture.wait(()=>fixture.requests.filter(r=>r.body?.type==='navigate_tree').length===1)");
  win.webContents.sendInputEvent({type:'mouseMove',x:20,y:400});await js("fixture.wait(()=>!document.querySelector('.notice-shelf-item'))");
  await js('fixture.failure=false');await click('New session');await js("fixture.wait(()=>fixture.forked[0]==='child')");
+ await js("fixture.start();fixture.wait(()=>![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Edit from here')&&[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='New session'))");
+ await click('New session');await js("fixture.wait(()=>fixture.forked.length===2)");
+ if(!await js('fixture.running'))throw Error('Source run was stopped by fork');
+ if(${JSON.stringify(Boolean(shots))}){const image=await win.webContents.capturePage();fs.writeFileSync(${JSON.stringify(shots || "")}+'/history-running.png',image.toPNG());}
+ await js("fixture.running=false;fixture.sources.at(-1).emit({type:'agent_end'});fixture.sources.at(-1).emit({type:'agent_settled'});fixture.wait(()=>[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Edit from here'))");
  await click('Edit from here');await js("fixture.wait(()=>document.querySelector('textarea').value==='当前源码版本号多少')");
  const report=await js("({errors:fixture.errors,forked:fixture.forked,commands:fixture.requests.filter(r=>r.body).map(r=>r.body),edited:fixture.edited,text:document.querySelector('textarea').value})");
  report.network=network;console.log('HISTORY_BUTTON_RESULTS '+JSON.stringify(report));
- if(report.errors.length||network.length||report.commands.some(c=>!['fork','navigate_tree'].includes(c.type))||report.commands.length!==4)throw Error('Unexpected history button result');
+ if(report.errors.length||network.length||report.commands.some(c=>!['fork','navigate_tree','get_tools'].includes(c.type))||report.commands.filter(c=>c.type!=='get_tools').length!==5)throw Error('Unexpected history button result');
 }catch(e){console.error(e.stack);process.exitCode=1;}finally{win?.destroy();app.exit(process.exitCode||0);}});`;
     await writeFile(join(dir, "runner.cjs"), runner);
     const require = createRequire(import.meta.url), env = { ...process.env };

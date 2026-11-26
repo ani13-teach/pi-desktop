@@ -20,7 +20,7 @@ assert.ok(npmCli, "The current Node runtime must ship an npm JS entry for offlin
 const digest = async path => createHash("sha256").update(await readFile(path)).digest("hex");
 const inputHash = await digest(backendPath), manifestHash = await digest(manifestPath);
 const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-const expectedIds = ["automode", "codemode", "model-thinking-memory", "pi-mcp", "pi-rpiv-todo", "pi-subagents", "pi-tool-search", "project-command-bash", "responses-instructions"];
+const expectedIds = ["automode", "codemode", "model-thinking-memory", "pi-grill-me", "pi-mcp", "pi-rpiv-todo", "pi-subagents", "pi-tool-search", "project-command-bash", "responses-instructions"];
 assert.equal(manifest.schema, 1);
 assert.deepEqual(manifest.plugins.map(plugin => plugin.id).sort(), expectedIds);
 const officialEntries = manifest.plugins.flatMap(plugin => plugin.extensions ?? [plugin.entry]).map(path => resolve(dirname(backendPath), path));
@@ -186,7 +186,7 @@ require("node:module").syncBuiltinESMExports();
   await registerWorkspace();
   let plugins = await listing();
   const officials = plugins.packages.filter(pkg => pkg.kind === "official");
-  check("all nine official plugins come from the built manifest", officials.length === 9 && expectedIds.every(id => officials.some(pkg => pkg.officialId === id && pkg.source === "builtin:" + id && !pkg.canCheckForUpdates && !pkg.disabled && pkg.status === "loaded")));
+  check("all official plugins come from the built manifest", officials.length === expectedIds.length && expectedIds.every(id => officials.some(pkg => pkg.officialId === id && pkg.source === "builtin:" + id && !pkg.canCheckForUpdates && !pkg.disabled && pkg.status === "loaded")));
   for (const scope of ["global", "project"]) {
     check(scope + " installed npm fixture is server-classified npm", plugins.packages.some(pkg => pkg.source === npmSource(scope) && pkg.scope === scope && pkg.kind === "npm" && canonical(pkg.installedPath) === canonical(dirname(npmEntry(scope)))));
     check(scope + " local declaration is server-classified local", plugins.packages.some(pkg => pkg.source === localPath && pkg.scope === scope && pkg.kind === "local"));
@@ -237,7 +237,7 @@ require("node:module").syncBuiltinESMExports();
   active = start();
   await registerWorkspace();
   plugins = await listing();
-  check("official off switches survive a fresh backend process", plugins.packages.filter(pkg => pkg.kind === "official").length === 9 && plugins.packages.filter(pkg => pkg.kind === "official").every(pkg => pkg.disabled && pkg.status === "disabled"));
+  check("official off switches survive a fresh backend process", plugins.packages.filter(pkg => pkg.kind === "official").length === expectedIds.length && plugins.packages.filter(pkg => pkg.kind === "official").every(pkg => pkg.disabled && pkg.status === "disabled"));
   check("all removed declarations and standalone files stay absent after restart", plugins.standaloneExtensions.length === 0 && plugins.packages.filter(pkg => pkg.kind !== "official").length === 2 && plugins.packages.filter(pkg => pkg.kind !== "official").every(pkg => ["global", "project"].some(scope => pkg.source === "npm:" + retainedName(scope))));
   const beforeAudit = await audit();
   loaded = await sessionState();

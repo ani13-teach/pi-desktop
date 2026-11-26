@@ -45,6 +45,13 @@
    */
   const checkModelPickers = async (page) => {
     if (page.querySelector("datalist")) throw new Error("the model fields still offer a <datalist> hint list");
+    if (!page.querySelector(".automode-model")) {
+      const addLabels = ["添加模型", "新增模型", "Add model"];
+      const add = [...page.querySelectorAll(".automode-model-header button")]
+        .find(button => addLabels.some(label => button.textContent.includes(label)));
+      if (!add) throw new Error("the empty model list has no add button");
+      add.click();
+    }
     const fields = await waitFor(() => {
       const loaded = [...page.querySelectorAll(".model-selector.is-field")];
       return loaded.length > 0 ? loaded : null;

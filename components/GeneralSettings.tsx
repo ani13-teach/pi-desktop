@@ -18,6 +18,7 @@ import { setupPushSubscription } from "@/lib/push-client";
 import { ConfigButton, ConfigFooter, ConfigSwitch } from "./SettingsUi";
 
 interface Props {
+  cwd: string | null;
   sessionId: string | null;
   onSessionReloaded: () => void;
   quoteSelectionEnabled: boolean;
@@ -35,6 +36,7 @@ interface GeneralDraft {
   locale: Locale;
   code: boolean | null;
   shell: boolean | null;
+  cleanup: boolean | null;
 }
 
 type IconKind = "appearance" | "chat" | "quick" | "code" | "shell" | "push" | "language" | "info" | "logs";
@@ -65,11 +67,11 @@ function Row({ label, hint, children, className = "" }: { label: string; hint?: 
   return <div className={`general-setting-row ${className}`}><div className="general-setting-copy"><span>{label}</span>{hint && <p>{hint}</p>}</div><div className="general-setting-control">{children}</div></div>;
 }
 
-export function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, onQuoteSelectionChange, onDirtyChange, onSavingChange }: Props) {
+export function GeneralSettings({ cwd, sessionId, onSessionReloaded, quoteSelectionEnabled, onQuoteSelectionChange, onDirtyChange, onSavingChange }: Props) {
   const { locale, setLocale, supportedLocales, t } = useI18n();
   const { preference, setThemePreference } = useTheme();
   const { width: chatContentWidth, setWidth: setChatContentWidth, fontSize, setFontSize } = useChatAppearance();
-  const initial: GeneralDraft = { theme: preference, width: chatContentWidth, fontSize, thinking: isThinkingExpandedByDefault(), quote: quoteSelectionEnabled, locale, code: null, shell: null };
+  const initial: GeneralDraft = { theme: preference, width: chatContentWidth, fontSize, thinking: isThinkingExpandedByDefault(), quote: quoteSelectionEnabled, locale, code: null, shell: null, cleanup: null };
   const [draft, setDraft] = useState<GeneralDraft>(initial);
   const [baseline, setBaseline] = useState<GeneralDraft>(initial);
   const baselineRef = useRef(baseline);
@@ -90,10 +92,14 @@ export function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEn
   const [exportingLog, setExportingLog] = useState(false);
   const exportingLogRef = useRef(false);
   const [logStatus, setLogStatus] = useState<{ kind: "ok" | "error"; message: string } | null>(null);
+  const [cleanupLoaded, setCleanupLoaded] = useState(false);
+  const localCleanupRef = useRef(false);
+  const [localCleanupWorking, setLocalCleanupWorking] = useState(false);
+  const [localCleanupStatus, setLocalCleanupStatus] = useState<{ kind: "ok" | "error"; message: string } | null>(null);
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
 
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
-  useEffect(() => { onSavingChange(saving); }, [saving, onSavingChange]);
+  useEffect(() => { onSavingChange(saving || localCleanupWorking); }, [saving, localCleanupWorking, onSavingChange]);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -132,6 +138,18 @@ export function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEn
 
   useEffect(() => {
     let cancelled = false;
+    if (!window.piDesktop?.getLocalCleanupEnabled) return;
+    void window.piDesktop.getLocalCleanupEnabled().then(enabled => {
+      if (cancelled) return;
+      setDraft(current => ({ ...current, cleanup: enabled }));
+      setBaseline(current => ({ ...current, cleanup: enabled }));
+      setCleanupLoaded(true);
+    }).catch(cause => { if (!cancelled) setLocalCleanupStatus({ kind: "error", message: String(cause) }); });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
     void fetch("/api/web-auth").then(response => response.ok ? response.json() : null)
       .then((body: { enabled?: boolean } | null) => { if (!cancelled) setWebAuthEnabled(body?.enabled === true); }).catch(() => {});
     return () => { cancelled = true; };
@@ -147,6 +165,7 @@ export function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEn
   };
   const save = async () => {
     if (savingRef.current || !dirty) return;
+    if (localCleanupRef.current) return;
     savingRef.current = true; setSaving(true); setError(""); setSaved(false);
     let shouldReload = reloadNeeded;
     try {
@@ -164,6 +183,14 @@ export function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEn
         baselineRef.current = next;
         if (mounted.current) { setBaseline(next); if (sessionId) setReloadNeeded(true); }
         shouldReload = true;
+      }
+      if (draft.cleanup !== null && draft.cleanup !== baselineRef.current.cleanup) {
+        if (!window.piDesktop?.setLocalCleanupEnabled) throw new Error(t("settingsUi.cleanupUnavailable"));
+        const value = await window.piDesktop.setLocalCleanupEnabled(draft.cleanup);
+        if (value !== draft.cleanup) throw new Error(t("settingsUi.cleanupFailed"));
+        baselineRef.current = { ...baselineRef.current, cleanup: value };
+        if (mounted.current) setBaseline(baselineRef.current);
+        window.dispatchEvent(new Event("pi-local-cleanup-changed"));
       }
       if (!mounted.current) return;
       setThemePreference(draft.theme);
@@ -183,7 +210,7 @@ export function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEn
     }
   };
   const reset = () => {
-    setDraft(current => ({ ...current, theme: "auto", width: CHAT_CONTENT_WIDTH_DEFAULT, fontSize: CHAT_CONTENT_FONT_SIZE_DEFAULT, thinking: false, quote: true, code: current.code === null ? null : false, shell: current.shell === null ? null : false }));
+    setDraft(current => ({ ...current, theme: "auto", width: CHAT_CONTENT_WIDTH_DEFAULT, fontSize: CHAT_CONTENT_FONT_SIZE_DEFAULT, thinking: false, quote: true, code: current.code === null ? null : false, shell: current.shell === null ? null : false, cleanup: current.cleanup === null ? null : false }));
     setSaved(false); setError("");
   };
   const registerPush = async () => {
@@ -198,6 +225,23 @@ export function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEn
       if (mounted.current) setPushStatus({ kind: "error", message: `${t("settings.pushRegisterFailed")} ${cause instanceof Error ? cause.message : String(cause)}` });
     } finally { if (mounted.current) setPushRegistering(false); }
   };
+  const cleanNow = async () => {
+    if (!cwd || localCleanupRef.current || savingRef.current) return;
+    localCleanupRef.current = true;
+    setLocalCleanupWorking(true);
+    setLocalCleanupStatus(null);
+    try {
+      if (!window.piDesktop?.cleanLocalArtifacts) throw new Error(t("settingsUi.cleanupUnavailable"));
+      const result = await window.piDesktop.cleanLocalArtifacts(cwd);
+      if (mounted.current) setLocalCleanupStatus({ kind: "ok", message: t("settingsUi.cleanupComplete", { count: result.removed, size: formatBytes(result.bytes), skipped: result.skipped }) });
+    } catch (cause) {
+      if (mounted.current) setLocalCleanupStatus({ kind: "error", message: `${t("settingsUi.cleanupFailed")} ${cause instanceof Error ? cause.message : String(cause)}` });
+    } finally {
+      localCleanupRef.current = false;
+      if (mounted.current) setLocalCleanupWorking(false);
+    }
+  };
+  const formatBytes = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`;
   const exportCacheLog = async () => {
     if (exportingLogRef.current) return;
     exportingLogRef.current = true; setExportingLog(true); setLogStatus(null);
@@ -253,6 +297,12 @@ export function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEn
           {loadErrors.shell && <p role="alert" className="settings-general-error">{loadErrors.shell} <ConfigButton size="small" onClick={() => setLoadVersion(value => value + 1)}>{t("settingsUi.retry")}</ConfigButton></p>}
         </Section>}
       </fieldset>
+      <section className="settings-general-section general-card local-cleanup-settings">
+        <header className="general-card-heading"><GeneralSettingsIcon kind="logs" /><div><h3 className="settings-general-heading">{t("settingsUi.cleanupTitle")}</h3><p className="settings-general-description">{t("settingsUi.cleanupHint")}</p></div></header>
+        <Row label={t("settingsUi.cleanupEnabled")}><ConfigSwitch checked={draft.cleanup === true} label={t("settingsUi.cleanupEnabled")} disabled={!cleanupLoaded || saving || localCleanupWorking} onChange={value => update("cleanup", value)} /></Row>
+        <Row label={t("settingsUi.cleanupNow")}><ConfigButton data-local-cleanup disabled={!cwd || !cleanupLoaded || saving || localCleanupWorking} onClick={() => void cleanNow()}>{localCleanupWorking ? t("settingsUi.cleanupWorking") : t("settingsUi.cleanupNow")}</ConfigButton></Row>
+        {localCleanupStatus && <p role={localCleanupStatus.kind === "error" ? "alert" : "status"} className={`general-feedback ${localCleanupStatus.kind === "error" ? "is-error" : ""}`}>{localCleanupStatus.message}</p>}
+      </section>
       <Section icon="logs" title={t("settingsUi.cacheLogTitle")} hint={t("settingsUi.cacheLogHint")}>
         <Row label={t("settingsUi.cacheLogExport")}><ConfigButton data-cache-log-export disabled={exportingLog || saving} onClick={() => void exportCacheLog()}>{exportingLog ? t("settingsUi.cacheLogExporting") : t("settingsUi.cacheLogExport")}</ConfigButton></Row>
         {logStatus && <p role={logStatus.kind === "error" ? "alert" : "status"} className={`general-feedback cache-log-feedback ${logStatus.kind === "error" ? "is-error" : ""}`}>{logStatus.message}</p>}

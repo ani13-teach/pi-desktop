@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { SessionSidebar } from "./SessionSidebar";
 import { ChatWindow } from "./ChatWindow";
-import { FileViewer } from "./FileViewer";
+import { FileViewer } from "./DeferredFileViewer";
 import { LinkedFileExplorer } from "./LinkedFileExplorer";
 import { TabBar, type Tab } from "./TabBar";
 import { openFileTab, saveFileViewerState } from "./file-tab-state";
@@ -1133,6 +1133,34 @@ export function AppShell() {
     return () => controller.abort();
   }, [projectTrustCwd]);
 
+  useEffect(() => {
+    if (!projectTrustCwd || !window.piDesktop?.getLocalCleanupEnabled || !window.piDesktop.cleanLocalArtifacts) return;
+    let cancelled = false;
+    let running = false;
+    const runIfDue = async () => {
+      if (running || cancelled) return;
+      running = true;
+      try {
+        if (!await window.piDesktop?.getLocalCleanupEnabled() || cancelled) return;
+        const key = `pi-local-cleanup:last:${projectTrustCwd}`;
+        const now = Date.now();
+        try {
+          const previous = Number(localStorage.getItem(key) || 0);
+          if (previous && now - previous < 24 * 60 * 60 * 1000) return;
+        } catch { return; }
+        if (cancelled) return;
+        await window.piDesktop?.cleanLocalArtifacts(projectTrustCwd);
+        try { localStorage.setItem(key, String(Date.now())); } catch { /* browser storage unavailable */ }
+      } catch { /* Busy projects retry at the next check. */ }
+      finally { running = false; }
+    };
+    const check = () => { void runIfDue(); };
+    check();
+    window.addEventListener("pi-local-cleanup-changed", check);
+    const timer = window.setInterval(check, 60 * 60 * 1000);
+    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener("pi-local-cleanup-changed", check); };
+  }, [projectTrustCwd]);
+
   const handleTrustProject = useCallback(async () => {
     if (!projectTrustCwd || projectTrustBusy) return;
     setProjectTrustBusy(true);
@@ -1194,7 +1222,7 @@ export function AppShell() {
         onRunningSessionIdsChange={handleRunningSessionIdsChange}
         onSessionsChange={handleSessionsChange}
       />
-      <div style={{ padding: "8px", flexShrink: 0, display: "flex", justifyContent: "space-between", gap: 4 }}>
+      <div className="sidebar-footer" style={{ padding: "8px", flexShrink: 0, display: "flex", justifyContent: "space-between", gap: 4 }}>
         {([
           ["models", translate("common.models")],
           ["skills", translate("common.skills")],
@@ -1878,7 +1906,7 @@ export function AppShell() {
         }
       }
     `}</style>
-    <div style={{
+    <div className="app-shell" style={{
       display: "flex",
       width: "100%",
       height: "var(--app-viewport-height, 100dvh)",
@@ -1909,7 +1937,7 @@ export function AppShell() {
         className={`sidebar-container${sidebarOpen ? " sidebar-open" : " sidebar-closed"}${mobileSidebarReady ? "" : " sidebar-mobile-pending"}${sidebarResizer.isResizing ? " sidebar-resizing" : ""}`}
         style={{
           "--sidebar-width": `${sidebarResizer.width}px`,
-          background: "var(--bg-panel)",
+          background: "var(--sidebar-surface, var(--bg-panel))",
           borderRight: "1px solid var(--border)",
           display: "flex",
           flexDirection: "column",
@@ -1934,7 +1962,7 @@ export function AppShell() {
       {/* Center: chat */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
         {/* Top bar with sidebar toggle */}
-        <div ref={topBarRef} style={{ flexShrink: 0, background: "var(--bg-panel)" }}>
+        <div ref={topBarRef} className="app-toolbar" style={{ flexShrink: 0, background: "var(--toolbar-surface, var(--bg-panel))" }}>
         <div style={{ display: "flex", alignItems: "center", position: "relative", borderBottom: "1px solid var(--border)", height: "calc(36px + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>
           <button
             onClick={handleSidebarToggle}
@@ -2414,7 +2442,7 @@ export function AppShell() {
           flexShrink: 0,
           height: "calc(36px + env(safe-area-inset-top))",
           paddingTop: "env(safe-area-inset-top)",
-          background: "var(--bg-panel)",
+          background: "var(--toolbar-surface, var(--bg-panel))",
           borderBottom: "1px solid var(--border)",
         }}>
           <div style={{ flex: 1, overflow: "hidden" }}>

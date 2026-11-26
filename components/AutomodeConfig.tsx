@@ -33,7 +33,7 @@ import { automodePluginStatus, type AutomodePlugin, type AutomodeRuntime } from 
  */
 
 interface AutomodeResponse {
-  builtin: { version: null; basedOn: null };
+  builtin: { version: string | null; basedOn: string | null };
   plugin: AutomodePlugin;
   trusted: boolean;
   global: { values: Record<string, unknown>; error: string | null };

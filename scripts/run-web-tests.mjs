@@ -1,8 +1,7 @@
 /**
- * Runs the pi-desktop UI and business-logic tests.
+ * Runs the pi-desktop API, UI and business-logic tests.
  *
- * Eight files depend on entry points absent from this build. Some also
- * contain shared settings checks, so skipping them loses that coverage too.
+ * API handlers use the desktop Next.js compatibility shim through their test adapters.
  */
 import { spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
@@ -70,9 +69,8 @@ function collect(dir) {
   return out;
 }
 
-const files = [...collect("lib"), ...collect("components"), ...collect("hooks")].sort();
-console.log(`running ${files.length} test files (${SKIP.length} files excluded; includes mixed web/shared tests)`);
-console.log("app/api tests are not collected: their direct Next imports need a separate test adapter.");
+const files = [...collect("app/api"), ...collect("lib"), ...collect("components"), ...collect("hooks")].sort();
+console.log(`running ${files.length} test files (${SKIP.length} files excluded; includes API, web and shared tests)`);
 if (SKIP_TESTS.length > 0) {
   console.log(`filtering ${SKIP_TESTS.length} tests that cannot pass on this host (see SKIP_TESTS for the reason each one is environment-bound)`);
 }

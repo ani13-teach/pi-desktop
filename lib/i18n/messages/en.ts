@@ -428,6 +428,7 @@ export const enLocale: LocalePlugin = {
     "files.addAllUploadedFiles": "Add all uploaded files to chat",
     "files.dismissUploadResults": "Dismiss upload results",
     "files.loading": "Loading files...",
+    "files.viewerLoadFailed": "Could not load the file viewer.",
     "files.noFiles": "No files found",
     "files.explorer": "Explorer",
     "files.location": "Location",

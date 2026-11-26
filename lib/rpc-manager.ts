@@ -173,7 +173,7 @@ export function resolveSessionIdleTimeoutMs(
 
 const SESSION_IDLE_TIMEOUT_MS = resolveSessionIdleTimeoutMs();
 
-const SESSION_REPLACEMENT_COMMAND_TYPES = new Set(["fork", "clone"]);
+const SESSION_REPLACEMENT_COMMAND_TYPES = new Set(["clone"]);
 const COMMANDS_ALLOWED_DURING_SESSION_REPLACEMENT = new Set([
   "get_state",
   "get_session_stats",
@@ -920,14 +920,7 @@ export class AgentSessionWrapper {
       }
 
       case "fork": {
-        if (this.isSessionRunningForReplacement()) {
-          throw new Error("Cannot fork while the session is running");
-        }
-        return this.withSessionReplacement("fork", async () => {
-          const result = forkSessionHistory(this.inner.sessionManager, this.inner.sessionFile, command.entryId as string);
-          if (!result.cancelled) await this.shutdownAfterSessionReplacement("fork");
-          return result;
-        });
+        return forkSessionHistory(this.inner.sessionManager, this.inner.sessionFile, command.entryId as string);
       }
 
       case "fork_branch": {

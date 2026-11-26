@@ -9,3 +9,8 @@ declare module "*.module.css" {
 }
 
 declare module "*.css";
+
+declare module "deferred-module-url:*" {
+  const url: string;
+  export default url;
+}

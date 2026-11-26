@@ -48,7 +48,7 @@ const f = window.fixture = {
   failNextPut: false, holdPut: false, releasePut: null, reloads: 0, closes: 0,
   messages: mcpMessages("zh-CN"), snapshot: () => clone(state),
   activate: () => Object.assign(state.session, {
-    runtimeActive: true, provider: "builtin", activeTools: ["codemode", "tool_search"],
+    runtimeActive: true, provider: "plugin", activeTools: ["codemode", "tool_search"],
     snapshot: { generation: state.session.generation, started: true, errors: [], autoEnableCodemode: true,
       servers: [{ name: "rea", source: "C:/fixture/global/mcp.json", scope: "global", enabled: true,
         exposure: "codemode", state: "connected", tools: [{ name: "fixture_probe", callable: true, exposure: "codemode" }],
@@ -98,7 +98,7 @@ window.fetch = async (input, init = {}) => {
   }
   if (method === "POST" && body?.sessionId === "fixture-session" && ["apply", "check"].includes(body?.action)
     && Object.keys(body).every(key => ["sessionId", "action"].includes(key))) {
-    if (!state.session.runtimeActive || state.session.provider !== "builtin") return reject("Inactive runtime action");
+    if (!state.session.runtimeActive || state.session.provider !== "plugin") return reject("Inactive runtime action");
     if (body.action === "apply") {
       state.session.generation++;
       state.session.snapshot.generation = state.session.generation;

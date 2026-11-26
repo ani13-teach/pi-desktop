@@ -6,7 +6,7 @@ import test from "node:test";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, {
-  alias: { "@": process.cwd() },
+  alias: { "@": process.cwd(), "next/server": `${process.cwd()}/desktop/shims/next-server.ts` },
   interopDefault: true,
   moduleCache: false,
 });

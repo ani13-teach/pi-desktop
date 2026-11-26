@@ -18,17 +18,17 @@ if(process.platform==="win32"&&inside(home,await fs.realpath(base))){
   base=await fs.realpath(path.join(process.env.PUBLIC??path.join(path.dirname(home),"Public"),"Documents"));
   if(inside(home,base))throw new Error("Cannot isolate SDK ancestor discovery outside the user home");
 }
-const temp=await fs.mkdtemp(path.join(base,"pi-desktop-tests-"));
+const temp=await fs.mkdtemp(path.join(base,"pi-t-"));
 const env={...process.env};
 for(const key of Object.keys(env))if(/API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|CLIENT_KEY|NPM_CONFIG_USERCONFIG|^(?:PI_|XDG_|OPENAI|ANTHROPIC|GOOGLE|GEMINI|AWS_|AZURE_|GCP_|CLOUDSDK_|VERTEX_)/i.test(key))delete env[key];
-Object.assign(env,{HOME:temp,USERPROFILE:temp,APPDATA:path.join(temp,"appdata"),LOCALAPPDATA:path.join(temp,"localappdata"),PI_CODING_AGENT_DIR:path.join(temp,"agent"),TEMP:path.join(temp,"tmp"),TMP:path.join(temp,"tmp")});
+Object.assign(env,{HOME:temp,USERPROFILE:temp,APPDATA:path.join(temp,"appdata"),LOCALAPPDATA:path.join(temp,"localappdata"),PI_CODING_AGENT_DIR:path.join(temp,".pi","agent"),TEMP:temp,TMP:temp,PATH:path.join(root,"node_modules",".bin")+(process.platform==="win32"?";":":")+(process.env.PATH??"")});
 let failed=false;
 try {
   await ensurePrivateDirectory(temp);
   for(const dir of [env.APPDATA,env.LOCALAPPDATA,env.PI_CODING_AGENT_DIR,env.TEMP])await fs.mkdir(dir,{recursive:true});
   const pkg=JSON.parse(await fs.readFile(path.join(root,"package.json"),"utf8"));
   for(const suite of selection==="all"?["web","desktop","backup"]:[selection]){
-    const args=suite==="web"?["scripts/run-web-tests.mjs","--serial","--tap"]:pkg.scripts["test:"+suite].split(" ").slice(1);
+    const args=suite==="web"?["scripts/run-web-tests.mjs","--tap"]:pkg.scripts["test:"+suite].split(" ").slice(1);
     if(suite!=="web")args.splice(args.indexOf("--test")+1,0,"--test-concurrency=1","--test-reporter=tap");
     console.log("\n=== Isolated "+suite+" suite ===");
     const child=spawn(process.execPath,args,{cwd:root,env,stdio:"inherit"});

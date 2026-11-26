@@ -355,15 +355,17 @@ function PiDesktopTitle() {
   return (
     <button
       onClick={handleClick}
+      title={target}
       style={{
+        display: "flex", alignItems: "center", gap: 5, flex: "1 1 0", minWidth: 0, overflow: "hidden",
         background: "none", border: "none", padding: 0, cursor: "default",
-        fontWeight: 700, fontSize: 15, letterSpacing: "-0.01em",
+        fontWeight: 700, fontSize: 13, letterSpacing: "-0.01em",
         color: showVersion ? "var(--accent)" : "var(--text)",
-        fontFamily: "var(--font-mono)",
-        minWidth: "6ch",
+        fontFamily: "inherit",
       }}
     >
-      {display}
+      <img className="brand-icon" src="/icons/pi-desktop.svg" width={20} height={20} alt="" />
+      <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{display}</span>
     </button>
   );
 }
@@ -1030,6 +1032,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       )}
       {/* Header */}
       <div
+        className="session-sidebar-header"
         style={{
           padding: "12px 10px 10px",
           borderBottom: "1px solid var(--border)",
@@ -1038,7 +1041,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
           <PiDesktopTitle />
-          <div style={{ display: "flex", gap: 6 }}>
+          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
             {/* Own label on purpose: this reloads the whole window rather than the session list, and
                 upstream's source-shape test forbids the sidebar.refresh label on a button here. */}
             <button
@@ -1113,6 +1116,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         {/* CWD picker */}
         <div ref={dropdownRef} style={{ position: "relative" }}>
           <button
+            className="sidebar-select"
             onClick={() => setDropdownOpen((v) => !v)}
             title={selectedProject?.root ?? selectedCwd ?? ""}
             style={{
@@ -1120,7 +1124,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               display: "flex",
               alignItems: "center",
               padding: "6px 10px",
-              background: selectedCwd ? "var(--bg-hover)" : "rgba(37,99,235,0.06)",
+              background: selectedCwd ? "var(--sidebar-control-bg, var(--bg-hover))" : "rgba(37,99,235,0.06)",
               border: selectedCwd ? "1px solid var(--border)" : "1px solid rgba(37,99,235,0.4)",
               borderRadius: 7,
               cursor: "pointer",
@@ -1365,6 +1369,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           return (
             <div ref={wtDropdownRef} style={{ position: "relative", marginTop: 6 }}>
               <button
+                className="sidebar-select"
                 onClick={() => setWtDropdownOpen((v) => !v)}
                  title={currentWorktree ? t("sidebar.switchWorktreeTitle", { path: currentWorktree.path }) : t("sidebar.switchWorktree")}
                 style={{
@@ -1375,7 +1380,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                   alignItems: "center",
                   gap: 6,
                   padding: "0 10px",
-                  background: "var(--bg-hover)",
+                  background: "var(--sidebar-control-bg, var(--bg-hover))",
                   border: "1px solid var(--border)",
                   borderRadius: 7,
                   cursor: "pointer",
@@ -2134,14 +2139,17 @@ function SessionItem({
     <div
       onClick={confirmDelete || renaming ? undefined : onClick}
       onContextMenu={confirmDelete || renaming ? undefined : handleContextMenu}
+      className="sidebar-session-row"
+      data-selected={isSelected || undefined}
+      data-destructive={confirmDelete || undefined}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => { setHovered(false); }}
       style={{
         height: SESSION_LIST_ITEM_HEIGHT,
         display: "flex",
         alignItems: "center",
-        paddingLeft: 14,
-        paddingRight: 8,
+        paddingLeft: "var(--session-row-padding-left, 14px)",
+        paddingRight: "var(--session-row-padding-right, 8px)",
         cursor: confirmDelete || renaming ? "default" : "pointer",
         background: confirmDelete
           ? "rgba(239,68,68,0.06)"

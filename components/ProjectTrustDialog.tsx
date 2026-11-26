@@ -42,9 +42,9 @@ export function ProjectTrustDialog({
           width: 440,
           maxWidth: "100%",
           border: "1px solid var(--border)",
-          borderRadius: 8,
+          borderRadius: "var(--dialog-radius, 8px)",
           background: "var(--bg-panel)",
-          boxShadow: "0 12px 36px rgba(0,0,0,0.24)",
+          boxShadow: "var(--dialog-shadow, 0 12px 36px rgba(0,0,0,0.24))",
           overflow: "hidden",
         }}
       >

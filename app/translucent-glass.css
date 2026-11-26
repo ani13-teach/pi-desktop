@@ -1,0 +1,157 @@
+:root {
+  --sidebar-surface: var(--bg-panel);
+  --toolbar-surface: var(--bg-panel);
+  --sidebar-control-bg: var(--bg-hover);
+  --composer-shadow: 0 1px 2px rgb(15 23 42 / 4%), 0 8px 24px -12px rgb(15 23 42 / 10%);
+}
+
+:root:not([data-theme]),
+[data-theme="light"] {
+  --sidebar-surface: linear-gradient(155deg, rgb(246 250 255 / 97%) 0%, rgb(232 241 253 / 95%) 55%, rgb(225 238 251 / 97%) 100%);
+  --toolbar-surface: linear-gradient(110deg, rgb(249 252 255 / 98%), rgb(238 245 255 / 94%));
+  --sidebar-control-bg: rgb(255 255 255 / 66%);
+  --composer-shadow: 0 2px 4px rgb(34 67 119 / 3%), 0 10px 30px -16px rgb(38 82 145 / 22%);
+  --session-row-padding-left: 8px;
+  --session-row-padding-right: 2px;
+  --dialog-radius: 16px;
+  --dialog-shadow: 0 24px 80px -16px rgb(26 57 104 / 30%), 0 4px 16px rgb(26 57 104 / 8%);
+}
+
+.chat-composer {
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  box-shadow: var(--composer-shadow);
+}
+
+.chat-composer:not(.is-compact):focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent), var(--composer-shadow);
+}
+
+.chat-composer:not(.is-compact):is(.is-streaming, .is-bash):focus-within {
+  box-shadow: var(--composer-shadow);
+}
+
+.app-shell button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.brand-icon {
+  display: block;
+  flex-shrink: 0;
+}
+
+:where(:root:not([data-theme]), [data-theme="light"]) .sidebar-container {
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 75%);
+}
+
+:where(:root:not([data-theme]), [data-theme="light"]) .session-sidebar-header {
+  border-bottom-color: color-mix(in srgb, var(--border) 65%, transparent) !important;
+}
+
+:where(:root:not([data-theme]), [data-theme="light"]) .sidebar-select {
+  border-radius: 8px !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 80%), 0 2px 5px rgb(39 76 127 / 3%);
+}
+
+:where(:root:not([data-theme]), [data-theme="light"]) .sidebar-session-row {
+  margin-inline: 6px;
+  border-radius: 10px;
+}
+
+:where(:root:not([data-theme]), [data-theme="light"]) .sidebar-session-row[data-selected] {
+  color: var(--accent);
+  background-image: linear-gradient(105deg, rgb(37 99 235 / 4%), rgb(255 255 255 / 12%));
+}
+
+:where(:root:not([data-theme]), [data-theme="light"]) .sidebar-footer {
+  background: linear-gradient(180deg, transparent, rgb(255 255 255 / 25%));
+}
+
+:where(:root:not([data-theme]), [data-theme="light"]) .app-toolbar {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 90%);
+}
+
+:where(:root:not([data-theme]), [data-theme="light"]) .app-toolbar button:not(:disabled):hover {
+  background-color: var(--bg-hover) !important;
+}
+
+:where(:root:not([data-theme]), [data-theme="light"]) .chat-composer-controls > div > button:not(:disabled):hover,
+:where(:root:not([data-theme]), [data-theme="light"]) .chat-composer-controls .model-selector > button:not(:disabled):hover {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+:where(:root:not([data-theme]), [data-theme="light"]) .chat-send-button:not(:disabled):hover {
+  background: var(--accent-hover) !important;
+}
+
+:where(:root:not([data-theme]), [data-theme="light"]) .workspace-tabs [role="tab"][aria-selected="true"] {
+  border-radius: 8px 8px 0 0;
+  box-shadow: inset 0 2px var(--accent);
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) :is(.settings-dialog-backdrop, .config-panel-root.is-modal) {
+  background: rgb(28 47 78 / 25%);
+  backdrop-filter: blur(8px);
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) :is(.settings-dialog-surface, .config-panel-root.is-modal > .config-panel-surface) {
+  border: 1px solid rgb(255 255 255 / 85%);
+  border-radius: var(--dialog-radius);
+  box-shadow: var(--dialog-shadow);
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) :is(.settings-dialog-header, .config-panel-header) {
+  background: var(--toolbar-surface);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 90%);
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) .config-sidebar {
+  background: var(--sidebar-surface);
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) .settings-section-tab[aria-current="page"] {
+  background: linear-gradient(180deg, transparent 15%, rgb(37 99 235 / 7%));
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) .settings-section-tab:not(:disabled):hover {
+  color: var(--accent);
+  background-color: rgb(37 99 235 / 4%);
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) .config-sidebar-item[aria-current="page"] {
+  border-radius: 8px;
+  background: var(--bg-selected);
+  color: var(--accent);
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) .general-card {
+  border-color: var(--border);
+  border-radius: 12px;
+  box-shadow: 0 2px 5px rgb(34 67 119 / 2%);
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) .config-button {
+  border-radius: 8px;
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) .config-button-primary:not(:disabled) {
+  box-shadow: 0 2px 5px rgb(37 99 235 / 16%);
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) :is(.config-footer, .automode-footer, .backup-action-bar) {
+  box-shadow: 0 -4px 16px rgb(34 67 119 / 3%);
+}
+
+:root:is(:not([data-theme]), [data-theme="light"]) .directory-picker-backdrop {
+  backdrop-filter: blur(8px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-toolbar button,
+  .chat-composer,
+  .chat-send-button,
+  .sidebar-session-row {
+    transition: none !important;
+  }
+}

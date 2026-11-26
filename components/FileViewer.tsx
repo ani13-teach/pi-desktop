@@ -1,13 +1,8 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback, useMemo, type CSSProperties, type MouseEvent } from "react";
-import {
-  Prism as SyntaxHighlighter,
-  createElement as renderSyntaxNode,
-  type SyntaxHighlighterProps,
-} from "react-syntax-highlighter";
-import { vs } from "react-syntax-highlighter/dist/cjs/styles/prism";
-import { vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";
+import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
+import { useSyntaxRuntime } from "./useSyntaxRuntime";
 import ReactMarkdown from "react-markdown";
 import { useTheme } from "@/hooks/useTheme";
 import {
@@ -91,6 +86,7 @@ const FILE_LINE_NUMBER_STYLE: CSSProperties = {
 
 type SourceCodeRendererProps = Parameters<NonNullable<SyntaxHighlighterProps["renderer"]>>[0] & {
   wrapLines: boolean;
+  renderSyntaxNode: typeof import("./syntax-runtime").renderSyntaxNode;
 };
 
 interface SelectedLineRange {
@@ -165,7 +161,7 @@ function getSelectedSourceLineRange(root: HTMLElement, selection: Selection | nu
   return { startLine, endLine };
 }
 
-function SourceCodeRenderer({ rows, stylesheet, useInlineStyles, wrapLines }: SourceCodeRendererProps) {
+function SourceCodeRenderer({ rows, stylesheet, useInlineStyles, wrapLines, renderSyntaxNode }: SourceCodeRendererProps) {
   return rows.map((row, lineIndex) => {
     const children = row.children ?? [];
     const firstChildClasses = children[0]?.properties?.className;
@@ -1371,15 +1367,20 @@ function TextFileViewer({
   const useLightweightSource = sourceLines.length > SOURCE_HIGHLIGHT_MAX_LINES
     && !(effectiveDisplayMode === "diff" && hasGitDiff)
     && !(effectiveDisplayMode === "preview" && hasPreview);
+  const sourceVisible = !(effectiveDisplayMode === "diff" && hasGitDiff)
+    && !(effectiveDisplayMode === "preview" && hasPreview);
+  const syntax = useSyntaxRuntime(Boolean(data) && sourceVisible && !useLightweightSource);
+  const SyntaxHighlighter = syntax?.SyntaxHighlighter;
+  const showPlainSource = sourceVisible && (useLightweightSource || !SyntaxHighlighter);
   // react-syntax-highlighter rebuilds every token element on each render, which
   // costs hundreds of milliseconds on large files. Cache the rendered trees so
   // unrelated re-renders (panel open/close, selection changes) reuse them as-is.
   const highlightedSource = useMemo(
-    () => (
+    () => SyntaxHighlighter && syntax ? (
       <SyntaxHighlighter
         className={wrapLines ? "file-source-view is-wrapped" : "file-source-view"}
         language={language === "text" ? "plaintext" : language}
-        style={isDark ? vscDarkPlus : vs}
+        style={isDark ? syntax.vscDarkPlus : syntax.vs}
         showLineNumbers
         lineNumberStyle={{
           ...FILE_LINE_NUMBER_STYLE,
@@ -1402,17 +1403,17 @@ function TextFileViewer({
           },
         }}
         renderer={(rendererProps) => (
-          <SourceCodeRenderer {...rendererProps} wrapLines={wrapLines} />
+          <SourceCodeRenderer {...rendererProps} wrapLines={wrapLines} renderSyntaxNode={syntax.renderSyntaxNode} />
         )}
         wrapLongLines={wrapLines}
       >
         {viewerContent}
       </SyntaxHighlighter>
-    ),
-    [isDark, language, viewerContent, wrapLines],
+    ) : null,
+    [SyntaxHighlighter, syntax, isDark, language, viewerContent, wrapLines],
   );
   const lightweightSourceLines = useMemo(
-    () => useLightweightSource ? sourceLines.map((line, lineIndex) => (
+    () => showPlainSource ? sourceLines.map((line, lineIndex) => (
       <span
         className="file-source-line"
         data-line-number={lineIndex + 1}
@@ -1435,7 +1436,7 @@ function TextFileViewer({
         </span>
       </span>
     )) : null,
-    [sourceLines, useLightweightSource, wrapLines],
+    [sourceLines, showPlainSource, wrapLines],
   );
 
   useEffect(() => {
@@ -1774,7 +1775,7 @@ function TextFileViewer({
               {markdownPreview}
             </ReactMarkdown>
           </div>
-        ) : useLightweightSource ? (
+        ) : showPlainSource ? (
           <div
             className="file-source-view is-lightweight"
             style={{

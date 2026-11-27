@@ -304,6 +304,7 @@ test("preload exposes the dedicated bridge and preserves IPC errors", async () =
   vm.runInNewContext(result.outputFiles[0].text, {
     require: (name) => { assert.equal(name, "electron"); return electron; },
     process: { env: {}, platform: process.platform },
+    window: { addEventListener() {} },
   });
   const options = { filePath: file("document.txt"), sourceSessionId: null };
   assert.equal(await bridge.openLocalFile(options), undefined);

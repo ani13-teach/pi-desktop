@@ -7,6 +7,7 @@
  */
 
 import { contextBridge, ipcRenderer } from "electron";
+import { isThemePreference } from "../lib/theme";
 
 import {
   DESKTOP_CHANNEL,
@@ -72,3 +73,15 @@ const bridge: DesktopBridge = {
 };
 
 contextBridge.exposeInMainWorld("piDesktop", bridge);
+
+window.addEventListener("DOMContentLoaded", () => {
+  const syncTrayTheme = () => {
+    let preference = "auto";
+    try { preference = localStorage.getItem("pi-theme") ?? "auto"; } catch { /* Use the system palette when storage is blocked. */ }
+    ipcRenderer.send("pi-desktop:tray-theme", isThemePreference(preference) ? preference : "auto");
+  };
+  new MutationObserver(syncTrayTheme).observe(document.documentElement, {
+    attributes: true, attributeFilter: ["data-theme"],
+  });
+  syncTrayTheme();
+});

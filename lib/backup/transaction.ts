@@ -132,7 +132,11 @@ async function makeParents(p: string, root: string, j: Journal, dir: string, exp
     }
     if (parent === root || path.dirname(parent) === parent) break;
   }
-  for (const d of missing.reverse()) { await fs.mkdir(d, { mode: 0o700 }); const s = await fs.lstat(d); j.dirs.push({ path: d, identity: { dev: s.dev, ino: s.ino } }); await save(dir, j); }
+  for (const d of missing.reverse()) {
+    await fs.mkdir(d, { mode: 0o700 });
+    const s = await fs.lstat(d); j.dirs.push({ path: d, identity: { dev: s.dev, ino: s.ino } }); await save(dir, j);
+    await protect(d, true);
+  }
   await checkParents(p);
 }
 async function bindResourceIdentities(o: RestoreOptions, plan: InternalPlan, j: Journal, items: PlannedEntry[], dir: string) {
@@ -249,6 +253,14 @@ export async function executeRestore(o: RestoreOptions): Promise<BackupResult> {
     for (const created of j.dirs) { await checkParents(created.path); await checkIdentity(created.path, created.identity); }
     if (j.ui && JSON.stringify(await o.ui!.read()) !== JSON.stringify(currentUiState)) throw new Error("Preferences changed after staging");
     j.state = "applying"; await save(dir, j);
+    // Replay parent ACLs first so Windows derives each child's inherited ACEs from
+    // its original parent, before restoring directory or file permissions exactly.
+    for (const item of [...(o.restoreDirectories ?? [])].sort((a,b) => a.relativePath.length - b.relativePath.length)) {
+      const target = path.resolve(plan.roots[item.rootId], item.relativePath), created = j.dirs.find(d => d.path === target);
+      if (!created) continue;
+      await checkIdentity(target, created.identity);
+      await restorePermissions(target, {mode: item.mode, uid: item.uid, gid: item.gid, ...(item.acl ? {acl: item.acl} : {})});
+    }
     for (const [n, step] of j.steps.entries()) {
       abort(o.signal); await checkParents(step.parent); await checkIdentity(step.parent, step.parentIdentity); await checkIdentity(step.workspace, step.workspaceIdentity);
       const current = await fileState(step.target);
@@ -283,12 +295,6 @@ export async function executeRestore(o: RestoreOptions): Promise<BackupResult> {
       if (digest(JSON.stringify(await o.ui!.read())) !== digest(JSON.stringify(j.ui.next))) throw new Error("Preference write verification failed");
       j.ui.applied = true; await save(dir, j); await o.fault?.("ui-applied");
     }
-    for (const item of [...(o.restoreDirectories ?? [])].sort((a,b) => b.relativePath.length - a.relativePath.length)) {
-      const target = path.resolve(plan.roots[item.rootId], item.relativePath), created = j.dirs.find(d => d.path === target);
-      if (!created) continue;
-      await checkIdentity(target, created.identity);
-      await restorePermissions(target, {mode: item.mode, uid: item.uid, gid: item.gid, ...(item.acl ? {acl: item.acl} : {})});
-    }
     await o.fault?.("before-commit"); commitAttempted = true; j.state = "committed"; await o.fault?.("commit-persist"); await save(dir, j); committed = true;
     await o.fault?.("committed"); await cleanup(dir, j);
     return { restored: items.length - (o.deletions?.length ?? 0) + (useUi ? Object.keys(o.manifest.uiState!).length : 0), skipped, deferred, warnings, ...(useUi ? { uiState: j.ui!.next } : {}), deleted: o.deletions?.length ?? 0, committed: true };
@@ -306,7 +312,7 @@ export async function executeRestore(o: RestoreOptions): Promise<BackupResult> {
 export async function recoverTransactions(o: { agentDir: string; ui?: UiParticipant }): Promise<{ recovered: number; blocked: boolean; warnings: string[] }> {
   const agentDir = path.resolve(o.agentDir), base = path.join(agentDir, TXDIR); let recovered = 0; const warnings: string[] = [];
   if (!(await maybeStat(base))) return { recovered, blocked: false, warnings };
-  await checkParents(base); await verifyPrivate(base, true);
+  await checkParents(base); await verifyPrivate(base, true, { repairInherited: true });
   for (const name of (await fs.readdir(base)).sort()) {
     if (!/^[a-f0-9-]{36}$/.test(name)) { warnings.push("Unrecognized recovery entry; manual review required."); continue; }
     const dir = path.join(base, name);

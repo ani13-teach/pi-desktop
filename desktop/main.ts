@@ -19,16 +19,17 @@ import { homedir } from "node:os";
 import { extname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { recoverTransactions } from "../lib/backup/index";
 import { BackupController } from "./backup-controller";
 import { timeBackupPhase } from "../lib/backup/timing";
 import { getCheckpointPassword } from "./backup-key";
 import { PORTABLE_BACKUP_PREFERENCE_KEYS, validateBackupUiState } from "../shared/backup-preferences";
 import { openLocalFile } from "./local-file-open";
+import { isThemePreference, type ThemePreference, type ResolvedTheme } from "../lib/theme";
 import { ProcessTreeScope } from "./process-tree";
 import { createQuitHandler } from "./quit-lifecycle";
-import { configureDesktopDataEnvironment, defaultDesktopDataRoot, desktopAgentDir, desktopHomeDir, migrateLegacyDesktopData } from "../lib/desktop-data-paths";
+import { desktopAgentDir } from "../lib/desktop-data-paths";
 
 import {
   APP_ORIGIN,
@@ -60,11 +61,6 @@ import {
 // main.ts is always bundled to CommonJS, so __dirname is the reliable anchor.
 const here = __dirname;
 const appRoot = resolve(here, "..", "..");
-const legacyUserHome = homedir();
-const explicitAgentDir = Boolean(process.env.PI_CODING_AGENT_DIR);
-
-// Keep the Desktop runtime independent from legacy pi-web/global Pi data.
-configureDesktopDataEnvironment(defaultDesktopDataRoot());
 const rendererDir = join(appRoot, "dist", "renderer");
 /**
  * In a packaged build the backend is unpacked next to the asar archive, because
@@ -528,6 +524,31 @@ let trayWindow: BrowserWindow | null = null;
 const trayPage = join(rendererDir, "tray.html");
 const trayPageUrl = pathToFileURL(trayPage).href;
 const trayChannel = "pi-desktop:tray-action";
+const trayThemeChannel = "pi-desktop:tray-theme";
+let trayThemePreference: ThemePreference = "auto";
+
+function resolvedTrayTheme(): ResolvedTheme {
+  return trayThemePreference === "auto"
+    ? nativeTheme.shouldUseDarkColors ? "dark" : "light"
+    : trayThemePreference;
+}
+
+function syncTrayTheme(): void {
+  if (trayWindow && !trayWindow.isDestroyed()) {
+    trayWindow.webContents.send(trayThemeChannel, resolvedTrayTheme());
+  }
+}
+
+ipcMain.on(trayThemeChannel, (event, preference: unknown) => {
+  if (quitting || event.sender !== mainWindow?.webContents
+    || event.senderFrame !== event.sender.mainFrame
+    || !isSameOrigin(event.sender.getURL(), APP_ORIGIN) || !isThemePreference(preference)) return;
+  trayThemePreference = preference;
+  syncTrayTheme();
+});
+
+// Keep system-following palettes current after the main renderer goes to sleep.
+nativeTheme.on("updated", syncTrayTheme);
 
 type TraySnapshot = { drafts: [string, import("../lib/draft-store").ChatDraft][]; query: string };
 let sleepingWindow: TraySnapshot | null = null;
@@ -576,9 +597,10 @@ function createTrayWindow(): BrowserWindow {
     resizable: false,
     alwaysOnTop: true,
     skipTaskbar: true,
-    backgroundColor: "#1a1a1a",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#1a1a1a" : "#ffffff",
     webPreferences: {
       preload: join(here, "tray-preload.cjs"),
+      additionalArguments: [`--pi-tray-theme=${resolvedTrayTheme()}`],
       partition: "pi-desktop-tray",
       contextIsolation: true,
       sandbox: true,
@@ -609,6 +631,7 @@ function createTrayWindow(): BrowserWindow {
   window.webContents.on("will-redirect", (event) => event.preventDefault());
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
   trayWindow = window;
+  window.webContents.on("did-finish-load", syncTrayTheme);
   void window.loadFile(trayPage);
   return window;
 }
@@ -1637,7 +1660,7 @@ const preferenceParticipant = {
 };
 let checkpointPasswordPromise: Promise<string> | undefined;
 const backupController = new BackupController({
-  homeDir: desktopHomeDir(), appVersion: app.getVersion(), applicationDir: appRoot,
+  homeDir: homedir(), appVersion: app.getVersion(), applicationDir: appRoot,
   info: () => backend.request("app.info", {}, 10_000), stopped: withStoppedBackend, ui: preferenceParticipant,
   pickProjects: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openDirectory", "multiSelections"] }); return s.canceled ? null : s.filePaths; },
   pickMapping: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openDirectory"] }); return s.canceled ? null : s.filePaths[0] ?? null; },
@@ -1878,7 +1901,6 @@ if (!singleInstance) {
 
   void app.whenReady().then(async () => {
     localCleanupEnabled = await loadLocalCleanupEnabled();
-    if (!explicitAgentDir) await migrateLegacyDesktopData(join(legacyUserHome, ".pi", "agent"));
     protocol.handle(APP_SCHEME, (request) => serveRequest(request));
     // Renderer backupBoot recovers transactions before preferences initialize
     // and only then starts the backend; no half-restored resources are loaded.
@@ -1903,7 +1925,7 @@ if (!singleInstance) {
     app.on("activate", () => showMainWindow());
   }).catch((error) => {
     console.error("[startup]", error instanceof Error ? error.message : "Desktop startup failed");
-    dialog.showErrorBox("Pi Desktop", "启动失败，请检查数据目录的迁移或恢复状态后重试。");
+    dialog.showErrorBox("Pi Desktop", "启动失败，请检查数据目录的恢复状态后重试。");
     app.quit();
   });
 

@@ -31,7 +31,19 @@ if ($env:PI_BACKUP_ACTION -eq 'get') {
  return
 }
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-if ($env:PI_BACKUP_ACTION -eq 'protect') {
+$repair=$false
+if ($env:PI_BACKUP_ACTION -eq 'verify-or-repair' -and !$acl.AreAccessRulesProtected) {
+ if (!$directory -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { throw 'Unsafe owner/inheritance' }
+ $seen=@{}; $ruleCount=0
+ foreach ($r in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+  $ruleCount++
+  if (!$r.IsInherited -or $r.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or $r.IdentityReference.Value -notin @($sid.Value,'S-1-5-18','S-1-5-32-544') -or $r.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or $r.InheritanceFlags -ne [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit' -or $r.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) { throw 'Unsafe ACL' }
+  $seen[$r.IdentityReference.Value]=$true
+ }
+ if ($ruleCount -ne 3 -or $seen.Count -ne 3) { throw 'Unsafe ACL' }
+ $repair=$true
+}
+if ($env:PI_BACKUP_ACTION -eq 'protect' -or $repair) {
  $acl.SetAccessRuleProtection($true,$false)
  foreach ($existing in @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))) { $acl.PurgeAccessRules($existing.IdentityReference) }
  $acl.SetOwner($sid)
@@ -50,7 +62,7 @@ if ($env:PI_BACKUP_ACTION -eq 'restore') {
 }
 if (([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point refused' }
 if ($directory) { $acl=[IO.Directory]::GetAccessControl($p,$sections) } else { $acl=[IO.File]::GetAccessControl($p,$sections) }
-if ($env:PI_BACKUP_ACTION -in @('protect','verify')) {
+if ($env:PI_BACKUP_ACTION -in @('protect','verify','verify-or-repair')) {
  if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { throw 'Unsafe owner/inheritance' }
  $userFull=$false
  foreach ($r in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
@@ -70,6 +82,7 @@ $replace=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PI_BAC
 $f=8; if ($replace -eq 'true') { $f=9 }
 if (![PiBackupMove]::MoveFileEx($a,$b,$f)) { throw 'Atomic move failed' }
 `;
+const windowsFailureReasons = ["Unsafe owner/inheritance", "Unsafe ACL", "Missing user ACL", "Reparse point refused", "Atomic move failed"];
 let windowsWorker: ChildProcessWithoutNullStreams | undefined;
 let windowsSequence = 0;
 let windowsIdleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -88,7 +101,7 @@ function systemWorker() {
   if (!systemRoot || !path.isAbsolute(systemRoot)) throw new Error("Windows system directory unavailable");
   // Only these two fixed scripts are reachable. Requests carry base64 paths/ACLs,
   // not arbitrary code, commands, user resource strings or decrypted secrets.
-  const program = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n$actions=@{acl={${windowsScript}};move={${windowsMoveScript}}}\nwhile ($null -ne ($line=[Console]::In.ReadLine())) {\ntry { $q=$line|ConvertFrom-Json; foreach ($v in $q.values.PSObject.Properties) { [Environment]::SetEnvironmentVariable($v.Name,[string]$v.Value) }; if ($q.action -notin @('acl','move')) { throw 'Invalid action' }; $value=& $actions[[string]$q.action]; [Console]::Out.WriteLine((@{id=$q.id;ok=$true;value=($value -join \"\n\")}|ConvertTo-Json -Compress)) } catch { [Console]::Out.WriteLine((@{id=$q.id;ok=$false}|ConvertTo-Json -Compress)) }\n}`;
+  const program = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n$actions=@{acl={${windowsScript}};move={${windowsMoveScript}}}\nwhile ($null -ne ($line=[Console]::In.ReadLine())) {\ntry { $q=$line|ConvertFrom-Json; foreach ($v in $q.values.PSObject.Properties) { [Environment]::SetEnvironmentVariable($v.Name,[string]$v.Value) }; if ($q.action -notin @('acl','move')) { throw 'Invalid action' }; $value=& $actions[[string]$q.action]; [Console]::Out.WriteLine((@{id=$q.id;ok=$true;value=($value -join \"\n\")}|ConvertTo-Json -Compress)) } catch { $reason=$_.Exception.Message; if ($reason -cnotin @(${windowsFailureReasons.map(reason => "'" + reason + "'").join(",")})) { $reason='' }; [Console]::Out.WriteLine((@{id=$q.id;ok=$false;reason=$reason}|ConvertTo-Json -Compress)) }\n}`;
   const worker = spawn(path.join(systemRoot,"System32","WindowsPowerShell","v1.0","powershell.exe"),["-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(program,"utf16le").toString("base64")],{windowsHide:true,stdio:["pipe","pipe","pipe"]});
   windowsWorker=worker; let buffer="";
   worker.stdout.setEncoding("utf8");
@@ -97,7 +110,7 @@ function systemWorker() {
     if(buffer.length>2*1024*1024){worker.kill();return;}
     for(let newline=buffer.indexOf("\n");newline>=0;newline=buffer.indexOf("\n")) {
       const line=buffer.slice(0,newline);buffer=buffer.slice(newline+1);
-      try {const result=JSON.parse(line) as {id:number;ok:boolean;value:string};const pending=windowsPending.get(result.id);if(!pending)continue;windowsPending.delete(result.id);clearTimeout(pending.timer);if(result.ok)pending.resolve(result.value??"");else pending.reject(new Error("Windows backup permission/atomic file operation failed"));}
+      try {const result=JSON.parse(line) as {id:number;ok:boolean;value:string;reason?:string};const pending=windowsPending.get(result.id);if(!pending)continue;windowsPending.delete(result.id);clearTimeout(pending.timer);if(result.ok)pending.resolve(result.value??"");else { const reason = result.reason && windowsFailureReasons.includes(result.reason) ? ": " + result.reason : ""; pending.reject(new Error("Windows backup permission/atomic file operation failed" + reason)); }}
       catch {worker.kill();}
     }
     if(windowsPending.size===0) {
@@ -118,14 +131,14 @@ async function powershell(script: string, values: Record<string, string>):Promis
   const worker=systemWorker(),id=++windowsSequence;
   const encoded=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,k==="PI_BACKUP_ACTION"?v:Buffer.from(v).toString("base64")]));
   workerRef(true);
-  const phase = action === "acl" ? ("windows.acl." + values.PI_BACKUP_ACTION) as "windows.acl.get" | "windows.acl.protect" | "windows.acl.verify" | "windows.acl.restore" : values.PI_BACKUP_REPLACE === "true" ? "windows.journal" : "windows.move";
+  const phase = action === "acl" ? ("windows.acl." + (values.PI_BACKUP_ACTION === "verify-or-repair" ? "verify" : values.PI_BACKUP_ACTION)) as "windows.acl.get" | "windows.acl.protect" | "windows.acl.verify" | "windows.acl.restore" : values.PI_BACKUP_REPLACE === "true" ? "windows.journal" : "windows.move";
   return timeBackupPhase(phase, () => new Promise<string>((resolve,reject)=>{
     const timer=setTimeout(()=>{windowsPending.delete(id);reject(new Error("Windows backup system operation timed out"));worker.kill();},30_000);
     windowsPending.set(id,{resolve,reject,timer});
     worker.stdin.write(JSON.stringify({id,action,values:encoded})+"\n",error=>{if(error){clearTimeout(timer);windowsPending.delete(id);reject(new Error("Windows backup system worker unavailable"));}});
   }));
 }
-async function acl(p: string, action: "get" | "protect" | "verify" | "restore", saved = "") {
+async function acl(p: string, action: "get" | "protect" | "verify" | "verify-or-repair" | "restore", saved = "") {
   return powershell(windowsScript, { PI_BACKUP_PATH: p, PI_BACKUP_ACTION: action, PI_BACKUP_ACL: saved });
 }
 export async function permissions(p: string): Promise<Permissions> {
@@ -137,10 +150,11 @@ export async function protect(p: string, directory = false) {
   else await fs.chmod(p, directory ? 0o700 : 0o600);
   await verifyPrivate(p, directory);
 }
-export async function verifyPrivate(p: string, directory = false) {
+export async function verifyPrivate(p: string, directory = false, options: { repairInherited?: boolean } = {}) {
   const s = await fs.lstat(p);
   if (s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile())) throw new Error("Unsafe private path");
-  if (process.platform === "win32") await acl(p, "verify");
+  // Recovery may normalize an equivalent inherited DACL only on its internal directory.
+  if (process.platform === "win32") await acl(p, directory && options.repairInherited ? "verify-or-repair" : "verify");
   else if (s.uid !== process.getuid?.() || (s.mode & 0o777) !== (directory ? 0o700 : 0o600)) throw new Error("Unsafe private permissions");
 }
 export async function restorePermissions(p: string, saved: Permissions) {

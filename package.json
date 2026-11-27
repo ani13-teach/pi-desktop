@@ -1,6 +1,6 @@
 {
   "name": "pi-desktop",
-  "version": "0.4.7",
+  "version": "0.4.9",
   "private": true,
   "description": "Windows desktop host for the pi coding agent (no local HTTP port)",
   "type": "module",

@@ -1,0 +1,20 @@
+Pi Desktop — third-party notices
+
+The UI, hooks, API routes and supporting code were adapted from:
+  agegr/pi-web — https://github.com/agegr/pi-web
+  Copyright (c) 2026 agegr. MIT License; see LICENSE.
+
+Vendored components retain their own notices:
+  Pi MCP: builtin/pi-mcp/src/LICENSE and builtin/mcp/LICENSE
+  pi-automode: builtin/automode/src/LICENSE.md
+  pi-subagents: builtin/pi-subagents/LICENSE
+  rpiv-todo: builtin/pi-rpiv-todo/src/LICENSE
+  pi-grill-me: builtin/pi-grill-me/LICENSE
+  Catppuccin icons: public/icons/catppuccin/LICENSE
+
+The research copy at research_evidence/code-mode-vs-context-mode/context-mode/
+remains under Elastic License 2.0, Copyright 2026 Mert Koseoglu.
+Its license is at that directory's LICENSE and is not replaced by root MIT terms.
+
+Source links, versions and local changes are indexed in UPSTREAM.md.
+Package-manager dependencies retain the licenses distributed with each package.

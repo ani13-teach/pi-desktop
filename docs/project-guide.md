@@ -259,5 +259,5 @@ npm run test:resilience:packaged  # 有模型时补刷新/崩溃恢复
 - 不加本地 HTTP/WebSocket 服务、不做自动更新，不为测试绿灯删断言或擅改权限设置。
 - 在源码工作区进行维护；已安装目录和旧交付包默认只读。
 - 保留已有未提交工作，不提交 release、dist、node_modules、vendor 和临时日志；它们已被 `.gitignore` 排除。行尾遵循 `.gitattributes` 的 LF 约定。
-- 内置组件的许可证/来源在 `builtin/` 内各自记录。当前根目录没有统一 LICENSE，不能推断整仓采用某一开源许可；对外再分发前需另外确认授权和依赖许可。
+- 项目及由 agegr/pi-web 改编的代码采用根目录 [MIT 许可证](../LICENSE)，上游与本地改动见 [UPSTREAM.md](../UPSTREAM.md)。内置组件、图标及研究材料各自保留授权，分发时同时保留 [NOTICE](../NOTICE) 所列的版权和许可。
 - 大文件完整分块、无系统 Node 的完整安装、缩包、全面 IPC 参数校验、自动恢复草稿保护等仍是暂缓项；详见 README/REVIEW-FIXES，不在普通维护中顺手实施。

@@ -24,6 +24,11 @@ import { recoverTransactions } from "../lib/backup/index";
 import { BackupController } from "./backup-controller";
 import { timeBackupPhase } from "../lib/backup/timing";
 import { getCheckpointPassword } from "./backup-key";
+import { StateBackupStorage } from "./state-backup-storage";
+import { createGitCommandRunner } from "../lib/backup/git-command";
+import { isLocale, readDesktopLocale, writeDesktopLocale } from "./locale";
+import { userMessages } from "../lib/i18n/messages/user-messages";
+import type { Locale } from "../lib/i18n/types";
 import { PORTABLE_BACKUP_PREFERENCE_KEYS, validateBackupUiState } from "../shared/backup-preferences";
 import { openLocalFile } from "./local-file-open";
 import { isThemePreference, type ThemePreference, type ResolvedTheme } from "../lib/theme";
@@ -526,6 +531,21 @@ const trayPageUrl = pathToFileURL(trayPage).href;
 const trayChannel = "pi-desktop:tray-action";
 const trayThemeChannel = "pi-desktop:tray-theme";
 let trayThemePreference: ThemePreference = "auto";
+let desktopLocale: Locale = "en";
+let localeWrite = Promise.resolve();
+const localeSettingsPath = () => join(app.getPath("userData"), "locale.json");
+const nativeMessage = (key: string) => userMessages(desktopLocale)["message." + key];
+function syncDesktopLocale(): void {
+  tray?.setToolTip(nativeMessage("trayHint"));
+  if (trayWindow && !trayWindow.isDestroyed()) trayWindow.webContents.send("pi-desktop:locale", desktopLocale);
+}
+ipcMain.on("pi-desktop:locale", (event, locale: unknown) => {
+  if (quitting || event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame
+    || !isSameOrigin(event.sender.getURL(), APP_ORIGIN) || !isLocale(locale)) return;
+  desktopLocale = locale;
+  syncDesktopLocale();
+  localeWrite = localeWrite.then(() => writeDesktopLocale(localeSettingsPath(), locale)).catch(() => console.warn("[locale] settings write failed"));
+});
 
 function resolvedTrayTheme(): ResolvedTheme {
   return trayThemePreference === "auto"
@@ -600,7 +620,7 @@ function createTrayWindow(): BrowserWindow {
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#1a1a1a" : "#ffffff",
     webPreferences: {
       preload: join(here, "tray-preload.cjs"),
-      additionalArguments: [`--pi-tray-theme=${resolvedTrayTheme()}`],
+      additionalArguments: [`--pi-tray-theme=${resolvedTrayTheme()}`, `--pi-locale=${desktopLocale}`],
       partition: "pi-desktop-tray",
       contextIsolation: true,
       sandbox: true,
@@ -631,7 +651,7 @@ function createTrayWindow(): BrowserWindow {
   window.webContents.on("will-redirect", (event) => event.preventDefault());
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
   trayWindow = window;
-  window.webContents.on("did-finish-load", syncTrayTheme);
+  window.webContents.on("did-finish-load", () => { syncTrayTheme(); syncDesktopLocale(); });
   void window.loadFile(trayPage);
   return window;
 }
@@ -648,7 +668,7 @@ function installTray(): void {
     return;
   }
   tray = new Tray(icon.resize({ width: 32, height: 32 }));
-  tray.setToolTip("Pi Desktop — 点击打开后台菜单");
+  tray.setToolTip(nativeMessage("trayHint"));
   const toggleTrayWindow = () => {
     if (quitting) return;
     const window = trayWindow && !trayWindow.isDestroyed() ? trayWindow : createTrayWindow();
@@ -1364,7 +1384,7 @@ async function runCrashScenario(): Promise<void> {
   const clicked = await inWindow<boolean>(
     `(() => {
        const bar = document.querySelector('[data-backend-recovery="down"]');
-       const button = bar && [...bar.querySelectorAll("button")].find((b) => b.innerText.includes("重启后台"));
+       const button = bar && bar.querySelector("[data-backend-retry]");
        if (!button) return false;
        button.click();
        return true;
@@ -1659,13 +1679,18 @@ const preferenceParticipant = {
   },
 };
 let checkpointPasswordPromise: Promise<string> | undefined;
+const stateBackupStorage = new StateBackupStorage(join(app.getPath("userData"), "backup-security", "state"), safeStorage);
 const backupController = new BackupController({
+  stateStorage: stateBackupStorage, stateDirectory: join(app.getPath("userData"), "backup-state"),
+  gitRunner: createGitCommandRunner(undefined, url => session.defaultSession.resolveProxy(url)),
+  pickStateFile: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openFile"], filters: [{ name: nativeMessage("portableState"), extensions: ["pistate"] }] }); return s.canceled ? null : s.filePaths[0] ?? null; },
+  saveStateFile: async () => { const s = await dialog.showSaveDialog(mainWindow!, { defaultPath: `pi-desktop-state-${new Date().toISOString().slice(0, 10)}.pistate`, filters: [{ name: nativeMessage("portableState"), extensions: ["pistate"] }] }); return s.canceled ? null : s.filePath ?? null; },
   homeDir: homedir(), appVersion: app.getVersion(), applicationDir: appRoot,
   info: () => backend.request("app.info", {}, 10_000), stopped: withStoppedBackend, ui: preferenceParticipant,
   pickProjects: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openDirectory", "multiSelections"] }); return s.canceled ? null : s.filePaths; },
   pickMapping: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openDirectory"] }); return s.canceled ? null : s.filePaths[0] ?? null; },
-  pickArchive: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openFile"], filters: [{ name: "Encrypted Pi Desktop backup", extensions: ["pibak"] }] }); return s.canceled ? null : s.filePaths[0] ?? null; },
-  saveArchive: async () => { const s = await dialog.showSaveDialog(mainWindow!, { defaultPath: `pi-desktop-${new Date().toISOString().slice(0,10)}.pibak`, filters: [{ name: "Encrypted Pi Desktop backup", extensions: ["pibak"] }] }); return s.canceled ? null : s.filePath ?? null; },
+  pickArchive: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openFile"], filters: [{ name: nativeMessage("encryptedBackup"), extensions: ["pibak"] }] }); return s.canceled ? null : s.filePaths[0] ?? null; },
+  saveArchive: async () => { const s = await dialog.showSaveDialog(mainWindow!, { defaultPath: `pi-desktop-${new Date().toISOString().slice(0,10)}.pibak`, filters: [{ name: nativeMessage("encryptedBackup"), extensions: ["pibak"] }] }); return s.canceled ? null : s.filePath ?? null; },
   progress: (owner, progress) => { if (mainWindow?.webContents.id === owner && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_CHANNEL.backupProgress, progress); },
   recoveryRequired: () => { backupRecoveryBlocked = true; void backend.shutdown(30_000, true).catch(() => {}); },
   checkpointPassword: () => checkpointPasswordPromise ??= getCheckpointPassword(join(app.getPath("userData"), "backup-security", "key.bin"), safeStorage).catch(error => { checkpointPasswordPromise = undefined; throw error; }),
@@ -1759,7 +1784,7 @@ ipcMain.handle(DESKTOP_CHANNEL.exportCacheLog, async event => {
   try {
     const selected = await dialog.showSaveDialog(mainWindow!, {
       defaultPath: `pi-cache-${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`,
-      filters: [{ name: "Cache diagnostic log", extensions: ["jsonl"] }],
+      filters: [{ name: nativeMessage("cacheLog"), extensions: ["jsonl"] }],
     });
     if (selected.canceled || !selected.filePath) return { cancelled: true };
     if (backupBusy || backupRecoveryBlocked || !backend.running) throw new Error("日志导出暂不可用，请稍后重试。");
@@ -1768,6 +1793,25 @@ ipcMain.handle(DESKTOP_CHANNEL.exportCacheLog, async event => {
   } finally { cacheExportBusy = false; }
 });
 
+ipcMain.handle(DESKTOP_CHANNEL.backupStateStatus, event => { backupOwner(event); return backupController.stateStatus(); });
+ipcMain.handle(DESKTOP_CHANNEL.backupStateConfigure, (event, input) => backupController.stateConfigure(backupOwner(event), input));
+ipcMain.handle(DESKTOP_CHANNEL.backupStateSync, (event, input) => backupController.stateSync(backupOwner(event), input));
+ipcMain.handle(DESKTOP_CHANNEL.backupStateInspect, (event, input) => backupController.stateInspect(backupOwner(event), input));
+ipcMain.handle(DESKTOP_CHANNEL.backupStateRestore, (event, input) => backupController.stateRestore(backupOwner(event), input));
+ipcMain.handle(DESKTOP_CHANNEL.backupStateExport, (event, input) => backupController.stateExport(backupOwner(event), input));
+let stateAutoBusy = false, stateAutoAttempt = 0;
+const stateAutoTimer = setInterval(() => {
+  if (stateAutoBusy || quitting || backupBusy || backupRecoveryBlocked || !backupBooted || !backend.running || !mainWindow || mainWindow.isDestroyed() || Date.now() - stateAutoAttempt < 30 * 60_000) return;
+  stateAutoBusy = true;
+  void (async () => {
+    const settings = await stateBackupStorage.status();
+    if (!settings.automatic || !settings.primary || !settings.passwordSaved || Date.now() - Date.parse(settings.lastSyncedAt ?? "2000-01-01") < 24 * 60 * 60_000) return;
+    if ((await backend.request("backup.status", {}, 5_000)).busy) return;
+    stateAutoAttempt = Date.now();
+    await backupController.stateSync(mainWindow!.webContents.id, { operationId: randomUUID() });
+  })().catch(() => { console.warn("[backup-state] automatic backup incomplete"); }).finally(() => { stateAutoBusy = false; });
+}, 60_000);
+stateAutoTimer.unref();
 ipcMain.handle(DESKTOP_CHANNEL.backupCreate, (event, input) => backupController.create(backupOwner(event), input));
 ipcMain.handle(DESKTOP_CHANNEL.backupListCheckpoints, event => backupController.checkpoints(backupOwner(event)));
 ipcMain.handle(DESKTOP_CHANNEL.backupRollback, (event, input) => backupController.rollback(backupOwner(event), input));
@@ -1900,6 +1944,7 @@ if (!singleInstance) {
   });
 
   void app.whenReady().then(async () => {
+    desktopLocale = await readDesktopLocale(localeSettingsPath(), app.getPreferredSystemLanguages());
     localCleanupEnabled = await loadLocalCleanupEnabled();
     protocol.handle(APP_SCHEME, (request) => serveRequest(request));
     // Renderer backupBoot recovers transactions before preferences initialize
@@ -1925,7 +1970,7 @@ if (!singleInstance) {
     app.on("activate", () => showMainWindow());
   }).catch((error) => {
     console.error("[startup]", error instanceof Error ? error.message : "Desktop startup failed");
-    dialog.showErrorBox("Pi Desktop", "启动失败，请检查数据目录的恢复状态后重试。");
+    dialog.showErrorBox("Pi Desktop", nativeMessage("startupFailed"));
     app.quit();
   });
 

@@ -120,7 +120,7 @@ const inputStyle: CSSProperties = {
 const hintStyle: CSSProperties = { color: "var(--text-muted)", fontSize: 12, margin: 0, overflowWrap: "anywhere" };
 
 export function SubagentRuntimeSettings({ cwd, onSaved }: { cwd: string; onSaved: () => void }) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [scope, setScope] = useState<RuntimeSettingsScope>("global");
   const [data, setData] = useState<SubagentRuntimeSettingsResponse | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
@@ -230,7 +230,7 @@ export function SubagentRuntimeSettings({ cwd, onSaved }: { cwd: string; onSaved
       {ready && data && <p style={hintStyle}>{t("agents.runtime.filePath")} <code style={{ userSelect: "text" }}>{data.filePath}</code></p>}
       {(loading || loadedKey !== selectionKey) && !loadError && <p role="status">{t("agents.runtime.loading")}</p>}
       {loadError && <div role="alert" style={{ color: "var(--danger, #d55)" }}>
-        <p>{t("agents.runtime.readFailed", { error: loadError })}</p>
+        <p>{t("agents.runtime.readFailed", { error: userMessage(loadError) })}</p>
         <ConfigButton onClick={() => setRetry((previous) => previous + 1)}>{t("agents.runtime.retry")}</ConfigButton>
       </div>}
       {ready && data && <div className="agents-runtime-grid">
@@ -264,7 +264,7 @@ export function SubagentRuntimeSettings({ cwd, onSaved }: { cwd: string; onSaved
       </div>}
       </div>
       <div className="agents-runtime-footer">
-        {saveError && <p role="alert" style={{ color: "var(--danger, #d55)" }}>{t("agents.runtime.saveFailed", { error: saveError })}</p>}
+        {saveError && <p role="alert" style={{ color: "var(--danger, #d55)" }}>{t("agents.runtime.saveFailed", { error: userMessage(saveError) })}</p>}
         <ConfigFooter status={<span role="status" style={{ whiteSpace: "normal" }}>{t(savedOk ? "agents.runtime.saved" : "agents.runtime.reloadHint")}</span>}>
           <ConfigButton variant="primary" disabled={disabled || invalid || !dirty} onClick={() => void save()}>{t(saving ? "agents.runtime.saving" : "agents.runtime.save")}</ConfigButton>
         </ConfigFooter>

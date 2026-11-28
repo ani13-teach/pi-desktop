@@ -16,6 +16,7 @@
  * never use /api/*: those requests go to the process that just died.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useI18n } from "../hooks/useI18n";
 
 import type { BackendPush, DesktopBridge } from "../shared/contract";
 
@@ -50,6 +51,7 @@ function bridge(): DesktopBridge | undefined {
 }
 
 export function BackendRecoveryBar() {
+  const { t, userMessage } = useI18n();
   /** Non-null while the bar is showing; the text explains the last failure. */
   const [failure, setFailure] = useState<string | null>(null);
   const [attempts, setAttempts] = useState(0);
@@ -102,22 +104,22 @@ export function BackendRecoveryBar() {
     const api = bridge();
     const report = [
       `Pi Desktop ${api?.app.version ?? "?"} (${api?.app.platform ?? "?"})`,
-      `backend stopped: ${failure ?? "unknown"}`,
-      `retry attempts in this window: ${attempts}`,
-      "--- backend output (last lines) ---",
+      `${t("message.backendStopped")}: ${failure ? userMessage(failure, "message.backendStopped") : "—"}`,
+      t("message.retryCount", { count: attempts }),
+      "--- " + t("message.backendOutput") + " ---",
       ...log.current,
     ].join("\n");
     void navigator.clipboard?.writeText(report).catch(() => {});
-  }, [attempts, failure]);
+  }, [attempts, failure, t, userMessage]);
 
   if (failure === null) return null;
 
   return (
     <div data-backend-recovery="down" style={barStyle}>
       <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#e06c75", flex: "0 0 auto" }} />
-      <span style={{ fontWeight: 600, flex: "0 0 auto" }}>后台进程已停止</span>
+      <span style={{ fontWeight: 600, flex: "0 0 auto" }}>{t("message.backendStopped")}</span>
       <span
-        title={failure}
+        title={userMessage(failure, "message.backendStopped")}
         style={{
           fontFamily: "var(--font-mono)",
           fontSize: 12,
@@ -129,15 +131,15 @@ export function BackendRecoveryBar() {
           whiteSpace: "nowrap",
         }}
       >
-        {attempts > 0 ? `已重试 ${attempts} 次 · ` : ""}
-        {failure}
+        {attempts > 0 ? t("message.retryCount", { count: attempts }) + " · " : ""}
+        {userMessage(failure, "message.backendStopped")}
       </span>
       <span style={{ display: "flex", alignItems: "center", gap: 8, flex: "0 0 auto" }}>
-        <button type="button" onClick={retry} style={primaryButton}>
-          重启后台
+        <button type="button" data-backend-retry onClick={retry} style={primaryButton}>
+          {t("message.restartBackend")}
         </button>
         <button type="button" onClick={copyDiagnostics} style={secondaryButton}>
-          复制诊断信息
+          {t("message.copyDiagnostics")}
         </button>
       </span>
     </div>

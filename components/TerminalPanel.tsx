@@ -17,7 +17,7 @@ interface Props {
 }
 
 export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }: Props) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const { id, cwd, restored } = tab;
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -220,7 +220,7 @@ export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }
         </button>
       </header>
       <div>
-        {error && <div className="terminal-panel-error" role="alert">{error}</div>}
+        {error && <div className="terminal-panel-error" role="alert">{userMessage(error)}</div>}
         {status === "exited" && <div className="terminal-panel-exit" role="status">{exitCode === null ? t("terminal.exited") : t("terminal.exitCode", { code: exitCode })}</div>}
       </div>
       <div className="terminal-xterm"><div ref={containerRef} className="terminal-xterm-host" /></div>

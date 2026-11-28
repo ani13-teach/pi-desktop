@@ -2,7 +2,7 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { BACKUP_UI_RESOURCE_ID } from "../../shared/backup-preferences.ts";
-import { BACKUP_SDK_VERSION } from "./runtime.ts";
+import { assertBackupSdkVersion } from "./runtime.ts";
 import { validateRestoreManifest } from "./restore-plan.ts";
 import { automaticRoot, completeSnapshot } from "./snapshot-rules.ts";
 import type { BackupManifest, BackupRestorePreview } from "./types.ts";
@@ -13,8 +13,7 @@ export type InspectRestorePlanOptions = { manifest: BackupManifest; agentDir: st
 export function inspectRestorePlan(options: InspectRestorePlanOptions): BackupRestorePreview {
   const { manifest } = options;
   validateRestoreManifest(manifest);
-  if (manifest.sdkVersion !== "historical" && manifest.sdkVersion !== BACKUP_SDK_VERSION)
-    throw new Error("Backup SDK version is incompatible with this app; use a matching app version before restore");
+  assertBackupSdkVersion(manifest.sdkVersion);
   const roots: Record<string, string> = Object.create(null);
   for (const descriptor of manifest.roots) {
     if (descriptor.kind === "ui") continue;

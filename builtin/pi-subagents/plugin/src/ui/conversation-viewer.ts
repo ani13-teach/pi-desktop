@@ -435,7 +435,7 @@ export class ConversationViewer implements Component {
     if (entry.failed) return this.rawLines(text, width, dim);
 
     try {
-      return entry.md.render(width);
+      return [...entry.md.render(width)];
     } catch {
       // The parser is recursive and this is arbitrary tool output: ~54 nested
       // blockquotes overflow the stack, and no amount of fuzzing proves that is

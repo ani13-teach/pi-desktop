@@ -15,6 +15,12 @@ export function automaticRoot(root: BackupRoot, agentDir: string, homeDir: strin
   if (root.kind === "home") return path.resolve(homeDir);
   return path.join(path.resolve(agentDir), MANAGED_DIR, root.kind, root.id);
 }
+export function generatedSkillDataPath(relative: string): boolean {
+  return /(?:^|\/)quarkclouddrive\/codex\/search(?:\/|$)/i.test(relative.replace(/\\/g, "/"));
+}
+export function portableEnvironmentPath(relative: string): boolean {
+  return relative.split("/").some(part => /^(?:node_modules|venv|\.venv|__pycache__|\.git|logs?|caches?|\.cache|tmp|temp)$/i.test(part)) || /\.(?:exe|dll|node|so(?:\.\d+)*|dylib|pyc)$/i.test(relative);
+}
 export function snapshotExcluded(name: string): boolean {
   return /^(?:node_modules|\.git|\.cache|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.turbo|coverage|cache|caches|logs?|tmp|temp|sessions?|session-history|chat-history|agent-memory(?:-local)?|backup-imports|\.backup-history|\.backup-transactions|\.backup-restore-.+|\.pi-backup-.+)$/i.test(name);
 }

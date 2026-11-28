@@ -82,7 +82,7 @@ export function replaceExtensionSource(declaration: ExtensionDeclaration, source
 export function preserveExtensionConfig(local: Record<string, unknown>, incoming: Record<string, unknown>, combined: Record<string, unknown>) {
   // Unknown custom settings cannot be attributed safely. Retain their local values;
   // known model/auth/runtime fields still use the normal restore semantics.
-  const core = new Set(["providers", "models", "model", "defaultModel", "defaultProvider", "modelProvider", "provider", "modelFavorites", "mcpServers", "auth", "apiKey", "skills", "prompts", "themes", "subagents", "thinkingLevel", "theme"]);
+  const core = new Set(["providers", "models", "model", "defaultModel", "defaultProvider", "modelProvider", "provider", "modelFavorites", "mcpServers", "auth", "apiKey", "skills", "prompts", "themes", "subagents", "thinkingLevel", "theme", "notices", "showCacheMissNotices"]);
   const result = {...combined};
   for (const [key, value] of Object.entries(local)) if (!core.has(key) && !["__proto__", "constructor", "prototype"].includes(key)) result[key] = value;
   for (const key of ["packages", "extensions"]) {

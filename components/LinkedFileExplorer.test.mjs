@@ -15,7 +15,7 @@ const result = await build({
     builder.onResolve({ filter: /^(react)$|(?:useI18n|FileIcons)$/ }, (args) => ({ path: args.path, namespace: "stub" }));
     builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ contents:
       args.path === "react" ? "export const useState = (v) => runtime.useState(v); export const useEffect = (f, d) => runtime.useEffect(f, d);" :
-      args.path.endsWith("useI18n") ? "export const useI18n = () => ({ t: runtime.translate });" :
+      args.path.endsWith("useI18n") ? "export const useI18n = () => ({ t: runtime.translate, userMessage: value => String(value) });" :
       "export const FolderIcon = () => null; export const getFileIcon = () => null;",
     }));
   } }],

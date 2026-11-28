@@ -29,7 +29,7 @@ Object.assign(env, {
 });
 try {
   const child = spawn(process.execPath, [
-    join(root, "scripts/smoke-window.mjs"), "--binary", binary, "--isolate",
+    join(root, "scripts/smoke-window.mjs"), "--binary", binary, "--isolate", ...process.argv.slice(3),
   ], { cwd: sandbox, env, stdio: "inherit", windowsHide: true });
   const code = await new Promise((resolveCode, reject) => {
     child.once("error", reject);

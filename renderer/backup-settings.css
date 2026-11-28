@@ -89,7 +89,39 @@
 .backup-settings .backup-checkpoints h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
 .backup-settings .backup-checkpoints select { flex: 1 1 200px; width: auto; }
 .backup-settings p, .backup-settings strong, .backup-settings span { overflow-wrap: anywhere; }
+.state-backup-settings .state-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 20px; }
+.state-backup-settings .state-heading h3, .state-backup-settings .state-result h3 { margin: 0; font-size: 17px; font-weight: 600; }
+.state-backup-settings .state-badge { color: var(--text-muted); font-size: 12px; }
+.state-backup-settings .state-form-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px 20px; }
+.state-backup-settings .state-form-grid .backup-input, .state-backup-settings .state-bindings .backup-input { width: 100%; min-width: 0; }
+.state-backup-settings .state-field-help { margin-top: 6px; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.state-backup-settings .state-field-help.settings-general-error { color: var(--error, #ef4444); }
+.state-backup-settings .state-options { display: grid; gap: 12px; margin-top: 20px; }
+.state-backup-settings .state-options label, .state-backup-settings .state-checkbox { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.state-backup-settings input[type="checkbox"] { flex: 0 0 auto; margin: 4px 0 0; accent-color: var(--accent); }
+.state-backup-settings .state-actions { margin-top: 20px; }
+.state-backup-settings .state-preview { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--border); }
+.state-backup-settings .state-preview-count { margin-top: 0; font-weight: 600; }
+.state-backup-settings .state-bindings { display: grid; gap: 14px; min-width: 0; margin: 16px 0; padding: 16px; border: 1px solid var(--border); border-radius: 6px; }
+.state-backup-settings .state-bindings legend { padding: 0 6px; color: var(--text-muted); }
+.state-backup-settings .state-package-list { margin: 12px 0; }
+.state-backup-settings summary { cursor: pointer; }
+.state-backup-settings summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.state-backup-settings .state-package-list ul { max-height: 180px; overflow: auto; padding-left: 22px; }
+.state-backup-settings .state-package-list code { color: var(--text-muted); font-size: 12px; }
+.state-backup-settings .state-checkbox { margin: 16px 0; }
+.state-backup-settings .state-result { padding: 20px 0; border-top: 1px solid var(--border); }
+.state-backup-settings .state-result ul { padding-left: 20px; }
+.state-backup-settings .state-extension-results { list-style: none; padding: 0 !important; }
+.state-backup-settings .state-extension-results li { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--border); }
+.state-backup-settings .state-extension-results li > span { flex: 1 1 160px; min-width: 0; }
+.state-backup-settings .state-rollback { padding: 4px 0 16px; }
+.state-backup-settings .state-rollback > summary { font-weight: 600; }
+.state-backup-settings .state-rollback > .backup-toolbar { margin-top: 16px; }
+.state-backup-settings .state-rollback select { flex: 1 1 180px; min-width: 0; }
+.state-backup-settings .backup-progress-resource { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 @container (max-width: 560px) {
+  .state-backup-settings .state-form-grid { grid-template-columns: minmax(0, 1fr); }
   .backup-settings .backup-content { padding: 16px; }
   .backup-settings .backup-section, .backup-settings .backup-section + .backup-section { padding: 20px; }
   .backup-settings .backup-passwords { grid-template-columns: minmax(0, 1fr); }

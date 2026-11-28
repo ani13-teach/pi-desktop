@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const layoutSource = await readFile(new URL("../app/layout.tsx", import.meta.url), "utf8");
+const layoutSource = await readFile(new URL("../renderer/index.html", import.meta.url), "utf8");
 const settingsCssSource = await readFile(new URL("../app/settings.css", import.meta.url), "utf8");
 const cssSource = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
 const appShellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
@@ -10,10 +10,10 @@ const chatWindowSource = await readFile(new URL("./ChatWindow.tsx", import.meta.
 const chatInputSource = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
 const viewportHookSource = await readFile(new URL("../hooks/useViewportHeight.ts", import.meta.url), "utf8");
 
-test("configures iOS standalone mode to use the full screen", () => {
-  assert.match(layoutSource, /statusBarStyle: "black-translucent"/);
-  assert.match(layoutSource, /viewportFit: "cover"/);
-  assert.match(layoutSource, /interactiveWidget: "resizes-content"/);
+test("renderer viewport uses the device width and full display cutouts", () => {
+  assert.match(layoutSource, /name="viewport"[^>]+width=device-width/);
+  assert.match(layoutSource, /name="viewport"[^>]+initial-scale=1/);
+  assert.match(layoutSource, /name="viewport"[^>]+viewport-fit=cover/);
   assert.match(cssSource, /@media \(display-mode: standalone\) \{[\s\S]*?--app-viewport-height: 100vh;/);
 });
 

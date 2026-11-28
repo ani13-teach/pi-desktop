@@ -433,7 +433,7 @@ export function PluginsConfig({
   onOpenSettings?: (page: string) => void;
   embedded?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [data, setData] = useState<PluginsResponse | null>(null);
   const [runtimeState, setRuntimeState] = useState<{ key: string; snapshot: ExtensionRuntime | null } | null>(null);
   const runtimeKey = JSON.stringify([cwd, sessionId]);
@@ -732,7 +732,7 @@ export function PluginsConfig({
                 </div>
               ) : error ? (
                 <div className="config-sidebar-message is-error">
-                  {error}
+                  {userMessage(error)}
                 </div>
               ) : filteredPackages.length === 0 && filteredExtensions.length === 0 ? (
                 <div className="config-sidebar-message is-empty">
@@ -819,7 +819,7 @@ export function PluginsConfig({
         </div>}
         <ConfigFooter status={
             actionError || updateError || error ? (
-              <span className="catalog-error" role="alert">{actionError || updateError || error}</span>
+              <span className="catalog-error" role="alert">{userMessage(actionError || updateError || error)}</span>
             ) : busyKey || updatingAll || checkingUpdates.size > 0 || loading ? (
               <span className="catalog-muted" role="status">{updatingAll || busyKey?.startsWith("update:") ? t("i18n.updating") : busyKey === "reload" ? t("i18n.reloading") : busyKey?.startsWith("install:") ? t("i18n.installing") : busyKey?.startsWith("remove:") ? t("i18n.removing") : checkingUpdates.size > 0 ? t("i18n.checking") : loading ? t("i18n.loading") : t("i18n.saving")}</span>
             ) : actionMessage ? (
@@ -831,10 +831,10 @@ export function PluginsConfig({
               </span>
             ) : data?.diagnostics.length ? (
               <span
-                title={data.diagnostics.map((d) => `${d.type}: ${d.source ? `${d.source}: ` : ""}${d.message}`).join("\n")}
+                title={data.diagnostics.map((d) => `${d.type}: ${d.source ? `${d.source}: ` : ""}${userMessage(d.message, "message.warning")}`).join("\n")}
                 className={data.diagnostics.some((d) => d.type === "error") ? "catalog-error" : "catalog-warning"}
               >
-                {data.diagnostics.length} diagnostic{data.diagnostics.length === 1 ? "" : "s"}
+                {t("message.diagnostics", { count: data.diagnostics.length })}
               </span>
             ) : (
               <span>

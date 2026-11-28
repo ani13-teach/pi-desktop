@@ -3,10 +3,11 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { transformSync } from "esbuild";
+import { userMessages } from "../lib/i18n/messages/user-messages.ts";
 
 const source = await readFile(new URL("../desktop/main.ts", import.meta.url), "utf8");
 const start = source.indexOf("let cacheExportBusy = false;");
-const end = source.indexOf("ipcMain.handle(DESKTOP_CHANNEL.backupCreate", start);
+const end = source.indexOf("ipcMain.handle(DESKTOP_CHANNEL.backupStateStatus", start);
 assert.ok(start > 0 && end > start);
 const handlerSource = transformSync(source.slice(start, end), { loader: "ts", format: "esm" }).code;
 function fixture() {
@@ -20,6 +21,7 @@ function fixture() {
     ipcMain: { handle(_channel, h) { handler = h; } }, DESKTOP_CHANNEL: { exportCacheLog: "cache" },
     mainWindow: { webContents: contents }, APP_ORIGIN: "pi-app://app", isSameOrigin: (url, origin) => new URL(url).origin === new URL(origin).origin && url.startsWith(origin + "/"),
     backupBusy: false, backupRecoveryBlocked: false, backupBooted: true,
+    nativeMessage: key => userMessages("en")["message." + key],
     dialog: { async showSaveDialog(_window, options) { calls.push({ type: "dialog", options }); return state.selected; } },
     backend: { running: true, async request(method, params) { calls.push({ type: "request", method, params }); if (state.finish) await state.finish; if (state.fail) throw Error("disk full"); return { events: 9, bytes: 1234 }; } },
   });

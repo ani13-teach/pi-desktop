@@ -13,8 +13,9 @@ import { timeBackupPhase } from "./timing.ts";
 import { prepareSnapshot } from "./prepare-snapshot.ts";
 import { ensurePrivateDirectory, executeRestore, type DeleteEntry, type UiParticipant } from "./transaction.ts";
 import { checkParents, digest, fileState, protect, renameNoReplace, syncDirectory, within } from "./platform.ts";
-import { automaticRoot, combineConfig, completeSnapshot, IDENTITY_FILE, isMixedConfig, MANAGED_DIR } from "./snapshot-rules.ts";
+import { automaticRoot, combineConfig, completeSnapshot, generatedSkillDataPath, IDENTITY_FILE, isMixedConfig, MANAGED_DIR, portableEnvironmentPath } from "./snapshot-rules.ts";
 import { checkpointPath } from "./checkpoints.ts";
+import { migrateStagedBackup } from "./sdk-migration.ts";
 
 export type SnapshotRestoreOptions = OperationOptions & { agentDir: string; homeDir?: string; applicationDir?: string; resourceSnapshot?: ResourceSnapshot[]; mode: "full" | "merge"; checkpointPassword?: string; beforeCommit?: (checkpoint: {rollbackId: string}) => Promise<void>; expectedFingerprint?: string; ui?: UiParticipant; fault?: (phase: string) => void | Promise<void> };
 async function stagedData(manifest: BackupManifest, stage: string, index: number, data: Buffer) {
@@ -48,6 +49,7 @@ export async function restoreSnapshot(o: SnapshotRestoreOptions, original: Backu
     const initial = await buildRestorePlan({...o, manifest: original, currentUiState: uiState, entriesOnly: true});
     if (initial.preview.fingerprint !== o.expectedFingerprint) throw new Error("Restore targets changed; inspect again");
   }
+  original = await migrateStagedBackup(original, stage, o.signal);
   const installed = await installedExtensions(o.agentDir);
   const identity = await readExtensionJson(path.join(o.agentDir, IDENTITY_FILE));
   const protectedExtensions = [path.join(o.agentDir,"extensions"), path.join(o.agentDir,"npm"), path.join(o.agentDir,"git"), path.join(o.agentDir,MANAGED_DIR,"extensions"), ...installed.map(item=>item.path), ...(o.resourceSnapshot ?? []).filter(r=>r.kind==="extensions").map(r=>r.path), ...(Array.isArray(identity?.items) ? identity.items.filter(item=>item.kind==="extensions" && typeof item.path==="string" && within(o.agentDir,item.path)).map(item=>item.path) : [])];
@@ -76,7 +78,7 @@ export async function restoreSnapshot(o: SnapshotRestoreOptions, original: Backu
   reportChecks(0);
   for (const [checked, entry] of currentFiles.entries()) {
     reportChecks(checked, currentResources.get(entry.resourceId)?.label);
-    if (entry.preserveOnly || protectedExtensions.some(base=>within(base,entry.source))) continue;
+    if (entry.preserveOnly || protectedExtensions.some(base=>within(base,entry.source)) || original.snapshot?.categories.includes("memory") && (portableEnvironmentPath(entry.relativePath) || generatedSkillDataPath(entry.relativePath) || generatedSkillDataPath(entry.source))) continue;
     const localRoot = currentRoots.get(entry.rootId)!;
     const target = path.resolve(localRoot.originalPath, entry.relativePath);
     // Merge retires extras only inside a same-identity tool being replaced.

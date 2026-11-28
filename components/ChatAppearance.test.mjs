@@ -7,6 +7,7 @@ const chatWindow = await readFile(new URL("./ChatWindow.tsx", import.meta.url), 
 const chatInput = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
 const generalSettings = await readFile(new URL("./GeneralSettings.tsx", import.meta.url), "utf8");
 const globals = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+const theme = await readFile(new URL("../public/theme.css", import.meta.url), "utf8");
 const chatAppearanceHook = await readFile(new URL("../hooks/useChatAppearance.ts", import.meta.url), "utf8");
 const jiti = createJiti(import.meta.url);
 const { clampChatContentWidth, clampChatContentFontSize } = await jiti.import("../hooks/useChatAppearance.ts");
@@ -16,7 +17,8 @@ const widthVariable = /var\(--chat-content-max-width, 820px\)/g;
 test("chat content keeps the existing 820px default behind one shared variable", () => {
   assert.equal((chatWindow.match(widthVariable) ?? []).length, 2);
   assert.equal((chatInput.match(widthVariable) ?? []).length, 1);
-  assert.match(globals, /--chat-content-max-width: 820px;/);
+  assert.match(globals, /@import "\.\.\/public\/theme\.css"/);
+  assert.match(theme, /--chat-content-max-width: 820px;/);
   assert.doesNotMatch(chatWindow, /max-w-\[820px\]|maxWidth: 820/);
   assert.doesNotMatch(chatInput, /maxWidth: 820/);
 });

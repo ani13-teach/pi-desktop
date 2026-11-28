@@ -68,7 +68,7 @@ function Row({ label, hint, children, className = "" }: { label: string; hint?: 
 }
 
 export function GeneralSettings({ cwd, sessionId, onSessionReloaded, quoteSelectionEnabled, onQuoteSelectionChange, onDirtyChange, onSavingChange }: Props) {
-  const { locale, setLocale, supportedLocales, t } = useI18n();
+  const { locale, setLocale, supportedLocales, t, userMessage } = useI18n();
   const { preference, setThemePreference } = useTheme();
   const { width: chatContentWidth, setWidth: setChatContentWidth, fontSize, setFontSize } = useChatAppearance();
   const initial: GeneralDraft = { theme: preference, width: chatContentWidth, fontSize, thinking: isThinkingExpandedByDefault(), quote: quoteSelectionEnabled, locale, code: null, shell: null, cleanup: null };
@@ -291,29 +291,29 @@ export function GeneralSettings({ cwd, sessionId, onSessionReloaded, quoteSelect
         </Section>
         <Section icon="quick" title={t("settingsUi.quickActions")}><Row label={t("settings.quoteSelection")} hint={t("settingsUi.quoteHint")}><ConfigSwitch checked={draft.quote} label={t("settings.quoteSelection")} onChange={value => update("quote", value)} /></Row></Section>
         <Section icon="code" title="Code Mode" hint={t("settingsUi.codeHint")}><Row label={t("settings.enableCodemode")} hint={t("settingsUi.codeReload")}><ConfigSwitch checked={draft.code === true} disabled={draft.code === null} label={t("settings.enableCodemode")} onChange={value => update("code", value)} /></Row>
-          {loadErrors.code && <p role="alert" className="settings-general-error">{loadErrors.code} <ConfigButton size="small" onClick={() => setLoadVersion(value => value + 1)}>{t("settingsUi.retry")}</ConfigButton></p>}
+          {loadErrors.code && <p role="alert" className="settings-general-error">{userMessage(loadErrors.code)} <ConfigButton size="small" onClick={() => setLoadVersion(value => value + 1)}>{t("settingsUi.retry")}</ConfigButton></p>}
         </Section>
         {(shellSettings?.isWindows || loadErrors.shell) && <Section icon="shell" title={t("settings.shellTool")}><Row label={t("settings.usePowerShell")} hint={t("settingsUi.shellHint")}><ConfigSwitch checked={draft.shell === true} disabled={draft.shell === null} label={t("settings.usePowerShell")} onChange={value => update("shell", value)} /></Row>
-          {loadErrors.shell && <p role="alert" className="settings-general-error">{loadErrors.shell} <ConfigButton size="small" onClick={() => setLoadVersion(value => value + 1)}>{t("settingsUi.retry")}</ConfigButton></p>}
+          {loadErrors.shell && <p role="alert" className="settings-general-error">{userMessage(loadErrors.shell)} <ConfigButton size="small" onClick={() => setLoadVersion(value => value + 1)}>{t("settingsUi.retry")}</ConfigButton></p>}
         </Section>}
       </fieldset>
       <section className="settings-general-section general-card local-cleanup-settings">
         <header className="general-card-heading"><GeneralSettingsIcon kind="logs" /><div><h3 className="settings-general-heading">{t("settingsUi.cleanupTitle")}</h3><p className="settings-general-description">{t("settingsUi.cleanupHint")}</p></div></header>
         <Row label={t("settingsUi.cleanupEnabled")}><ConfigSwitch checked={draft.cleanup === true} label={t("settingsUi.cleanupEnabled")} disabled={!cleanupLoaded || saving || localCleanupWorking} onChange={value => update("cleanup", value)} /></Row>
         <Row label={t("settingsUi.cleanupNow")}><ConfigButton data-local-cleanup disabled={!cwd || !cleanupLoaded || saving || localCleanupWorking} onClick={() => void cleanNow()}>{localCleanupWorking ? t("settingsUi.cleanupWorking") : t("settingsUi.cleanupNow")}</ConfigButton></Row>
-        {localCleanupStatus && <p role={localCleanupStatus.kind === "error" ? "alert" : "status"} className={`general-feedback ${localCleanupStatus.kind === "error" ? "is-error" : ""}`}>{localCleanupStatus.message}</p>}
+        {localCleanupStatus && <p role={localCleanupStatus.kind === "error" ? "alert" : "status"} className={`general-feedback ${localCleanupStatus.kind === "error" ? "is-error" : ""}`}>{localCleanupStatus.kind === "error" ? userMessage(localCleanupStatus.message, "settingsUi.cleanupFailed") : userMessage(localCleanupStatus.message)}</p>}
       </section>
       <Section icon="logs" title={t("settingsUi.cacheLogTitle")} hint={t("settingsUi.cacheLogHint")}>
         <Row label={t("settingsUi.cacheLogExport")}><ConfigButton data-cache-log-export disabled={exportingLog || saving} onClick={() => void exportCacheLog()}>{exportingLog ? t("settingsUi.cacheLogExporting") : t("settingsUi.cacheLogExport")}</ConfigButton></Row>
-        {logStatus && <p role={logStatus.kind === "error" ? "alert" : "status"} className={`general-feedback cache-log-feedback ${logStatus.kind === "error" ? "is-error" : ""}`}>{logStatus.message}</p>}
+        {logStatus && <p role={logStatus.kind === "error" ? "alert" : "status"} className={`general-feedback cache-log-feedback ${logStatus.kind === "error" ? "is-error" : ""}`}>{logStatus.kind === "error" ? userMessage(logStatus.message, "settingsUi.cacheLogFailed") : userMessage(logStatus.message)}</p>}
       </Section>
-      <Section icon="push" title={t("settings.pushPermission")} hint={t("settingsUi.pushHint")}><Row label={t("settings.pushPermission")}><ConfigButton disabled={pushRegistering || saving} onClick={() => void registerPush()}>{pushRegistering ? t("settings.pushRegisterLoading") : t("settings.pushRegister")}</ConfigButton></Row>{pushStatus && <p role={pushStatus.kind === "error" ? "alert" : "status"} className={`general-feedback ${pushStatus.kind === "error" ? "is-error" : ""}`}>{pushStatus.message}</p>}</Section>
+      <Section icon="push" title={t("settings.pushPermission")} hint={t("settingsUi.pushHint")}><Row label={t("settings.pushPermission")}><ConfigButton disabled={pushRegistering || saving} onClick={() => void registerPush()}>{pushRegistering ? t("settings.pushRegisterLoading") : t("settings.pushRegister")}</ConfigButton></Row>{pushStatus && <p role={pushStatus.kind === "error" ? "alert" : "status"} className={`general-feedback ${pushStatus.kind === "error" ? "is-error" : ""}`}>{pushStatus.kind === "error" ? userMessage(pushStatus.message, "settings.pushRegisterFailed") : userMessage(pushStatus.message)}</p>}</Section>
       <Section icon="language" title={t("common.language")} hint={t("settings.languageDescription")}>
         <div role="radiogroup" aria-label={t("common.language")} className="settings-language-options">{supportedLocales.map(plugin => <button key={plugin.id} type="button" role="radio" aria-checked={draft.locale === plugin.id} disabled={saving} onClick={() => update("locale", plugin.id as Locale)} className="settings-language-option"><span className="settings-language-radio">{draft.locale === plugin.id && <span className="settings-language-radio-dot" />}</span><span className="settings-language-label">{plugin.label}</span><span className="settings-language-code">{plugin.id}</span></button>)}</div>
       </Section>
       {webAuthEnabled && <section className="general-card"><ConfigButton disabled={loggingOut || saving} onClick={() => void logOut()}>{loggingOut ? t("auth.loggingOut") : t("auth.logOut")}</ConfigButton></section>}
     </div></div>
-    <ConfigFooter status={<div className="general-footer-status"><GeneralSettingsIcon kind="info" /><span role={error ? "alert" : "status"} className={error ? "is-error" : ""}>{error || (saved && !dirty ? t("settingsUi.saved") : dirty ? t("settingsUi.unsaved") : t("settingsUi.saveHint"))}</span></div>}>
+    <ConfigFooter status={<div className="general-footer-status"><GeneralSettingsIcon kind="info" /><span role={error ? "alert" : "status"} className={error ? "is-error" : ""}>{error ? userMessage(error) : (saved && !dirty ? t("settingsUi.saved") : dirty ? t("settingsUi.unsaved") : t("settingsUi.saveHint"))}</span></div>}>
       {reloadNeeded && <ConfigButton disabled={saving} onClick={() => { if (savingRef.current) return; savingRef.current = true; setSaving(true); void reload().catch(() => setError(t("settingsUi.reloadFailed"))).finally(() => { savingRef.current = false; if (mounted.current) setSaving(false); }); }}>{t("settingsUi.reload")}</ConfigButton>}
       <ConfigButton disabled={saving} onClick={reset}>{t("settingsUi.reset")}</ConfigButton><ConfigButton variant="primary" disabled={saving || !dirty} onClick={() => void save()}>{saving ? t("i18n.saving") : t("settingsUi.save")}</ConfigButton>
     </ConfigFooter>

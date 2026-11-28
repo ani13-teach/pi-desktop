@@ -449,6 +449,7 @@ function QueuedMessageRow({ kind, text }: { kind: "steer" | "follow-up"; text: s
 }
 
 function ModelNoticeBanner({ tone, title, body, onClose }: { tone: "error" | "warning"; title: string; body: string; onClose?: () => void }) {
+  const { t } = useI18n();
   const color = tone === "error" ? "239,68,68" : "234,179,8";
   return (
     <div
@@ -493,7 +494,7 @@ function ModelNoticeBanner({ tone, title, body, onClose }: { tone: "error" | "wa
         <button
           type="button"
           onClick={onClose}
-          aria-label="Dismiss"
+          aria-label={t("i18n.close")}
           style={{
             flexShrink: 0,
             background: "none",
@@ -514,9 +515,9 @@ function ModelNoticeBanner({ tone, title, body, onClose }: { tone: "error" | "wa
 }
 
 export function ModelErrorBanner({ error }: { error?: string | null }) {
-  const { t } = useI18n();
+  const { t, sourceMessage } = useI18n();
   if (!error) return null;
-  return <ModelNoticeBanner tone="error" title={t("chat.modelError")} body={error} />;
+  return <ModelNoticeBanner tone="error" title={t("chat.modelError")} body={sourceMessage(error)} />;
 }
 
 /** True when the selected model is known to accept image input (#584). Unknown modality info never blocks the user. */
@@ -532,13 +533,13 @@ export function modelSupportsImageInput(
 
 /** Surfaces `enabledModels` patterns that matched nothing, so a typo is visible (#307). */
 export function ModelScopeWarningBanner({ warnings }: { warnings?: string[] }) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   if (!warnings || warnings.length === 0) return null;
   return (
     <ModelNoticeBanner
       tone="warning"
       title={warnings.length > 1 ? t("chat.modelScopeWarnings") : t("chat.modelScopeWarning")}
-      body={warnings.join("\n")}
+      body={warnings.map(warning => userMessage(warning, "message.warning")).join("\n")}
     />
   );
 }
@@ -556,7 +557,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   cwd,
   compact = false,
 }: Props, ref) {
-  const { t } = useI18n();
+  const { t, sourceMessage } = useI18n();
   const { fontSize } = useChatAppearance();
   const isMobile = useIsMobile();
   const [value, setValue] = useState(() => (draftKey ? getDraft(draftKey)?.value ?? "" : ""));
@@ -1719,7 +1720,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               overflowWrap: "anywhere",
             }}
           >
-            {compactError}
+            {sourceMessage(compactError)}
           </div>
         )}
         {/* Image previews */}

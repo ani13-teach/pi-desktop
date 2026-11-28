@@ -1,3 +1,4 @@
+import { userMessages } from "./user-messages";
 import { authModelMessages } from "./auth-models";
 import { backupMessages } from "./backup";
 import { mcpMessages } from "./mcp";
@@ -39,6 +40,7 @@ export const zhCNLocale: LocalePlugin = {
     "plugins.local.location": "安装位置",
     "plugins.local.entryPath": "入口文件",
     "plugins.excludedProviders": "排除的服务商（每行一个或逗号分隔）",
+    ...userMessages("zh-CN"),
     ...authModelMessages("zh-CN"),
     ...settingsRefreshMessages("zh-CN"),
     "common.ok": "确定",

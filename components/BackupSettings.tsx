@@ -6,6 +6,7 @@ import type { BackupCheckpoint, BackupProgress, BackupRestoreMode, BackupRestore
 import type { DesktopBridge } from "@/shared/contract";
 import { BACKUP_RESTORED_EVENT } from "@/shared/backup-preferences";
 import { ConfigButton } from "./SettingsUi";
+import { StateBackupSettings } from "./StateBackupSettings";
 
 type Inspection = { token: string; name: string; preview?: BackupRestorePreview };
 type Busy = "create" | "select" | "unlock" | "restore" | "rollback" | "retryExtensions";
@@ -45,7 +46,12 @@ function BackupIcon({ restore = false }: { restore?: boolean }) {
 }
 
 export function BackupSettings() {
-  const { t, locale } = useI18n();
+  const bridge = typeof window === "undefined" ? undefined : window.piDesktop;
+  return bridge?.backupStateStatus ? <StateBackupSettings bridge={bridge} /> : <LegacyBackupSettings />;
+}
+
+function LegacyBackupSettings() {
+  const { t, locale, userMessage } = useI18n();
   const bridge: DesktopBridge | undefined = typeof window === "undefined" ? undefined : window.piDesktop;
   const [exportPassword, setExportPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -147,7 +153,7 @@ export function BackupSettings() {
       if (secret) detail = detail.split(secret).join("[redacted]");
     if (key === "backup.exportFailed" && detail.includes("EXPORT_MANIFEST_INVALID")) { setError(t("backup.exportManifestInvalid")); return; }
     if (key === "backup.exportFailed" && detail.includes("EXPORT_SELF_CHECK_FAILED")) { setError(t("backup.exportSelfCheckFailed")); return; }
-    setError(`${t(key)}${detail ? ` ${detail.slice(0, 800)}` : ""}`);
+    setError(userMessage(cause, key));
   };
 
   const createBackup = async () => {
@@ -314,7 +320,7 @@ export function BackupSettings() {
           </div>}
         </section>
         {notice && <p className="backup-feedback" role="status">{notice}</p>}
-        {error && <p role="alert" className="settings-general-error backup-feedback">{error}</p>}
+        {error && <p role="alert" className="settings-general-error backup-feedback">{userMessage(error)}</p>}
         {result && <div className="backup-feedback backup-result" role="status"><p>{t(result.message, result.values)}</p>
           {details?.runtimeVerified === true && <p>{t("backup.runtimeVerified")}</p>}
           {details?.runtimeVerified === false && <p>{t("backup.runtimeUnverified")}</p>}
@@ -326,13 +332,13 @@ export function BackupSettings() {
             <summary>{t("backup.extensionResults", { count: details.extensions.length })}</summary>
             <ul>{details.extensions.map(item => <li key={item.id}>
               <div className="backup-extension-info"><span className="backup-extension-name">{item.name}</span>
-                {item.message && <small className="backup-extension-message">{item.message}</small>}</div>
+                {item.message && <small className="backup-extension-message">{userMessage(item.message, "message.warning")}</small>}</div>
               <span className={`backup-extension-status is-${item.status}`}>{t(`backup.extension.status.${item.status}`)}</span>
               {item.retryable && details.extensionTaskId && ["failed", "unresolved"].includes(item.status)
                 && <ConfigButton disabled={busy !== null} aria-label={t("backup.extensionRetryName", { name: item.name })} onClick={() => void retryExtension(item.id)}>{t("backup.extensionRetry")}</ConfigButton>}
             </li>)}</ul>
           </details>}
-          {result.warnings.length > 0 && <details className="backup-result-details"><summary>{t("backup.resultDetails", { count: result.warnings.length })}</summary><pre>{result.warnings.join("\n")}</pre></details>}
+          {result.warnings.length > 0 && <details className="backup-result-details"><summary>{t("backup.resultDetails", { count: result.warnings.length })}</summary><pre>{result.warnings.map(warning => userMessage(warning, "message.warning")).join("\n")}</pre></details>}
           {details?.rollbackId && <ConfigButton disabled={busy !== null} onClick={() => void rollbackBackup(details.rollbackId!)}>{t("backup.undoRestore")}</ConfigButton>}
         </div>}
         {(checkpoints.length > 0 || checkpointError) && <section className="backup-checkpoints" aria-labelledby="backup-checkpoints-heading">

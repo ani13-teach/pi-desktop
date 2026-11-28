@@ -200,6 +200,7 @@ export async function collectRestoreState(o: RestoreStateOptions): Promise<Colle
   for (const root of incomingRoots.values()) if (!importedRoots.has(root.id)) importedRoots.set(root.id, root);
   function permitted(root: BackupRoot, relative: string) {
     relativePath(relative);
+    if (o.manifest.snapshot?.categories.includes("memory") && (root.kind === "agent" && relative.startsWith("agent-memory/") || ["home", "project"].includes(root.kind) && relative.startsWith(".pi/agent-memory/"))) return true;
     if (root.kind === "external") return within(managed, root.originalPath);
     if (root.kind === "project") return SNAPSHOT_FILES.some(file => relative === ".pi/" + file) || ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md", "skills-lock.json"].includes(relative) || [...SNAPSHOT_DIRS.map(kind => ".pi/" + kind), ...["skills", "agents", "workflows"].map(kind => ".agents/" + kind)].some(kind => relative.startsWith(kind + "/"));
     if (root.kind === "home") return ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", ".agents/.skill-lock.json"].includes(relative) || ["skills", "agents", "workflows"].some(kind => relative.startsWith(".agents/" + kind + "/"));
@@ -345,6 +346,10 @@ export async function collectRestoreState(o: RestoreStateOptions): Promise<Colle
   if (o.mode === "full") {
     for (const relative of SNAPSHOT_FILES) await capture(agentRoot, relative);
     for (const kind of SNAPSHOT_DIRS) await units(agentRoot, kind, kind === "desktop-agents" ? "agents" : kind);
+    if (o.manifest.snapshot?.categories.includes("memory")) {
+      await units(agentRoot, "agent-memory", "memory");
+      await units(homeRoot, ".pi/agent-memory", "memory");
+    }
     for (const relative of ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", ".agents/.skill-lock.json"]) await capture(homeRoot, relative);
     for (const kind of ["skills", "agents", "workflows"]) await units(homeRoot, ".agents/" + kind, kind);
     // Catalog paths are data, not authorization. Only items physically inside these fixed boundaries qualify.

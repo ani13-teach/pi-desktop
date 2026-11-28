@@ -371,7 +371,7 @@ function PiDesktopTitle() {
 }
 
 export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onBackgroundTaskDone, onRunningSessionIdsChange, onSessionsChange }: Props) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   // Keep the full catalog for the shell's Agents panel; ordinary UI uses this subset.
   const ordinarySessions = useMemo(() => filterOrdinarySessions(allSessions), [allSessions]);
@@ -1661,7 +1661,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                       lineHeight: 1.35,
                       overflowWrap: "anywhere",
                     }}>
-                      {wtError}
+                      {userMessage(wtError)}
                     </div>
                   )}
               </AnimatedDropdown>
@@ -1720,7 +1720,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         )}
         {error && (
           <div style={{ padding: "12px 14px", color: "#f87171", fontSize: 12 }}>
-            {error}
+            {userMessage(error)}
           </div>
         )}
         {!loading && !error && sessionFamilies.length === 0 && (

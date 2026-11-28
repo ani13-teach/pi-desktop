@@ -188,7 +188,7 @@ export function AgentsConfig({
   onReloaded?: () => void;
   embedded?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [profiles, setProfiles] = useState<SubagentProfile[]>([]);
   const [modelOptions, setModelOptions] = useState<ModelsData["modelList"]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
@@ -458,7 +458,7 @@ export function AgentsConfig({
       <div className="agents-feature-setting">
         <div className="agents-feature-copy">
           <strong>{t("common.agents")}</strong>
-          {runtimeSettingsOpen && (settingsError || error) && <span role="alert" style={{ color: "var(--error, #ef4444)" }}>{settingsError || error}</span>}
+          {runtimeSettingsOpen && (settingsError || error) && <span role="alert" style={{ color: "var(--error, #ef4444)" }}>{userMessage(settingsError || error)}</span>}
           {reloadNeeded && <span role="status" className="agents-feature-reload-notice">{t("agents.reloadRequired")}</span>}
         </div>
         <div className="agents-feature-actions">
@@ -635,7 +635,7 @@ export function AgentsConfig({
                           variant="field"
                           placement="auto"
                         />
-                        {modelsError && <span style={{ color: "var(--error, #ef4444)", fontSize: 12 }}>{modelsError}</span>}
+                        {modelsError && <span style={{ color: "var(--error, #ef4444)", fontSize: 12 }}>{userMessage(modelsError)}</span>}
                       </div>
                     </Field>
                     <Field label={t("agents.fallbackModel")}>
@@ -717,7 +717,7 @@ export function AgentsConfig({
           )}
         </ConfigDetail>
       </ConfigSplitView>
-      {!runtimeSettingsOpen && <ConfigFooter status={(settingsError || error) && <span role="alert" style={{ color: "var(--error, #ef4444)" }}>{settingsError || error}</span>}>
+      {!runtimeSettingsOpen && <ConfigFooter status={(settingsError || error) && <span role="alert" style={{ color: "var(--error, #ef4444)" }}>{userMessage(settingsError || error)}</span>}>
         {editing && (
           <ConfigButton
             variant="primary"

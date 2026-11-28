@@ -1,4 +1,5 @@
 import type { BackupExtension } from "./backup-extension-rules.ts";
+import type { StateBackupBridge } from "./state-backup";
 /** JSON-only backup contract shared by Electron, renderer and archive modules. */
 export type BackupRoot = { id: string; kind: "agent" | "home" | "project" | "external" | "ui"; label: string; originalPath: string };
 export type BackupResource = {
@@ -41,8 +42,9 @@ export type BackupDecision = { resourceId: string; conflict: "keep" | "replace";
 export type BackupProgress = { operationId: string; phase: "scan" | "export" | "verify" | "plan" | "checkpoint" | "stage" | "commit" | "reload" | "rollback" | "install" | "done"; completed: number; total: number; resource?: string; checked?: number };
 export type BackupUiState = Record<string, string>;
 export type BackupExtensionResult = { id: string; name: string; status: "skipped" | "installed" | "failed" | "unresolved"; message?: string; retryable?: boolean };
-export type BackupResult = { extensions?: BackupExtensionResult[]; extensionTaskId?: string; restored: number; skipped: number; deferred: number; warnings: string[]; uiState?: BackupUiState; committed?: boolean; deleted?: number; rollbackId?: string; runtimeVerified?: boolean; unavailable?: number; loginRequired?: boolean; restartRequired?: boolean };
-export interface BackupBridge {
+export type BackupStateVerification = { credentials: true; memoryExpected: number; memoryVerified: number; mcp: boolean };
+export type BackupResult = { stateVerification?: BackupStateVerification; extensions?: BackupExtensionResult[]; extensionTaskId?: string; restored: number; skipped: number; deferred: number; warnings: string[]; uiState?: BackupUiState; committed?: boolean; deleted?: number; rollbackId?: string; runtimeVerified?: boolean; unavailable?: number; loginRequired?: boolean; restartRequired?: boolean };
+export interface BackupBridge extends StateBackupBridge {
   backupRetryExtensions(options: {taskId: string; extensionIds: string[]; operationId: string}): Promise<BackupResult>;
   backupCreate(options: { password: string; confirmPassword: string; operationId: string }): Promise<{ cancelled?: boolean; entries?: number; bytes?: number; warnings?: string[] }>;
   backupListCheckpoints(): Promise<{ checkpoints: BackupCheckpoint[] }>;

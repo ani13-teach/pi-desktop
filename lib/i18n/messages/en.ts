@@ -1,3 +1,4 @@
+import { userMessages } from "./user-messages";
 import { authModelMessages } from "./auth-models";
 import { backupMessages } from "./backup";
 import { mcpMessages } from "./mcp";
@@ -39,6 +40,7 @@ export const enLocale: LocalePlugin = {
     "plugins.local.location": "Install location",
     "plugins.local.entryPath": "Entry file",
     "plugins.excludedProviders": "Excluded providers (one per line or comma-separated)",
+    ...userMessages("en"),
     ...authModelMessages("en"),
     ...settingsRefreshMessages("en"),
     "common.ok": "OK",

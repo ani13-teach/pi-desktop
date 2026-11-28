@@ -96,6 +96,7 @@ export type NoticeItem = {
   id: string;
   message: string;
   type: NoticeType;
+  original?: boolean;
   exiting?: boolean;
 };
 
@@ -990,7 +991,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
-  const addNotice = useCallback((notice: { id?: string; message: string; type?: NoticeType }) => {
+  const addNotice = useCallback((notice: { id?: string; message: string; type?: NoticeType; original?: boolean }) => {
     const message = notice.message.trim();
     if (!message) return;
     dispatchNotice({
@@ -999,6 +1000,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         id: notice.id ?? createNoticeId(),
         message,
         type: notice.type ?? "info",
+        original: notice.original,
       },
     });
   }, []);
@@ -1016,6 +1018,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "notify": {
         addNotice({
           id: request.id,
+          original: true,
           message: request.message,
           type: request.notifyType ?? "info",
         });
@@ -1390,6 +1393,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "extension_error":
         addNotice({
           type: "error",
+          original: typeof event.error === "string",
           message: (event.error as string | undefined) ?? "Extension command failed",
         });
         break;

@@ -9,8 +9,8 @@ async function preload(path, extra = {}) {
   const result = await build({ entryPoints: [path], bundle: true, write: false,
     platform: "node", format: "cjs", external: ["electron"] });
   const events = {}, ipc = {}, actions = {}, sent = [];
-  const root = { dataset: {}, classList: { toggle(name, value) { root[name] = value; } } };
-  let observer;
+  const root = { lang: "en", dataset: {}, classList: { toggle(name, value) { root[name] = value; } } };
+  const observers = {}, elements = {};
   const context = {
     require: () => ({ contextBridge: { exposeInMainWorld() {} }, ipcRenderer: {
       on(name, callback) { ipc[name] = callback; }, send(...args) { sent.push(args); },
@@ -18,22 +18,52 @@ async function preload(path, extra = {}) {
     process: { argv: ["electron", "--pi-tray-theme=light"], env: {} },
     window: { addEventListener(name, callback) { events[name] = callback; } },
     document: { documentElement: root, getElementById(id) {
-      return { addEventListener(name, callback) { actions[id + ":" + name] = callback; } };
+      return elements[id] ??= { textContent: "", addEventListener(name, callback) { actions[id + ":" + name] = callback; } };
     } },
-    localStorage: { getItem: () => "auto" },
-    MutationObserver: class { constructor(callback) { observer = callback; } observe(target, options) {
-      assert.equal(target, root); assert.deepEqual(Array.from(options.attributeFilter), ["data-theme"]);
+    navigator: { languages: ["en-US"] },
+    localStorage: { getItem: key => key === "pi-theme" ? "auto" : null },
+    MutationObserver: class { constructor(callback) { this.callback = callback; } observe(target, options) {
+      assert.equal(target, root);
+      assert.equal(options.attributeFilter.length, 1);
+      observers[options.attributeFilter[0]] = this.callback;
     } },
     ...extra,
   };
   vm.runInNewContext(result.outputFiles[0].text, context);
-  return { events, ipc, actions, sent, root, context, changed: () => observer() };
+  return { events, ipc, actions, sent, root, context, elements, changed: (attribute = "data-theme") => observers[attribute]() };
 }
+
+test("preload publishes saved language and follows document language changes", async () => {
+  const f = await preload("desktop/preload.ts", { localStorage: { getItem: key => key === "pi-locale" ? "zh-TW" : "auto" } });
+  f.events.DOMContentLoaded();
+  assert.deepEqual(f.sent.at(-1), ["pi-desktop:locale", "zh-TW"]);
+  for (const locale of ["en", "zh-CN", "zh-TW"]) {
+    f.root.lang = locale; f.changed("lang");
+    assert.deepEqual(f.sent.at(-1), ["pi-desktop:locale", locale]);
+  }
+});
+
+test("tray language changes without altering action channels", async () => {
+  const f = await preload("desktop/tray-preload.ts", { process: { argv: ["electron", "--pi-tray-theme=light", "--pi-locale=zh-TW"], env: {} } });
+  f.context.document.documentElement = null;
+  f.ipc["pi-desktop:locale"]({}, "zh-CN");
+  f.context.document.documentElement = f.root;
+  f.events.DOMContentLoaded();
+  assert.equal(f.root.lang, "zh-CN");
+  assert.equal(f.elements["open-main"].textContent, "打开 Pi Desktop");
+  f.ipc["pi-desktop:locale"]({}, "en");
+  assert.equal(f.elements["quit-app"].textContent, "Quit");
+  f.ipc["pi-desktop:locale"]({}, "zh-TW");
+  assert.equal(f.elements["tray-status"].textContent, "Pi Desktop 正在背景執行");
+  f.ipc["pi-desktop:locale"]({}, "unsupported");
+  assert.equal(f.root.lang, "zh-TW");
+});
 
 test("main preload publishes saved preference on startup and each theme change", async () => {
   let preference = "rose";
-  const f = await preload("desktop/preload.ts", { localStorage: { getItem: () => preference } });
+  const f = await preload("desktop/preload.ts", { localStorage: { getItem: key => key === "pi-theme" ? preference : "en" } });
   f.events.DOMContentLoaded();
+  assert.deepEqual(f.sent.pop(), ["pi-desktop:locale", "en"]);
   assert.deepEqual(f.sent.pop(), ["pi-desktop:tray-theme", "rose"]);
   for (const option of THEME_OPTIONS) {
     preference = option.id;

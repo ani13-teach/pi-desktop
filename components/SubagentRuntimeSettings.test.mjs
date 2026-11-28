@@ -20,7 +20,7 @@ const result = await build({
       plugin.onLoad({ filter: /.*/, namespace: "harness" }, ({ path }) => {
         if (path === "react") return { contents: ["useState", "useEffect", "useRef"].map((name) => `export const ${name} = (...args) => globalThis.${harnessKey}.${name}(...args);`).join("\n") };
         if (path === "react/jsx-runtime") return { contents: "export const jsx = (type, props) => ({type, props}); export const jsxs = jsx; export const Fragment = 'Fragment';" };
-        if (path === "@/hooks/useI18n") return { contents: "export const useI18n = () => ({ t: (key, params) => params ? key + JSON.stringify(params) : key });" };
+        if (path === "@/hooks/useI18n") return { contents: "export const useI18n = () => ({ t: (key, params) => params ? key + JSON.stringify(params) : key, userMessage: value => String(value) });" };
         if (path === "@/hooks/useIsMobile") return { contents: "export const useIsMobile = () => false;" };
         return { contents: ["ConfigButton", "ConfigDetailStack", "ConfigDetailTitle", "ConfigField", "ConfigFooter"].map((name) => `export const ${name} = '${name}';`).join("\n") };
       });

@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { BACKUP_RESTORED_EVENT } from "@/shared/backup-preferences";
 import { getLocalePlugin, getSupportedLocales, resolveBrowserLocale } from "@/lib/i18n/registry";
 import { translateMessage } from "@/lib/i18n/format";
+import { localizeUserMessage } from "@/lib/i18n/user-message";
 import type { Locale, LocalePlugin, TranslationParams } from "@/lib/i18n/types";
 
 const LOCALE_STORAGE_KEY = "pi-locale";
@@ -13,6 +14,8 @@ interface I18nContextValue {
   locale: Locale;
   setLocale: (locale: Locale) => void;
   t: (key: string, params?: TranslationParams) => string;
+  userMessage: (cause: unknown, fallback?: string) => string;
+  sourceMessage: (cause: unknown) => string;
   supportedLocales: LocalePlugin[];
 }
 
@@ -73,7 +76,9 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const t = useCallback((key: string, params?: TranslationParams) => translateMessage(locale, key, messages, params), [locale, messages]);
-  const value = useMemo(() => ({ locale: hydrated ? locale : defaultLocale, setLocale, t, supportedLocales }), [hydrated, locale, setLocale, t, supportedLocales]);
+  const userMessage = useCallback((cause: unknown, fallback?: string) => localizeUserMessage(cause, locale, fallback), [locale]);
+  const sourceMessage = useCallback((cause: unknown) => localizeUserMessage(cause, locale, "message.operationFailed", true), [locale]);
+  const value = useMemo(() => ({ locale: hydrated ? locale : defaultLocale, setLocale, t, userMessage, sourceMessage, supportedLocales }), [hydrated, locale, setLocale, t, userMessage, sourceMessage, supportedLocales]);
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

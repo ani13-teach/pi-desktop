@@ -11,7 +11,7 @@ import { extractFile, listPackage } from "@electron/asar";
 import { getPath7za } from "app-builder-lib/out/toolsets/7zip.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const output = resolve(root, "release/check");
+const output = resolve(root, process.argv[2] ?? "release/check");
 const app = join(output, "win-unpacked");
 const version = JSON.parse(await readFile(join(root, "package.json"), "utf8")).version;
 const setupName = `Pi Desktop Setup ${version}.exe`;

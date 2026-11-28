@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { getPackageDir, VERSION } from "@earendil-works/pi-coding-agent";
 import { pathToFileURL } from "node:url";
 
-// Vendored MIT implementation, pi-coding-agent 1.5.2. See SOURCE.md.
+// Vendored MIT implementation, pi-coding-agent 1.7.0. See SOURCE.md.
 function resolveCorePackage(name) {
     const require = createRequire(join(getPackageDir(), "package.json"));
     const base = require.resolve.paths(name).map(directory => join(directory, name)).find(directory => existsSync(join(directory, "package.json")));
@@ -16,9 +16,9 @@ export function createObservedMcpExtension(options = {}) {
     return async (pi) => {
         const dist = join(getPackageDir(), "dist");
         const version = VERSION;
-        if (version !== "1.5.2") throw new Error("MCP adapter is incompatible with this core version; update the adapter first.");
+        if (version !== "1.7.0") throw new Error("MCP adapter is incompatible with this core version; update the adapter first.");
         const mcpDir = join(dist, "extensions", "mcp");
-    const { createMcpToolName, mcpNamespace } = await import(pathToFileURL(resolveCorePackage("@earendil-works/pi-mcp")).href);
+    const { createMcpToolName, mcpNamespace, mcpServerSummary } = await import(pathToFileURL(resolveCorePackage("@earendil-works/pi-mcp")).href);
     const { getAgentDir } = await import(pathToFileURL(resolve(mcpDir, "../../config.js")).href);
     const { sliceHead } = await import(pathToFileURL(resolve(mcpDir, "../../core/tools/truncate.js")).href);
     const { openBrowser } = await import(pathToFileURL(resolve(mcpDir, "../../utils/open-browser.js")).href);
@@ -115,11 +115,6 @@ function truncate(text, max) {
         return text;
     return max <= 1 ? "" : `${sliceHead(text, max - 1).trimEnd()}…`;
 }
-/** First line of the configured description, or of the server instructions once connected. */
-function serverSummary(server) {
-    const text = server.entry.config.description?.trim() || server.connection?.instructions || "";
-    return (text.split("\n", 1)[0] ?? "").trim();
-}
 /**
  * The `mcp_servers` section: every enabled server with codemode or deferred tools, with how its
  * tools are reached and a one-line summary. The model learns of the servers from it, since neither
@@ -145,7 +140,9 @@ function renderServersSection(servers) {
         ? 0
         : Math.min(MAX_SERVER_DESCRIPTION_CHARS, Math.floor((MAX_SERVERS_SECTION_CHARS - size(kept)) / kept) - 2);
     const lines = listed.slice(0, kept).map((server, index) => {
-        const summary = perServer > 0 ? truncate(serverSummary(server), perServer) : "";
+        const summary = perServer > 0
+            ? truncate(mcpServerSummary(server.entry.config.description, server.connection?.instructions), perServer)
+            : "";
         return summary ? `${heads[index]}: ${summary}` : heads[index];
     });
     return [intro, ...lines, ...omitted(listed.length - kept)].join("\n");

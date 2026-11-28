@@ -15,7 +15,7 @@ export function ProjectTrustDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
 
   return (
     <div
@@ -89,7 +89,7 @@ export function ProjectTrustDialog({
             </code>
             {error && (
               <div role="alert" style={{ marginTop: 10, color: "#ef4444", fontSize: 12, lineHeight: 1.5 }}>
-                {error}
+                {userMessage(error)}
               </div>
             )}
           </div>

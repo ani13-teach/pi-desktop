@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { BACKUP_UI_RESOURCE_ID, validateBackupUiState } from "../../shared/backup-preferences.ts";
-import { BACKUP_SDK_VERSION } from "./runtime.ts";
+import { assertBackupSdkVersion } from "./runtime.ts";
 import { automaticRoot, completeSnapshot, IDENTITY_FILE, MANAGED_DIR, SNAPSHOT_FILES, UNAVAILABLE_DIR } from "./snapshot-rules.ts";
 import { validateManifest } from "./archive.ts";
 import type { BackupManifest, BackupRestorePreview, BackupRoot, OperationOptions } from "./types.ts";
@@ -109,7 +109,7 @@ export async function buildRestorePlan(options: PlanOptions): Promise<InternalPl
     abort(signal);
   };
   abort(signal); validateRestoreManifest(manifest);
-  if (manifest.sdkVersion !== "historical" && manifest.sdkVersion !== BACKUP_SDK_VERSION) throw new Error("Backup SDK version is incompatible with this app; use a matching app version before restore");
+  assertBackupSdkVersion(manifest.sdkVersion);
   const descriptors = new Map(manifest.roots.map(root=>[root.id,root]));
   const roots: Record<string, string> = Object.create(null), entries: PlannedEntry[] = [], resourceExists: Record<string, boolean> = Object.create(null);
   const bindings: unknown[] = []; const rootErrors = new Map<string, string>();

@@ -67,6 +67,7 @@ await command("MCP backend IPC suite", ["tests/mcp-backend-ipc.mjs"]);
 await command("Additional desktop and script tests", ["--experimental-strip-types", "--test", "tests/cache-log-export.test.mjs", "tests/local-file-open.test.mjs", "tests/local-file-interactions.test.mjs", "tests/model-config-labels.test.mjs", "tests/rpiv-todo-builtin.test.mjs", "tests/smoke-model-labels.test.mjs", "tests/smoke-subagent-fixture.test.mjs", "tests/helpers/official-plugin-fixture.test.mjs", "scripts/build-subagent-factory.test.mjs", "scripts/source-manifest.test.mjs"]);
 await npmRun("Complete desktop and UI build", "build");
 await command("Backup settings browser interaction", ["scripts/test-backup-ui.mjs"]);
+await command("Portable state backup browser interaction", ["scripts/test-state-backup-ui.mjs"]);
 await command("MCP settings browser interaction", ["tests/mcp-settings-browser.mjs"]);
 await command("Model settings browser interaction", ["tests/auth-model-settings-browser.mjs"]);
 await command("Subagent settings browser interaction", ["tests/subagent-settings-browser.mjs"]);

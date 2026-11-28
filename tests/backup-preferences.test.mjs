@@ -51,7 +51,7 @@ async function compile(contents, components = false) {
         builder.onResolve({ filter: /hooks\/useI18n$/ }, () => ({ path: "i18n", namespace: "stub" }));
         builder.onResolve({ filter: /^\.\/(ModelsConfig|SkillsConfig|AgentsConfig|PluginsConfig|AutomodeConfig|GeneralSettings|McpConfig|SettingsUi)$/ }, ({ path }) => ({ path: path.slice(2), namespace: "stub" }));
         builder.onLoad({ filter: /.*/, namespace: "stub" }, ({ path }) => ({ contents: path === "i18n"
-          ? 'export const useI18n = () => ({ t: key => key, locale: "en" });'
+          ? 'export const useI18n = () => ({ t: key => key, userMessage: (_cause, fallback) => fallback, locale: "en" });'
           : path === "SettingsUi" ? 'export function ConfigButton() {}'
           : `export function ${path}() {}` }));
       }
@@ -89,7 +89,9 @@ function browser(t, initial = {}) {
 
 function render(debug, component, props) {
   debug.begin();
-  return component(props);
+  let tree = component(props);
+  while (typeof tree?.type === "function") tree = tree.type(tree.props);
+  return tree;
 }
 const turn = () => new Promise(done => setImmediate(done));
 function nodes(tree) {

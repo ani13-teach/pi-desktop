@@ -96,7 +96,7 @@ export function CatalogIcon({ kind }: { kind: "skill" | "plugin" }) {
 }
 
 export function CatalogPath({ path, display = path }: { path: string; display?: string }) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   useEffect(() => {
@@ -126,7 +126,7 @@ export function CatalogPath({ path, display = path }: { path: string; display?: 
         </ConfigButton>
       </div>
       {copied && <span className="catalog-copy-feedback" role="status">{t("i18n.copied")}</span>}
-      {copyError && <span className="catalog-error" role="alert">{copyError}</span>}
+      {copyError && <span className="catalog-error" role="alert">{userMessage(copyError)}</span>}
     </div>
   );
 }
@@ -295,7 +295,7 @@ function AddSkillPanel({
   onInstalled: () => void;
   onInstallStatus: (status: SkillInstallStatus) => void;
 }) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SkillSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -409,7 +409,7 @@ function AddSkillPanel({
         <div className="catalog-muted catalog-truncate" title={installPath}>{installPath}</div>
       </div>
 
-      {searchError && <div className="catalog-error" role="alert">{searchError}</div>}
+      {searchError && <div className="catalog-error" role="alert">{userMessage(searchError)}</div>}
       {searching && <div className="catalog-muted" role="status">{t("i18n.searching")}</div>}
 
       {results.length > 0 ? (
@@ -453,7 +453,7 @@ export function SkillsConfig({
   onClose: () => void;
   embedded?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [skills, setSkills] = useState<Skill[]>([]);
   const [listQuery, setListQuery] = useState("");
   const [installStatus, setInstallStatus] = useState<SkillInstallStatus | null>(null);
@@ -666,7 +666,7 @@ export function SkillsConfig({
                 </div>
               ) : error ? (
                 <div className="config-sidebar-message is-error">
-                  {error}
+                  {userMessage(error)}
                 </div>
               ) : filteredSkills.length === 0 ? (
                 <div className="config-sidebar-message is-empty">
@@ -794,7 +794,7 @@ export function SkillsConfig({
 
         <ConfigFooter status={
           <span role={footerError ? "alert" : "status"} className={footerError ? "catalog-error" : "catalog-muted"}>
-            {footerError || footerStatus}
+            {footerError ? userMessage(footerError) : footerStatus}
           </span>}
         >
           {!embedded && <ConfigButton onClick={onClose}>{t("i18n.close")}</ConfigButton>}

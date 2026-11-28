@@ -20,7 +20,7 @@ interface Props {
 }
 
 export function LinkedFileExplorer({ filePath, sourceSessionId, onOpenFile, onReveal }: Props) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [requestedPath, setRequestedPath] = useState(filePath);
   const [refresh, setRefresh] = useState(0);
   const [address, setAddress] = useState(filePath);
@@ -105,7 +105,7 @@ export function LinkedFileExplorer({ filePath, sourceSessionId, onOpenFile, onRe
         </button>
       </form>
       <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: 8 }}>
-        {loading ? <div role="status" style={{ padding: 8, color: "var(--text-dim)" }}>{t("files.loading")}</div> : error ? <div role="alert" style={{ padding: 8, color: "#f87171", overflowWrap: "anywhere" }}>{error}</div> : entries.length === 0 ? <div role="status" style={{ padding: 8, color: "var(--text-dim)" }}>{t("files.emptyDirectory")}</div> : (
+        {loading ? <div role="status" style={{ padding: 8, color: "var(--text-dim)" }}>{t("files.loading")}</div> : error ? <div role="alert" style={{ padding: 8, color: "#f87171", overflowWrap: "anywhere" }}>{userMessage(error)}</div> : entries.length === 0 ? <div role="status" style={{ padding: 8, color: "var(--text-dim)" }}>{t("files.emptyDirectory")}</div> : (
           <div role="listbox" aria-label={t("files.explorer")}>
             {entries.map((entry) => {
               const fullPath = joinFilePath(directory, entry.name);

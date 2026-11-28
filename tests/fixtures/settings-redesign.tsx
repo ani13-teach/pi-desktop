@@ -71,7 +71,7 @@ window.fetch = async (input, init) => {
   if (url === "/api/agent/synthetic-session" && method === "POST" && body.type === "get_state") return json({ success: true, data: { isStreaming: false, pendingMessageCount: 0 } });
   return forbidden(method + " " + url);
 };
-const bridge: BackupBridge & Pick<DesktopBridge, "exportCacheLog" | "getLocalCleanupEnabled" | "setLocalCleanupEnabled" | "cleanLocalArtifacts"> = {
+const bridge: Omit<BackupBridge, keyof import("../../shared/state-backup").StateBackupBridge> & Pick<DesktopBridge, "exportCacheLog" | "getLocalCleanupEnabled" | "setLocalCleanupEnabled" | "cleanLocalArtifacts"> = {
   async getLocalCleanupEnabled() { return fixture.cleanupEnabled; },
   async setLocalCleanupEnabled(enabled) { fixture.cleanupEnabled = enabled; return enabled; },
   async cleanLocalArtifacts() {

@@ -79,16 +79,19 @@ app.whenReady().then(async()=>{let win;try{
  await js("fixture.wait(()=>[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='New session'))");
  const click=async label=>{
    const expression="[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==="+JSON.stringify(label)+")";
+   await js(expression+".closest('[data-entry-id]').scrollIntoView({block:'center'})");
    const row=await js('(()=>{const r='+expression+".closest('[data-entry-id]').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+10)};})()");
    win.webContents.sendInputEvent({type:'mouseMove',...row});await new Promise(r=>setTimeout(r,80));
    const point=await js('(()=>{const b='+expression+";if(getComputedStyle(b.parentElement).pointerEvents!=='auto')throw Error('Actions are not hover-accessible');const r=b.getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()");
+   const target=await js('(()=>{const b='+expression+";return {disabled:b.disabled,point:"+JSON.stringify(point)+",hit:document.elementFromPoint("+point.x+","+point.y+")?.closest('button')?.textContent,element:document.elementFromPoint("+point.x+","+point.y+")?.outerHTML.slice(0,500)};})()");
+   if(target.disabled||target.hit?.trim()!==label)throw Error('History action is not clickable: '+JSON.stringify(target));
    win.webContents.sendInputEvent({type:'mouseMove',...point});win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});
  };
- await click('New session');await js("fixture.wait(()=>document.querySelector('.notice-shelf-item')?.textContent.includes('无法写入会话记录'))");
+ await click('New session');await js("fixture.wait(()=>document.querySelector('.notice-shelf-item')?.textContent.includes('Could not write the session record'))");
  if(${JSON.stringify(Boolean(shots))})for(const width of [1000,640]){win.setSize(width,760);await new Promise(r=>setTimeout(r,200));const image=await win.webContents.capturePage();fs.writeFileSync(${JSON.stringify(shots || "")}+'/history-error-'+width+'.png',image.toPNG());}
  win.setSize(1000,760);win.webContents.sendInputEvent({type:'mouseMove',x:20,y:400});
  await js("fixture.wait(()=>!document.querySelector('.notice-shelf-item'))");
- await click('Edit from here');await js("fixture.wait(()=>fixture.requests.filter(r=>r.body?.type==='navigate_tree').length===1)");
+ await click('Edit from here');await js("fixture.wait(()=>fixture.requests.filter(r=>r.body?.type==='navigate_tree').length===1&&document.querySelector('.notice-shelf-item')?.textContent.includes('Could not write the session record'))");
  win.webContents.sendInputEvent({type:'mouseMove',x:20,y:400});await js("fixture.wait(()=>!document.querySelector('.notice-shelf-item'))");
  await js('fixture.failure=false');await click('New session');await js("fixture.wait(()=>fixture.forked[0]==='child')");
  await js("fixture.start();fixture.wait(()=>![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Edit from here')&&[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='New session'))");

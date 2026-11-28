@@ -256,9 +256,9 @@ test("thinking level overrides keep explicit default, disabled, and custom contr
   assert.match(editor, /const map = withDefaultThinkingLevelMap\(value\)/);
   assert.match(source, /const effectiveThinkingLevelMap = model\.reasoning[\s\S]*?withDefaultThinkingLevelMap\(model\.thinkingLevelMap\)/);
   assert.match(editor, /THINKING_LEVELS\.map/);
-  assert.match(editor, />\s*Default\s*</);
-  assert.match(editor, />\s*Disabled\s*</);
-  assert.match(editor, />\s*Custom\s*</);
+  assert.match(editor, /t\("i18n\.default"\)/);
+  assert.match(editor, /t\("i18n\.disabled"\)/);
+  assert.match(editor, /t\("i18n\.custom"\)/);
   assert.match(editor, /state === "omit"/);
   assert.match(editor, /state === "null"/);
   assert.match(editor, /state === "string"/);

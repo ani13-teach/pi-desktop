@@ -227,7 +227,7 @@ function Select({ value, onChange, options, required }: { value: string; onChang
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)}
       className={`models-input${value ? "" : " is-default"}`}>
-       {!required && <option value="">— {t("i18n.default")} / none —</option>}
+       {!required && <option value="">— {t("i18n.default")} / {t("message.none")} —</option>}
       {options.map((o) => <option key={o} value={o}>{o}</option>)}
     </select>
   );
@@ -253,7 +253,7 @@ function ProviderDetail({ name, providerId, provider, onChange, onRename, onDele
   onChange: (p: ProviderEntry) => void; onRename: (n: string) => void; onDelete: () => void;
   onAddModels: (models: DiscoveredModel[]) => void;
 }) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [editingName, setEditingName] = useState(name);
   const [discoveryState, setDiscoveryState] = useState<ModelDiscoveryState>({ phase: "idle" });
   const [discoveryQuery, setDiscoveryQuery] = useState("");
@@ -373,9 +373,9 @@ function ProviderDetail({ name, providerId, provider, onChange, onRename, onDele
 
       <Field label="API Key">
         <SecretTextInput value={provider.apiKey ?? ""} onChange={(v) => set("apiKey", v || undefined)}
-          placeholder="ENV_VAR_NAME, !shell-command, or literal key" mono />
+          placeholder={t("message.apiKeyHint")} mono />
         <span style={{ fontSize: 14, color: "var(--text-muted)", marginTop: 2 }}>
-          Prefix with <code style={{ fontFamily: "var(--font-mono)" }}>!</code> to run a shell command, or use an env var name
+          {t("message.apiKeyHint")}
         </span>
       </Field>
 
@@ -386,13 +386,13 @@ function ProviderDetail({ name, providerId, provider, onChange, onRename, onDele
       <details className="models-provider-advanced">
         <summary>{t("models.advancedSettings")}</summary>
         <div className="models-advanced-content">
-          <Field label="Headers">
+          <Field label={t("models.headers")}>
             <HeaderListEditor
               headers={provider.headers}
               onChange={(headers) => set("headers", headers)}
             />
             <span className="models-field-help">
-              Added to every request from this provider (e.g. User-Agent). Useful for gateways with bot detection.
+              {t("message.providerHeadersHelp")}
             </span>
           </Field>
         </div>
@@ -415,7 +415,7 @@ function ProviderDetail({ name, providerId, provider, onChange, onRename, onDele
 
         {discoveryState.phase === "error" && (
           <div style={{ padding: "7px 9px", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 8, color: "#ef4444", fontSize: 14, lineHeight: 1.4 }}>
-            {discoveryState.message}
+            {userMessage(discoveryState.message)}
           </div>
         )}
 
@@ -524,6 +524,7 @@ function ThinkingLevelMapEditor({
   value: Record<string, string | null> | undefined;
   onChange: (v: Record<string, string | null> | undefined) => void;
 }) {
+  const { t } = useI18n();
   const map = withDefaultThinkingLevelMap(value);
 
   const setLevel = (level: ThinkingLevel, entry: string | null | "omit") => {
@@ -589,13 +590,13 @@ function ThinkingLevelMapEditor({
                 onClick={() => setLevel(level, "omit")}
                 style={{ ...btnBase, ...(state === "omit" ? btnActive : {}) }}
               >
-                Default
+                {t("i18n.default")}
               </button>
               <button
                 onClick={() => setLevel(level, null)}
                 style={{ ...btnBase, borderLeft: "1px solid var(--border)", ...(state === "null" ? btnActiveDisabled : {}) }}
               >
-                Disabled
+                {t("i18n.disabled")}
               </button>
             </div>
 
@@ -604,7 +605,7 @@ function ThinkingLevelMapEditor({
                 onClick={() => setLevel(level, strVal || level)}
                 style={{ ...btnBase, ...(state === "string" ? btnActive : {}), borderRight: "1px solid var(--border)", flexShrink: 0 }}
               >
-                Custom
+                {t("i18n.custom")}
               </button>
               <input
                 value={strVal}
@@ -668,6 +669,7 @@ function HeaderListEditor({ headers, onChange }: {
   headers: Record<string, string> | undefined;
   onChange: (h: Record<string, string> | undefined) => void;
 }) {
+  const { t } = useI18n();
   const [rows, setRows] = useState<HeaderRow[]>(() => Object.entries(headers ?? {}).map(
     ([name, value], id) => ({ id, name, value }),
   ));
@@ -700,7 +702,7 @@ function HeaderListEditor({ headers, onChange }: {
           <input value={row.name} onChange={(e) => setEntry(row.id, { name: e.target.value })}
             placeholder="Header-Name" className="models-input is-mono" />
           <input type="password" value={row.value} onChange={(e) => setEntry(row.id, { value: e.target.value })}
-            placeholder="value" className="models-input is-mono" autoComplete="off" />
+            placeholder={t("message.headerValue")} className="models-input is-mono" autoComplete="off" />
           <button onClick={() => removeEntry(row.id)} style={rowBtnStyle}>✕</button>
         </div>
       ))}
@@ -709,7 +711,7 @@ function HeaderListEditor({ headers, onChange }: {
         { id: nextRowIdRef.current++, name: "", value: "" },
       ])}
         style={{ padding: "5px 9px", background: "none", border: "1px solid var(--border)", borderRadius: 8, color: "var(--text-muted)", cursor: "pointer", fontSize: 14, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5, alignSelf: "flex-start" }}>
-        + Add header
+        {t("message.addHeader")}
       </button>
     </div>
   );
@@ -1037,7 +1039,7 @@ function ModelDetail({
 
       <div className="models-field-grid">
         <Field label="ID *"><TextInput value={model.id} onChange={(v) => set("id", v)} placeholder="model-id" mono /></Field>
-        <Field label="Name"><TextInput value={model.name ?? ""} onChange={(v) => set("name", v || undefined)} placeholder="Display name" /></Field>
+        <Field label={t("message.modelName")}><TextInput value={model.name ?? ""} onChange={(v) => set("name", v || undefined)} placeholder={t("message.displayName")} /></Field>
       </div>
 
       <div style={{ padding: "2px 0" }}>
@@ -1278,7 +1280,7 @@ function ModelDetail({
 
 function OAuthDetail({ provider, onRefresh }: { provider: OAuthProvider; onRefresh: () => void }) {
   const [loginState, setLoginState] = useState<OAuthLoginState>({ phase: "idle" });
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [inputValue, setInputValue] = useState("");
   const eventSourceRef = useRef<EventSource | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1366,7 +1368,7 @@ function OAuthDetail({ provider, onRefresh }: { provider: OAuthProvider; onRefre
 
   const submitCode = useCallback(async (token: string, code: string) => {
     if (!code.trim()) return;
-    setLoginState({ phase: "progress", message: "Verifying…" });
+    setLoginState({ phase: "progress", message: "message.verifying" });
     try {
       const res = await fetch(`/api/auth/login/${encodeURIComponent(provider.id)}`, {
         method: "POST",
@@ -1386,7 +1388,7 @@ function OAuthDetail({ provider, onRefresh }: { provider: OAuthProvider; onRefre
   }, [provider.id]);
 
   const submitSelection = useCallback(async (token: string, value: string) => {
-    setLoginState({ phase: "progress", message: "Continuing…" });
+    setLoginState({ phase: "progress", message: "message.continuing" });
     try {
       const res = await fetch(`/api/auth/login/${encodeURIComponent(provider.id)}`, {
         method: "POST",
@@ -1456,7 +1458,7 @@ function OAuthDetail({ provider, onRefresh }: { provider: OAuthProvider; onRefre
         {loginState.phase === "idle" && (
           !provider.loggedIn && (
             <p style={{ margin: 0, fontSize: 14, color: "var(--text-muted)", lineHeight: 1.5 }}>
-              Connect your {provider.name} account.
+              {t("message.connectAccount", { provider: provider.name })}
             </p>
           )
         )}
@@ -1485,14 +1487,14 @@ function OAuthDetail({ provider, onRefresh }: { provider: OAuthProvider; onRefre
           <div className="models-compact-stack">
             <p style={{ margin: 0, fontSize: 14, color: "var(--text-muted)", lineHeight: 1.5 }}>
               {loginState.phase === "auth"
-                ? "Complete sign-in in the browser, then copy the redirect URL from the address bar and paste it below."
+                ? t("message.browserSignIn")
                 : loginState.message}
             </p>
             {loginState.phase === "auth" && (
               <p style={{ margin: 0, fontSize: 14, color: "var(--text-muted)", lineHeight: 1.5 }}>
-                If the browser window did not open,{" "}
+                {t("message.browserNotOpened")}{" "}
                 <a href={loginState.url} target="_blank" rel="noopener noreferrer" style={{ color: "var(--accent)", wordBreak: "break-all" }}>
-                  click here to open the login page
+                  {t("message.openLogin")}
                 </a>
                 .
               </p>
@@ -1503,7 +1505,7 @@ function OAuthDetail({ provider, onRefresh }: { provider: OAuthProvider; onRefre
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") submitCode(loginState.token, inputValue); }}
-                placeholder={loginState.phase === "auth" ? "http://localhost:1455/auth/callback?code=…" : (loginState.placeholder ?? "Enter value…")}
+                placeholder={loginState.phase === "auth" ? "http://localhost:1455/auth/callback?code=…" : (loginState.placeholder ?? t("message.enterValue"))}
                 className="models-input is-mono"
               />
               <button
@@ -1519,7 +1521,7 @@ function OAuthDetail({ provider, onRefresh }: { provider: OAuthProvider; onRefre
         {loginState.phase === "device_code" && (
           <div className="models-compact-stack">
             <p style={{ margin: 0, fontSize: 14, color: "var(--text-muted)", lineHeight: 1.5 }}>
-              Open the verification page and enter this code:
+              {t("message.verificationCode")}
             </p>
             <div style={{ padding: "8px 10px", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--text)", fontSize: 16, fontWeight: 700, fontFamily: "var(--font-mono)", letterSpacing: 0 }}>
               {loginState.userCode}
@@ -1528,18 +1530,18 @@ function OAuthDetail({ provider, onRefresh }: { provider: OAuthProvider; onRefre
               <a href={loginState.verificationUri} target="_blank" rel="noopener noreferrer" style={{ color: "var(--accent)", wordBreak: "break-all" }}>
                 {loginState.verificationUri}
               </a>
-              {loginState.expiresInSeconds ? ` Expires in ${Math.ceil(loginState.expiresInSeconds / 60)} minutes.` : ""}
+              {loginState.expiresInSeconds ? " " + t("message.expiresMinutes", { minutes: Math.ceil(loginState.expiresInSeconds / 60) }) : ""}
             </p>
           </div>
         )}
         {loginState.phase === "progress" && (
-          <p style={{ margin: 0, fontSize: 14, color: "var(--text-muted)" }}>{loginState.message}</p>
+          <p style={{ margin: 0, fontSize: 14, color: "var(--text-muted)" }}>{userMessage(loginState.message)}</p>
         )}
         {loginState.phase === "success" && (
              <p style={{ margin: 0, fontSize: 14, color: "#4ade80" }}>{t("i18n.connectedSuccessfully")}</p>
         )}
         {loginState.phase === "error" && (
-          <p style={{ margin: 0, fontSize: 14, color: "#f87171" }}>{loginState.message}</p>
+          <p style={{ margin: 0, fontSize: 14, color: "#f87171" }}>{userMessage(loginState.message)}</p>
         )}
       </div>
 
@@ -1558,7 +1560,7 @@ function ApiKeyDetail({ provider, onRefresh }: { provider: ApiKeyProvider; onRef
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedOk, setSavedOk] = useState(false);
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
 
   // Reset state when provider changes
   useEffect(() => {
@@ -1639,7 +1641,7 @@ function ApiKeyDetail({ provider, onRefresh }: { provider: ApiKeyProvider; onRef
 
       {!provider.configured && (
         <p style={{ margin: 0, fontSize: 14, color: "var(--text-muted)", lineHeight: 1.5 }}>
-          Enter your {provider.displayName} API key to enable {provider.modelCount} model{provider.modelCount !== 1 ? "s" : ""}.
+          {t("message.enableModels", { provider: provider.displayName, count: provider.modelCount })}
         </p>
       )}
 
@@ -1648,7 +1650,7 @@ function ApiKeyDetail({ provider, onRefresh }: { provider: ApiKeyProvider; onRef
           value={apiKey}
           onChange={setApiKey}
           onKeyDown={(e) => { if (e.key === "Enter" && apiKey.trim()) handleSave(); }}
-          placeholder={provider.configured ? "Enter new key to replace…" : "sk-…"}
+          placeholder={provider.configured ? t("message.replaceKey") : "sk-…"}
           style={{ flex: 1 }}
           autoComplete="off"
           spellCheck={false}
@@ -1676,7 +1678,7 @@ function ApiKeyDetail({ provider, onRefresh }: { provider: ApiKeyProvider; onRef
         </button>
       </div>
 
-      {error && <p style={{ margin: 0, fontSize: 14, color: "#f87171" }}>{error}</p>}
+      {error && <p style={{ margin: 0, fontSize: 14, color: "#f87171" }}>{userMessage(error)}</p>}
 
       <div className="models-usage-overview">
         <ProviderUsageSummary providerId={provider.id} enabled={provider.configured} />
@@ -1779,7 +1781,7 @@ function AddProviderPicker({
                   className="models-picker-card"
                 >
                   <div className="models-picker-card-info">
-                    <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text)", lineHeight: 1.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>OpenAI / Anthropic compatible</div>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text)", lineHeight: 1.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t("message.apiCompatible")}</div>
                      <div style={{ fontSize: 14, color: "var(--text-muted)", marginTop: 2 }}>{t("i18n.customEndpoint")}</div>
                   </div>
                   <span style={{ width: 26, height: 26, borderRadius: 8, background: "var(--bg-hover)", border: "1px dashed var(--border)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
@@ -1814,7 +1816,7 @@ function AddProviderPicker({
                 >
                   <div className="models-picker-card-info">
                     <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text)", lineHeight: 1.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.displayName}</div>
-                    <div style={{ fontSize: 14, color: "var(--text-muted)", marginTop: 2 }}>{p.modelCount} models</div>
+                    <div style={{ fontSize: 14, color: "var(--text-muted)", marginTop: 2 }}>{t("message.modelsCount", { count: p.modelCount })}</div>
                   </div>
                   <ProviderIcon id={p.id} size={28} />
                 </button>
@@ -1831,7 +1833,7 @@ function AddProviderPicker({
 // ── Main component ────────────────────────────────────────────────────────────
 
 export function ModelsConfig({ onClose, embedded = false }: { onClose: () => void; embedded?: boolean }) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [config, setConfig] = useState<ModelsJson>({ providers: {} });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -2296,7 +2298,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
 
         {/* Footer */}
         <ConfigFooter status={<span role={configLoadError || saveError ? "alert" : "status"} className={configLoadError || saveError ? "auth-model-save-error" : undefined}>
-          {configLoadError ?? saveError ?? (invalidAuthContext ? t("authModels.invalidSave") : hasPendingChanges ? t("authModels.pending") : savedOk ? t("authModels.saved") : "")}
+          {configLoadError || saveError ? userMessage(configLoadError ?? saveError) : (invalidAuthContext ? t("authModels.invalidSave") : hasPendingChanges ? t("authModels.pending") : savedOk ? t("authModels.saved") : "")}
         </span>}>
           {!embedded && <ConfigButton onClick={onClose}>{t("i18n.cancel")}</ConfigButton>}
           <ConfigButton

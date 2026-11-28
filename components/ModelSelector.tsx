@@ -26,7 +26,7 @@ interface ModelSelectorProps {
   busy?: boolean;
   isAutoSelection?: boolean;
   ariaLabel?: string;
-  /** Tooltip for the closed button. Pass a translated string; the default is English. */
+  /** Optional translated tooltip for the closed button. */
   titleText?: string;
   variant?: "toolbar" | "field";
   placement?: "up" | "auto";
@@ -110,7 +110,7 @@ export function ModelSelector({
 
   const currentName = selectedLabel ?? (value
     ? sortedOptions.find((option) => option.modelId === value.modelId && option.provider === value.provider)?.name ?? value.modelId
-    : emptyLabel ?? (sortedOptions.length > 0 ? "Select model" : "No models"));
+    : emptyLabel ?? (sortedOptions.length > 0 ? t("message.selectModel") : t("message.noModelsShort")));
 
   // A custom label (e.g. an unavailable-model notice) is already formatted.
   const currentProvider = selectedLabel === undefined
@@ -213,7 +213,7 @@ export function ModelSelector({
         aria-expanded={open}
         aria-busy={busy || undefined}
         disabled={locked}
-        title={busy ? `Switching model: ${currentLabel}` : locked ? currentLabel : sortedOptions.length > 0 || onClear ? `${titleText ?? "Change model"}: ${currentLabel}` : "No available models"}
+        title={busy ? t("message.switchingModel", { model: currentLabel }) : locked ? currentLabel : sortedOptions.length > 0 || onClear ? `${titleText ?? t("message.changeModel")}: ${currentLabel}` : t("message.noModels")}
         style={buttonStyle}
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
@@ -334,7 +334,7 @@ export function ModelSelector({
             )}
             <div style={{ minHeight: 0, overflowY: "auto" }}>
               {onClear && !filter.trim() && (
-                <ModelOptionButton active={!value} label={emptyLabel ?? "Default"} onClick={() => {
+                <ModelOptionButton active={!value} label={emptyLabel ?? t("i18n.default")} onClick={() => {
                   setOpen(false);
                   setFilter("");
                   onClear();
@@ -350,7 +350,7 @@ export function ModelSelector({
               )}
               {filteredOptions.length === 0 ? (
                 <div style={{ padding: "8px 12px", color: "var(--text-dim)", fontSize: 12, whiteSpace: "nowrap" }}>
-                  {filter.trim() ? t("chat.noMatchingModels") : "No available models"}
+                  {filter.trim() ? t("chat.noMatchingModels") : t("message.noModels")}
                 </div>
               ) : modelsByProvider.map((group, index) => (
                 <div key={group.provider}>

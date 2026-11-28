@@ -101,7 +101,7 @@ test("plugin sidebar rows omit detail metadata", () => {
   assert.match(sidebarSource, /<PluginPackageItem/);
   const packageRow = pluginSource.slice(pluginSource.indexOf("function PluginPackageItem"), pluginSource.indexOf("function resourceSummary"));
   assert.match(packageRow, /<ConfigSidebarItem/);
-  assert.match(packageRow, /<ConfigSidebarText[\s\S]*?\{pkg\.packageName \?\? pkg\.source\}/);
+  assert.match(packageRow, /<ConfigSidebarText[\s\S]*?\{pluginName\(pkg\)\}/);
   assert.doesNotMatch(sidebarSource, /resourceSummary\(pkg|versionSummary\(pkg/);
 });
 

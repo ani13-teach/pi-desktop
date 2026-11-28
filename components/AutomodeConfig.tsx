@@ -58,7 +58,7 @@ interface Props {
 }
 
 export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSavingChange, active = true }: Props) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [state, setState] = useState<AutomodeResponse | null>(null);
   const [plugin, setPlugin] = useState<AutomodePlugin | null>(null);
   const [runtime, setRuntime] = useState<AutomodeRuntime | null>(null);
@@ -389,7 +389,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
             )}
           </header>
 
-          {loadError && <p role="alert" className="settings-general-error">{t("automode.loadFailed", { error: loadError })}</p>}
+          {loadError && <p role="alert" className="settings-general-error">{t("automode.loadFailed", { error: userMessage(loadError) })}</p>}
           {!state && !loadError && <p className="settings-general-description">{t("i18n.loading")}</p>}
 
           {state && effective && draft && baseline && (
@@ -397,7 +397,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
               {cwd && !state.trusted && <p className="settings-general-description">{t("automode.untrusted")}</p>}
               {state.diagnostics.length > 0 && (
                 <ul className="settings-general-error">
-                  {state.diagnostics.map((line) => <li key={line}>{line}</li>)}
+                  {state.diagnostics.map((line) => <li key={line}>{userMessage(line, "message.warning")}</li>)}
                 </ul>
               )}
 
@@ -575,7 +575,7 @@ export function AutomodeConfig({ cwd, sessionId, onReloaded, onDirtyChange, onSa
                 {reloading ? t("i18n.reloading") : t("i18n.reloadSession")}
               </ConfigButton>
             </div>
-            {saveError && <p role="alert" className="settings-general-error" style={{ whiteSpace: "pre-wrap" }}>{saveError}</p>}
+            {saveError && <p role="alert" className="settings-general-error" style={{ whiteSpace: "pre-wrap" }}>{userMessage(saveError)}</p>}
           </div>
         </footer>
       )}

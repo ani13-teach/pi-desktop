@@ -8,6 +8,9 @@ import { StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 
 import { isDarkTheme, isThemePreference } from "../lib/theme";
+import { resolveBrowserLocale } from "../lib/i18n/registry";
+import { localizeUserMessage } from "../lib/i18n/user-message";
+import { userMessages } from "../lib/i18n/messages/user-messages";
 
 import { installDesktopEventSource } from "./shims/desktop-eventsource";
 import { installDesktopFetch } from "./shims/desktop-fetch";
@@ -51,7 +54,11 @@ function reportFatal(error: unknown): void {
   root.innerHTML = "";
   const box = document.createElement("pre");
   box.style.cssText = "padding:16px;font:12px/1.5 ui-monospace,Consolas,monospace;color:#e88;white-space:pre-wrap";
-  box.textContent = `The interface failed to start:\n\n${message}`;
+  let saved: string | null = null;
+  try { saved = localStorage.getItem("pi-locale"); } catch { /* Fall back to the browser language. */ }
+  const locale = resolveBrowserLocale(saved ? [saved] : navigator.languages);
+  document.documentElement.lang = locale;
+  box.textContent = userMessages(locale)["message.rendererFailed"] + "\n\n" + localizeUserMessage(error, locale);
   root.appendChild(box);
 }
 
@@ -79,14 +86,14 @@ async function startRenderer(): Promise<void> {
           The recovery bar shares the full-height root with the application.
           Let the content column use the remaining space.
         */}
-        <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-          <BackendRecoveryBar />
-          <div style={{ flex: "1 1 auto", minHeight: 0 }}>
-            <I18nProvider>
+        <I18nProvider>
+          <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+            <BackendRecoveryBar />
+            <div style={{ flex: "1 1 auto", minHeight: 0 }}>
               <AppShell />
-            </I18nProvider>
+            </div>
           </div>
-        </div>
+        </I18nProvider>
       </Suspense>
     </StrictMode>,
   );

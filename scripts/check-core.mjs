@@ -12,6 +12,11 @@ const files = [
   "components/FileViewer.state.test.mjs",
   "components/BackupSettings.test.mjs",
   "hooks/useAgentSession.messages.test.mjs",
+  "lib/i18n/registry.test.mjs",
+  "lib/i18n/user-message.test.mjs",
+  "desktop/locale.test.mjs",
+  "desktop/backup-request-priority.test.mjs",
+  "tests/tray-theme.test.mjs",
   "lib/codemode-settings.test.mjs",
   "lib/models-config-store.test.mjs",
   "lib/request-security.test.mjs",
@@ -19,6 +24,8 @@ const files = [
   "lib/subagent-settings.test.mjs",
   "lib/prompt-recovery.test.mjs",
   "tests/backup-preferences.test.mjs",
+  "lib/backup/portable-state.test.mjs",
+  "lib/backup/state-repository.test.mjs",
 ];
 if (process.argv.includes("--list")) {
   console.log(files.join("\n"));

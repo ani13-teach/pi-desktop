@@ -9,7 +9,7 @@ export function CodemodeSettings({ sessionId, onSessionReloaded }: {
   sessionId: string | null;
   onSessionReloaded: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, userMessage } = useI18n();
   const [enabled, setEnabled] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -69,7 +69,7 @@ export function CodemodeSettings({ sessionId, onSessionReloaded }: {
           onChange={(next) => void toggle(next)}
         />
       </div>
-      {error && <p role="alert" className="settings-general-error">{error}</p>}
+      {error && <p role="alert" className="settings-general-error">{userMessage(error)}</p>}
     </section>
   );
 }

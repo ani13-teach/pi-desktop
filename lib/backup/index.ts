@@ -17,6 +17,7 @@ import { preserveExtensionConfig } from "../../shared/backup-extension-rules.ts"
 import os from "node:os";
 import { digest } from "./platform.ts";
 import { timeBackupPhase } from "./timing.ts";
+import { migrateStagedBackup } from "./sdk-migration.ts";
 export { listCheckpoints, checkpointPath } from "./checkpoints.ts";
 export { scanBackup, collectBackup } from "./discovery.ts";
 export { planRestore, recoverTransactions, readArchive };
@@ -79,7 +80,8 @@ export async function restoreBackup(o: { agentDir: string; homeDir?: string; arc
     const currentUiState=o.ui ? await o.ui.read() : undefined;
     const original = await buildRestorePlan({ manifest: archive.manifest, currentUiState, agentDir: o.agentDir, homeDir: o.homeDir, mappings: o.mappings, signal: o.signal });
     if (o.expectedFingerprint && original.preview.fingerprint !== o.expectedFingerprint) throw new Error("Restore targets changed; inspect again");
-    const manifest = await remapStagedPaths(archive.manifest,stage,original.roots,decisions);
+    const migrated = await migrateStagedBackup(archive.manifest, stage, o.signal);
+    const manifest = await remapStagedPaths(migrated,stage,original.roots,decisions);
     const transformed = (await buildRestorePlan({ manifest, currentUiState, agentDir: o.agentDir, homeDir: o.homeDir, mappings: o.mappings, signal: o.signal })).preview;
     const check = (await buildRestorePlan({ manifest: archive.manifest, currentUiState, agentDir:o.agentDir, homeDir:o.homeDir, mappings:o.mappings, signal:o.signal })).preview;
     if (check.fingerprint !== original.preview.fingerprint) throw new Error("Restore targets changed while preparing");

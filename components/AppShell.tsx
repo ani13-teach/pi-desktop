@@ -84,7 +84,7 @@ export function AppShell() {
   const [initialNavigation] = useState(() => getInitialNavigation(searchParams));
   // Keep the system-theme subscription mounted for the lifetime of the app.
   useTheme();
-  const { locale, t: translate } = useI18n();
+  const { locale, t: translate, userMessage } = useI18n();
   const isMobile = useIsMobile();
   const isNarrowMobile = useIsNarrowMobile();
   useViewportHeight();
@@ -1042,7 +1042,7 @@ export function AppShell() {
     if (!bridge?.openLocalFile) return false;
     void bridge.openLocalFile({ filePath, sourceSessionId }).catch((error: unknown) => {
       window.alert(translate("chat.systemOpenFailed", {
-        error: error instanceof Error ? error.message : String(error),
+        error: userMessage(error),
       }));
     });
     return true;
@@ -1412,7 +1412,7 @@ export function AppShell() {
             : !hasMessages
               ? translate("title.noMessages")
               : isError
-                ? autoNameStatus.message
+                ? userMessage(autoNameStatus.message)
                 : translate("title.generateSession");
 
           return (
@@ -2382,7 +2382,7 @@ export function AppShell() {
               <div style={{ maxWidth: "min(720px, 100%)", overflowWrap: "anywhere", fontFamily: "var(--font-mono)", fontSize: 12 }}>
                 {initialNavigation.requestedCwd}
               </div>
-              <div style={{ maxWidth: 720, fontSize: 12 }}>{initialCwdError}</div>
+              <div style={{ maxWidth: 720, fontSize: 12 }}>{userMessage(initialCwdError)}</div>
             </div>
           ) : showPlaceholder ? (
             activeCwd ? (

@@ -8,6 +8,7 @@
 
 import { contextBridge, ipcRenderer } from "electron";
 import { isThemePreference } from "../lib/theme";
+import { resolveBrowserLocale } from "../lib/i18n/registry";
 
 import {
   DESKTOP_CHANNEL,
@@ -37,6 +38,12 @@ const bridge: DesktopBridge = {
   cleanLocalArtifacts: (cwd) => ipcRenderer.invoke(DESKTOP_CHANNEL.cleanLocalArtifacts, cwd),
   resumeTray: () => ipcRenderer.invoke(DESKTOP_CHANNEL.resumeTray),
   backupBoot: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupBoot),
+  backupStateStatus: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateStatus),
+  backupStateConfigure: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateConfigure, options),
+  backupStateSync: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateSync, options),
+  backupStateInspect: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateInspect, options),
+  backupStateRestore: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateRestore, options),
+  backupStateExport: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateExport, options),
   backupCreate: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupCreate, options),
   backupListCheckpoints: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupListCheckpoints),
   backupRollback: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupRollback, options),
@@ -84,4 +91,13 @@ window.addEventListener("DOMContentLoaded", () => {
     attributes: true, attributeFilter: ["data-theme"],
   });
   syncTrayTheme();
+  const syncLocale = (fromDocument = false) => {
+    let stored: string | null = null;
+    try { stored = localStorage.getItem("pi-locale"); } catch { /* Use the current document or browser language. */ }
+    const selected = fromDocument ? document.documentElement.lang : stored;
+    const locale = resolveBrowserLocale(selected ? [selected] : navigator.languages);
+    ipcRenderer.send("pi-desktop:locale", locale);
+  };
+  new MutationObserver(() => syncLocale(true)).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+  syncLocale();
 });

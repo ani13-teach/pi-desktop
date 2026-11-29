@@ -4,14 +4,14 @@
 
 | 路径 | 职责 | 关键代码 | 与主流程的关系 |
 | --- | --- | --- | --- |
-| `desktop/` | 管窗口、托盘、后台、原生操作和备份协调 | `main.ts`、`backend.ts`、`preload.ts` | 把窗口请求交给后台 |
+| `desktop/` | 管窗口、托盘、后台、原生操作和后台退出 | `main.ts`、`backend.ts`、`preload.ts` | 把窗口请求交给后台 |
 | `renderer/` | 挂载 React，替换内部请求和事件接口 | `main.tsx`、`renderer/shims/desktop-http.ts` | 窗口启动与请求入口 |
 | `components/` | 聊天、会话导航、文件查看与各设置页 | `AppShell.tsx`、`ChatWindow.tsx`、`SettingsPanel.tsx` | 用户操作及结果显示 |
 | `hooks/` | 会话、主题、语言、布局和输入状态 | `useAgentSession.ts`、`useI18n.tsx` | 准备、提交与接收会话事件 |
 | `app/` | 业务接口及共享界面样式 | `api/**/route.ts`、`globals.css` | 请求最终对应的业务处理 |
 | `services/` | 匹配 URL 与请求方法，适配请求和响应 | `http-router.ts`、`routes.gen.ts` | 后台到业务接口的分发 |
 | `lib/` | 会话、模型、文件、安全、扩展及业务状态 | `rpc-manager.ts`、`session-reader.ts` | 调用 SDK 与读取历史 |
-| `shared/` | 约束窗口、主进程和后台的消息形状 | `contract.ts`、`backup.ts`、`state-backup.ts` | 通信双方共同使用 |
+| `shared/` | 约束窗口、主进程和后台的消息形状 | `contract.ts` | 通信双方共同使用 |
 | `builtin/` | 随应用构建的扩展源码、入口和来源材料 | 各包 `extension.ts`，子代理 `plugin/` | 为会话提供扩展能力 |
 | `scripts/` | 构建、插件编译、检查和安装包验证 | `build-desktop.mjs`、`check.mjs` | 生成可运行程序与测试入口 |
 | `tests/` | 跨模块、IPC、窗口场景与夹具 | `backend-ipc.mjs`、`resource-lifecycle-window.mjs` | 核对主链与边界 |
@@ -24,14 +24,14 @@
 | --- | --- | --- | --- |
 | [主进程](../desktop/main.ts)、[桥](../desktop/preload.ts) | 创建窗口、看护后台、登记 IPC 和协议 | `createWindow`、`contextBridge` | Electron 入口、窗口 |
 | [后台](../desktop/backend.ts)、[兼容实现](../desktop/shims/next-server.ts) | 执行业务请求、流读取与取消 | `request`、`pullStream` | 主进程、业务路由 |
-| [备份控制器](../desktop/backup-controller.ts)、[恢复运行检查](../desktop/backup-runtime.ts) | 协调归档和状态备份、停启后台与恢复验证 | `BackupController`、`BackupMaintenanceBarrier`（后台使用） | 主进程与备份界面 |
+| [后台任务追踪](../desktop/backend-lifecycle.ts) | 追踪请求与清理任务，退出时关闭新请求并等待现有任务结束；向托盘与清理服务提供运行状态 | `BackendTaskBarrier`、`runtimeResourcesBusy` | 后台宿主；检查见 `desktop/backend-lifecycle.test.mjs`、`tests/bridge-lifecycle.test.mjs` |
 | [退出协调](../desktop/quit-lifecycle.ts)、[代理](../desktop/system-proxy.ts)、[本地文件](../desktop/local-file-open.ts) | 退出清理、出网与系统打开动作 | 文件内导出接口 | 主进程、后台；检查见 `tests/quit-lifecycle.test.mjs` 等 |
 
 ## `renderer/`
 
 | 重要代码 | 功能 | 关键符号 | 调用方 / 使用方 |
 | --- | --- | --- | --- |
-| [启动入口](../renderer/main.tsx)、`backend-recovery.tsx` | 等待启动恢复，安装兼容接口并挂载应用与恢复条 | `startRenderer` | Electron 窗口 |
+| [启动入口](../renderer/main.tsx)、`backend-recovery.tsx` | 恢复托盘草稿，安装兼容接口并挂载应用与后台恢复条 | `startRenderer` | Electron 窗口 |
 | [请求桥](../renderer/shims/desktop-http.ts)、`shims/` | 内部请求、事件、上传与导航兼容；`next-*` 提供构建别名 | `bridgeRequest`、`installDesktopFetch` | 界面；检查见 `tests/eventsource.test.mjs`、`tests/bridge-lifecycle.test.mjs` |
 | 各 `*-settings.css` 与 `desktop.css` | 窗口和设置页样式 | CSS 类 | 设置组件与窗口入口 |
 
@@ -80,25 +80,20 @@
 | [前端命令](../lib/agent-client.ts)、[事件连接](../lib/agent-event-connection.ts)、[事件流](../lib/agent-event-stream.ts) | 提交结果、连接和事件传输 | `sendAgentCommand`、`AgentEventConnection`、`createAgentEventStream` | 会话状态、事件路由 |
 | [模型运行适配](../lib/desktop-model-runtime.ts)、`models-*`、`provider-*` | 模型身份、配置、授权和用量 | `createDesktopModelRuntime` | 模型路由、会话创建 |
 | [子代理接入](../lib/subagent-extension.ts)、[配置](../lib/subagents.ts)、`subagent-core/` | 宿主接口、代理定义、资源策略与默认配置 | `registerSubagentPluginHost`、`AgentResourcePolicy` | 会话宿主和子代理插件 |
-| [备份目录](../lib/backup/) | 归档、快照、恢复事务、加密状态与仓库适配；状态清单敏感界面设置分离加密，敏感扫描仅跳过外部路径显示名 `bindings[].label`，其余结构字段拦截提供安全定位 | `createBackup`、`restoreBackup`、`exportState`、`sensitiveField`、`stateFileLimit`、`generatedSkillDataPath`（`snapshot-rules.ts`）、`StateRepository`、`createGitCommandRunner`、`backupCommandProxy`（系统代理查询与子进程环境） | 桌面备份控制器 |
 | `automode-settings/`、[配置入口](../lib/automode-settings/config.ts) | 自动模式的配置、模型选择与数据形状 | 按配置职责拆分 | 自动模式 API 和设置页 |
-| `i18n/`、`i18n/messages/` | 语言登记、文本插值、翻译表与用户错误转换；应用消息跟随界面语言，第三方原文单独处理 | `localizeUserMessage`、`backupCancellation`、`userMessages` | 界面、语言状态与桌面消息 |
+| `i18n/`、`i18n/messages/` | 语言登记、文本插值、翻译表与用户错误转换；应用消息跟随界面语言，第三方原文单独处理 | `localizeUserMessage`、`userMessages` | 界面、语言状态与桌面消息 |
 | `mcp-*`、`codemode*`、`official-plugins*`、`skills-service.ts` | MCP、代码执行模式、插件与技能服务 | 各模块导出接口 | 设置路由、会话资源加载 |
 | `file-*`、`git-changes.ts`、`worktree.ts`、`terminal-manager.ts`、`path-security.ts`、`project-trust.ts` | 文件、Git、终端、路径及项目信任 | 各模块导出接口 | 文件及运行路由、安全检查 |
 
-状态备份的路径显示名长度、搜索记录排除、恢复保留与加密汇总大小约束，以及导出、打包和 Git 读取的共同检查入口，见[备份功能与测试](code-map/features.md#备份与恢复)。
 
-备份版本检查位于 [SDK 版本入口](../lib/backup/runtime.ts)的 `assertBackupSdkVersion`，恢复在校验暂存文件后调用[设置迁移](../lib/backup/sdk-migration.ts)的 `migrateStagedBackup`。当前 `1.7.0` 接受已审核的 `1.5.2`、`1.6.1` 备份；迁移与回滚检查见 `lib/backup/sdk-migration.test.mjs`。
 
-其他同级模块负责消息呈现、流状态、会话索引、工作区记忆、模型选择和用户偏好。单元测试就近放在 `lib/*.test.mjs` 和 `lib/backup/*.test.mjs`；精确的功能入口与测试见[功能索引](code-map/features.md)。
+其他同级模块负责消息呈现、流状态、会话索引、工作区记忆、模型选择和用户偏好。单元测试就近放在 `lib/*.test.mjs`；精确的功能入口与测试见[功能索引](code-map/features.md)。
 
 ## `shared/`
 
 | 重要代码 | 功能 | 关键符号 | 调用方 / 使用方 |
 | --- | --- | --- | --- |
 | [通信契约](../shared/contract.ts) | 窗口、主进程和后台的消息形状 | `BackendMethods`、`DesktopBridge`、`DESKTOP_CHANNEL` | `preload.ts`、主进程与后台 |
-| [备份](../shared/backup.ts)、[状态备份](../shared/state-backup.ts) | 备份和恢复的操作参数、状态与桥接口 | `BackupBridge`、`StateBackupBridge` | 备份设置页、桌面控制器 |
-| [偏好](../shared/backup-preferences.ts)、[扩展恢复规则](../shared/backup-extension-rules.ts) | 可迁移偏好与扩展恢复校验 | 文件内导出接口 | 备份业务及控制器 |
 
 新增桥功能时一并核对 `desktop/preload.ts` 和主进程注册点。
 
@@ -132,7 +127,7 @@
 | --- | --- | --- | --- |
 | [后台 IPC 检查](../tests/backend-ipc.mjs)、各 `*.test.mjs` | 跨模块和进程间接口回归 | 各测试脚本 | 检查总入口与定向测试 |
 | [窗口资源检查](../tests/resource-lifecycle-window.mjs)、其他窗口脚本 | 界面与进程生命周期检查 | 各场景入口 | 发布检查与定向测试 |
-| `fixtures/`、`helpers/` | 测试界面、假服务与公共准备逻辑 | 测试夹具 | IPC、窗口及业务测试 |
+| `fixtures/`、`helpers/` | 测试界面、假服务与公共准备逻辑；`helpers/private-directory.mjs` 限制隔离测试目录权限 | `ensurePrivateDirectory` 等测试夹具 | IPC、窗口及业务测试、`scripts/test-isolated.mjs` |
 
 ## `public/`
 

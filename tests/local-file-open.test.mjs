@@ -238,15 +238,15 @@ test("rejects symlink redirection, file/directory swaps, special objects and del
 test("checks availability initially, before the request and after backend authorization", async () => {
   for (const blockedCheck of [1, 2, 3]) {
     let checks = 0;
-    const { dependencies, calls } = fixture({ assertAvailable: () => { if (++checks === blockedCheck) throw new Error("Backup in progress"); } });
-    await assert.rejects(openLocalFile({ filePath: file("document.txt") }, dependencies), /Backup in progress/);
+    const { dependencies, calls } = fixture({ assertAvailable: () => { if (++checks === blockedCheck) throw new Error("Service unavailable"); } });
+    await assert.rejects(openLocalFile({ filePath: file("document.txt") }, dependencies), /Service unavailable/);
     assert.equal(calls.requests.length, blockedCheck === 3 ? 1 : 0);
     if (blockedCheck === 1) assert.equal(calls.stats.length, 0);
     assertNoShell(calls);
   }
 });
 
-test("main IPC only accepts the app's main frame and blocks backup before and after authorization", async () => {
+test("main IPC only accepts the app's main frame before and after authorization", async () => {
   const source = await readFile(new URL("../desktop/main.ts", import.meta.url), "utf8");
   const start = source.indexOf("ipcMain.handle(DESKTOP_CHANNEL.openLocalFile,");
   const end = source.indexOf("\nconst windowRequests", start);
@@ -259,7 +259,7 @@ test("main IPC only accepts the app's main frame and blocks backup before and af
   const context = {
     ipcMain: { handle: (channel, callback) => { assert.equal(channel, DESKTOP_CHANNEL.openLocalFile); handler = callback; } },
     DESKTOP_CHANNEL, APP_ORIGIN, isSameOrigin,
-    mainWindow: { webContents: sender }, backupBusy: false,
+    mainWindow: { webContents: sender },
     backend: { request: dependencies.request }, shell: { openPath: dependencies.openPath, showItemInFolder: dependencies.showItemInFolder },
     openLocalFile: (options, injected) => openLocalFile(options, { ...dependencies, ...injected }),
   };
@@ -275,17 +275,9 @@ test("main IPC only accepts the app's main frame and blocks backup before and af
   }
   assert.equal(calls.requests.length, 0);
   frame.url = `${APP_ORIGIN}/index.html`;
-  context.backupBusy = true;
-  await assert.rejects(handler({ sender, senderFrame: frame }, options), /Backup in progress/);
-  assert.equal(calls.requests.length, 0);
-  context.backupBusy = false;
   await handler({ sender, senderFrame: frame }, options);
   assert.deepEqual(calls.reveals, [file("document.txt")]);
   assert.deepEqual(calls.opens, []);
-  context.backend.request = async () => { context.backupBusy = true; return { status: 200 }; };
-  await assert.rejects(handler({ sender, senderFrame: frame }, options), /Backup in progress/);
-  assert.equal(calls.reveals.length, 1);
-  context.backupBusy = false;
   context.backend.request = async () => { context.mainWindow = null; return { status: 200 }; };
   await assert.rejects(handler({ sender, senderFrame: frame }, options), /Only the main app window/);
   assert.equal(calls.reveals.length, 1);

@@ -37,30 +37,6 @@ const bridge: DesktopBridge = {
   setLocalCleanupEnabled: (enabled) => ipcRenderer.invoke(DESKTOP_CHANNEL.setLocalCleanupEnabled, enabled),
   cleanLocalArtifacts: (cwd) => ipcRenderer.invoke(DESKTOP_CHANNEL.cleanLocalArtifacts, cwd),
   resumeTray: () => ipcRenderer.invoke(DESKTOP_CHANNEL.resumeTray),
-  backupBoot: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupBoot),
-  backupStateStatus: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateStatus),
-  backupStateConfigure: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateConfigure, options),
-  backupStateSync: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateSync, options),
-  backupStateInspect: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateInspect, options),
-  backupStateRestore: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateRestore, options),
-  backupStateExport: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupStateExport, options),
-  backupCreate: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupCreate, options),
-  backupListCheckpoints: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupListCheckpoints),
-  backupRollback: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupRollback, options),
-  backupRetryExtensions: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupRetryExtensions, options),
-  backupSelectProjects: () => ipcRenderer.invoke(DESKTOP_CHANNEL.backupSelectProjects),
-  backupSelectMappingTarget: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupSelectMappingTarget, options),
-  backupScan: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupScan, options),
-  backupExport: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupExport, options),
-  backupInspect: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupInspect, options),
-  backupRestore: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupRestore, options),
-  backupCancel: (options) => ipcRenderer.invoke(DESKTOP_CHANNEL.backupCancel, options),
-  onBackupProgress: (listener) => {
-    const wrapped = (_event: unknown, value: import("../shared/backup").BackupProgress) => listener(value);
-    ipcRenderer.on(DESKTOP_CHANNEL.backupProgress, wrapped);
-    return () => ipcRenderer.removeListener(DESKTOP_CHANNEL.backupProgress, wrapped);
-  },
-
   /** One request/response round trip to the backend. */
   invoke: <M extends BackendMethod>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> =>
     ipcRenderer.invoke(DESKTOP_CHANNEL.invoke, method, params) as Promise<ResultOf<M>>,

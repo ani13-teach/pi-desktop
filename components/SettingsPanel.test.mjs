@@ -9,18 +9,18 @@ const [panel, general, css, desktopCss, shell, themes, messages] = await Promise
   read("./AppShell.tsx"), read("../lib/theme.ts"), read("../lib/i18n/messages/settings-refresh.ts"),
 ]);
 
-test("uses one settings dialog with all eight configuration sections", () => {
+test("uses one settings dialog with all seven configuration sections", () => {
   assert.match(shell, /<SettingsPanel/);
   assert.match(shell, /initialSection=\{settingsSection\}/);
   assert.doesNotMatch(shell, /setModelsConfigOpen|setSkillsConfigOpen|setAgentsConfigOpen|setPluginsConfigOpen/);
-  for (const id of ["general", "models", "skills", "agents", "plugins", "mcp", "automode", "backup"]) {
+  for (const id of ["general", "models", "skills", "agents", "plugins", "mcp", "automode"]) {
     assert.match(panel, new RegExp(`id: "${id}"`));
     assert.match(panel, new RegExp(`sectionHost\\("${id}"`));
   }
 });
 
 test("keeps visited drafts mounted while hidden panels take no layout space", () => {
-  assert.match(panel, /sectionHost\("backup", <BackupSettings \/>\)/);
+  assert.match(panel, /sectionHost\("automode", <AutomodeConfig/);
   assert.match(panel, /mountedSections\.has\(id\)/);
   assert.match(panel, /hidden=\{section !== id\}/);
   assert.match(css, /\.settings-section-host\[hidden\][^}]*display: none !important/);
@@ -105,7 +105,7 @@ test("keeps General content scrolling separately from its fixed action footer", 
 });
 
 test("loads every redesigned page stylesheet after the shared settings foundation", () => {
-  for (const name of ["settings-refresh", "automode-settings", "models-settings", "catalog-settings", "agents-settings", "backup-settings"]) {
+  for (const name of ["settings-refresh", "automode-settings", "models-settings", "catalog-settings", "agents-settings"]) {
     assert.match(desktopCss, new RegExp(`@import "\\./${name}\\.css"`));
   }
   assert.match(desktopCss, /@import "\.\.\/app\/settings\.css"/);

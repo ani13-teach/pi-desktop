@@ -59,6 +59,30 @@ test("inherited values are not written back on their own", () => {
   assert.deepEqual(buildPatch(draft, draft), {});
 });
 
+test("legacy model markers are removed from loaded and inherited draft values", () => {
+  const values = {
+    classifierModel: "desktop-v1:DeepSeek/deepseek-flash",
+    classifierFallbackModels: ["desktop-v1:Free/openrouter/free", "KBQ/[0.2]glm"],
+  };
+  for (const draft of [draftFrom(values, effective()), draftFrom({}, effective(values))]) {
+    assert.deepEqual(modelListOf(draft), ["DeepSeek/deepseek-flash", "Free/openrouter/free", "KBQ/[0.2]glm"]);
+    assert.deepEqual(buildPatch(draft, draft), {});
+    assert.deepEqual(buildPatch({ ...draft, enabled: false }, draft), { enabled: false });
+  }
+  assert.equal(values.classifierModel, "desktop-v1:DeepSeek/deepseek-flash");
+});
+
+test("editing a model list never writes legacy markers from unchanged rows", () => {
+  const base = draftFrom({
+    classifierModel: "desktop-v1:DeepSeek/deepseek-flash",
+    classifierFallbackModels: ["desktop-v1:Free/openrouter/free"],
+  }, effective());
+  const next = withModelList(base, ["desktop-v1:DeepSeek/deepseek-flash", "desktop-v1:Free/openrouter/free", "desktop-v1:KBQ/backup"]);
+  assert.deepEqual(buildPatch(next, base), {
+    classifierFallbackModels: ["Free/openrouter/free", "KBQ/backup"],
+  });
+});
+
 test("only the touched field is written", () => {
   const base = draftFrom({}, effective());
   const next = { ...base, classifierTimeoutMs: "25000" };

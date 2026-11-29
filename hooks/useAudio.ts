@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
-import { BACKUP_RESTORED_EVENT } from "@/shared/backup-preferences";
 
 function readSoundEnabled(): boolean {
   try {
@@ -42,8 +41,8 @@ export function useAudio() {
       enabledRef.current = next;
       setEnabled(next);
     };
-    window.addEventListener(BACKUP_RESTORED_EVENT, syncSound);
-    return () => window.removeEventListener(BACKUP_RESTORED_EVENT, syncSound);
+    window.addEventListener("storage", syncSound);
+    return () => window.removeEventListener("storage", syncSound);
   }, []);
 
   // Reuse a single AudioContext so it can be resumed if the browser

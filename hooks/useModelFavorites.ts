@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BACKUP_RESTORED_EVENT } from "@/shared/backup-preferences";
 import {
   MODEL_FAVORITES_STORAGE_KEY,
   readFavoriteModels,
@@ -27,11 +26,9 @@ export function useModelFavorites() {
         setFavorites(readFavoriteModels());
       }
     };
-    window.addEventListener(BACKUP_RESTORED_EVENT, syncFavorites);
     window.addEventListener(FAVORITES_CHANGED_EVENT, onChange);
     window.addEventListener("storage", onStorage);
     return () => {
-      window.removeEventListener(BACKUP_RESTORED_EVENT, syncFavorites);
       window.removeEventListener(FAVORITES_CHANGED_EVENT, onChange);
       window.removeEventListener("storage", onStorage);
     };

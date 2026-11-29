@@ -7,6 +7,8 @@
  * user did not touch.
  */
 
+import { normalizeModelSpec } from "../lib/automode-settings/model.ts";
+
 /** Fields the panel owns, in the order the extension validates them. */
 export interface EffectiveValues {
   enabled: boolean;
@@ -65,8 +67,8 @@ export function draftFrom(values: Record<string, unknown>, effective: EffectiveV
   const log = isRecord(values.log) ? values.log : {};
   return {
     enabled: typeof values.enabled === "boolean" ? values.enabled : effective.enabled,
-    classifierModel: typeof values.classifierModel === "string" ? values.classifierModel : effective.classifierModel ?? "",
-    classifierFallbackModels: stringList(values.classifierFallbackModels, effective.classifierFallbackModels),
+    classifierModel: normalizeModelSpec(typeof values.classifierModel === "string" ? values.classifierModel : effective.classifierModel ?? ""),
+    classifierFallbackModels: stringList(values.classifierFallbackModels, effective.classifierFallbackModels).map(normalizeModelSpec),
     classifierReasoningLevel: typeof values.classifierReasoningLevel === "string"
       ? values.classifierReasoningLevel
       : effective.classifierReasoningLevel ?? "",
@@ -111,7 +113,7 @@ export function buildPatch(current: Draft, base: Draft): Record<string, unknown>
   const patch: Record<string, unknown> = {};
   if (dirty.has("enabled")) patch.enabled = current.enabled;
   if (dirty.has("classifierModel") || dirty.has("classifierFallbackModels")) {
-    const models = modelListOf(current).map((spec) => spec.trim()).filter(Boolean);
+    const models = modelListOf(current).map(normalizeModelSpec).filter(Boolean);
     const first = models[0] ?? "";
     const rest = models.slice(1);
     if (first !== base.classifierModel.trim()) patch.classifierModel = first || null;

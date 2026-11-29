@@ -794,51 +794,5 @@
     return "configuration loads over IPC; dormant session stays inactive; no configuration writes or business calls";
   });
 
-  await record("the state backup page requires unlock and confirmation without changing local settings", async () => {
-    const openButton = [...document.querySelectorAll("button[aria-label]")]
-      .find((button) => ["设置", "Settings", "設定"].includes(button.getAttribute("aria-label")));
-    if (!openButton) throw new Error("no settings button");
-    openButton.click();
-    const dialog = await waitFor(() => document.querySelector(".settings-dialog-surface"));
-    if (!dialog) throw new Error("settings dialog did not open");
-    const tab = [...dialog.querySelectorAll("button")]
-      .find((button) => ["备份", "Backup", "備份"].includes(button.textContent.trim()));
-    if (!tab) throw new Error("no backup tab");
-    tab.click();
-    const page = await waitFor(() => {
-      const heading = [...dialog.querySelectorAll("h2")]
-        .find((element) => ["备份", "Backup", "備份"].includes(element.textContent.trim()));
-      return heading?.parentElement ?? null;
-    });
-    if (!page) throw new Error("backup page did not load");
-    if (page.querySelector('[role="switch"]')) throw new Error("obsolete privacy/category modes are still visible");
-    if (page.querySelectorAll('input[type="password"]').length !== 2)
-      throw new Error("backup needs a password and confirmation field");
-    if (!page.querySelector('input[name="repository"]') || !page.querySelector('select[name="role"]'))
-      throw new Error("private repository and computer role controls are missing");
-    const exportButton = [...page.querySelectorAll("button")].find((button) =>
-      ["导出到文件", "Export to file", "匯出到檔案"].includes(button.textContent.trim()));
-    const importButton = [...page.querySelectorAll("button")].find((button) =>
-      ["从文件读取", "Read from file", "從檔案讀取"].includes(button.textContent.trim()));
-    if (!exportButton?.disabled || !importButton?.disabled)
-      throw new Error("export and inspection must require unlocking");
-    if (page.querySelector('.backup-scan')) throw new Error("obsolete scan controls are still visible");
-    const passwords = [...page.querySelectorAll('input[type="password"]')];
-    for (const input of passwords) {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "synthetic-smoke-password");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-    if (!await waitFor(() => !exportButton.disabled))
-      throw new Error("confirmed passwords must enable one-click backup without a scan");
-    for (const input of passwords) {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    if (!await waitFor(() => !document.querySelector(".settings-dialog-surface")))
-      throw new Error("settings dialog stayed open");
-    return "confirmed passwords enable file export; repository role and unlock controls are present; no data/configuration writes";
-  });
-
   return results;
 })();

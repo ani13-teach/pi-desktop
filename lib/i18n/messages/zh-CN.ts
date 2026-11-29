@@ -1,6 +1,5 @@
 import { userMessages } from "./user-messages";
 import { authModelMessages } from "./auth-models";
-import { backupMessages } from "./backup";
 import { mcpMessages } from "./mcp";
 import { settingsRefreshMessages } from "./settings-refresh";
 import type { LocalePlugin } from "../types";
@@ -84,7 +83,6 @@ export const zhCNLocale: LocalePlugin = {
     "settings.enableCodemode": "启用 Code Mode",
     "settings.codemodeDescription": "让 AI 用 JavaScript 并行调用工具、筛选结果，减少来回调用。保留原有工具和安全检查；默认关闭，纯聊天模式不启用。切换后自动重载当前会话，其他会话需重载。",
     "settings.projectRequired": "打开项目后才能配置此项",
-    ...backupMessages("zh-CN"),
     ...mcpMessages("zh-CN"),
     "auth.prompt": "登录后继续使用",
     "auth.password": "密码",

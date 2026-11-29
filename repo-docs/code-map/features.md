@@ -27,26 +27,16 @@
 | 代码执行模式和工具预设 | [代码模式设置](../../components/CodemodeSettings.tsx)、`ChatInput.tsx` | `app/api/tools/`、`lib/codemode.ts`、`codemode-settings.ts`、`tool-presets.ts`、`builtin/codemode/` | `lib/codemode*.test.mjs`、`lib/tool-presets.test.mjs`、`scripts/verify-packaged-codemode.mjs` |
 | 主题、语言和设置导航 | [通用设置](../../components/GeneralSettings.tsx)、[语言状态](../../hooks/useI18n.tsx)、`SettingsPanel.tsx` | `lib/i18n/registry.ts`、`lib/i18n/messages/`、`lib/i18n/user-message.ts`、`lib/theme.ts`、`settings-navigation.ts`、`desktop/locale.ts`、`renderer/backend-recovery.tsx`、`desktop/tray-preload.ts` | `desktop/locale.test.mjs`、`tests/tray-theme.test.mjs`、`lib/i18n/*.test.mjs`、`lib/theme.test.mjs`、`lib/settings-navigation.test.mjs`、`tests/settings-redesign-window.mjs` |
 
-## 备份与恢复
+## 桌面启动与退出
 
 | 入口 | 改动位置 | 最近的检查入口 |
 | --- | --- | --- |
-| [归档备份界面](../../components/BackupSettings.tsx) | `desktop/backup-controller.ts`、`lib/backup/index.ts`、`archive.ts`、`discovery.ts`、`snapshot.ts`、`restore-plan.ts`、`transaction.ts`、`inspect-plan.ts` | `npm run test:backup`、`scripts/test-backup-ui.mjs`、`scripts/test-backup-window.mjs` |
-| [状态备份界面](../../components/StateBackupSettings.tsx) | `shared/state-backup.ts`、`desktop/state-backup-storage.ts`、`lib/backup/portable-state.ts`、`state-directory.ts`、`state-repository.ts`、[Git 命令取消](../../lib/backup/git-command.ts)、`sdk-migration.ts` | `lib/backup/portable-state.test.mjs`、`state-repository.test.mjs`、[Git 进程清理测试](../../lib/backup/git-command.test.mjs)、`desktop/backup-state-controller.test.mjs`、`scripts/test-state-backup-ui.mjs` |
-| SDK 升级与旧归档兼容 | [包配置](../../package.json)、`package-lock.json`、`lib/backup/runtime.ts`、[设置迁移](../../lib/backup/sdk-migration.ts) | `lib/backup/sdk-migration.test.mjs`、`npm run test:backup` |
-| 启动恢复与运行资源 | `renderer/main.tsx`、`desktop/main.ts`、`desktop/backup-activation.ts`、`desktop/backup-runtime.ts`、`shared/backup-preferences.ts` | `desktop/backup-runtime.test.mjs`、`desktop/backup-request-priority.test.mjs`、`tests/backup-runtime-ipc.mjs` |
+| 应用启动、后台状态与托盘休眠 | `desktop/main.ts`、`renderer/main.tsx`、`shared/contract.ts` 的 `runtime.status` | `tests/resource-lifecycle-window.mjs`、`tests/backend-ipc.mjs`、`lib/desktop-data-paths.test.mjs` |
+| 后台任务追踪、取消与退出等待 | [后台任务追踪](../../desktop/backend-lifecycle.ts)、`desktop/backend.ts` | `desktop/backend-lifecycle.test.mjs`、`tests/bridge-lifecycle.test.mjs`、`tests/backend-host-shutdown.test.mjs` |
+| 设置导航、草稿与窗口布局 | `components/SettingsPanel.tsx`、`lib/settings-navigation.ts`、`hooks/useTheme.ts`、`hooks/useChatAppearance.ts` | `components/SettingsPanel.test.mjs`、`lib/settings-navigation.test.mjs`、`tests/settings-redesign-window.mjs` |
+| 测试目录隔离 | `scripts/test-isolated.mjs`、`tests/helpers/private-directory.mjs` | `node scripts/check-desktop.mjs` |
 
-状态备份的校验与执行错误显示在页内反馈区，错误出现时滚动到提示处，不打开原生警告弹窗，也不主动抢走键盘焦点。任务结束后解除表单禁用；上传与导出失败后的键盘输入、重试和三种语言提示由 `npm run test:backup:state-ui` 检查。清单中的敏感界面设置值进入 `secrets.enc`，恢复时还原；敏感扫描仅跳过外部路径显示名 `bindings[].label`，显示名限制在 256 个 UTF-16 字符内，超长时省略结尾并避免截断代理对，保存后的显示名参与完整性校验；文件路径等其余结构字段继续拦截，错误提供清单字段位置，隐藏命中的敏感值。相关显示名例外、加密、恢复和拦截用例见 `lib/backup/portable-state.test.mjs`，异常解冻和再次导出见 `desktop/backup-state-controller.test.mjs`，字段位置的语言转换见 `lib/i18n/user-message.test.mjs`。
-
-状态导出排除夸克技能 `quarkclouddrive/codex/search/` 下的搜索运行记录，保留技能源码、配置、上传状态及其他技能的同名目录；恢复状态备份时保留目标电脑已有的搜索记录。排除规则由 `snapshot-rules.ts` 的 `generatedSkillDataPath` 共享，导出过滤与恢复清理使用同一判断。外部路径标识仍基于完整路径计算，显示名缩短不改变恢复映射。
-
-普通源文件与状态文件上限为 32 MiB；加密汇总 `secrets.enc` 上限为 96 MiB，备份总量保持 256 MiB。`portable-state.ts` 的 `stateFileLimit` 统一用于清单校验、打包解包、目录读取与仓库树检查；汇总上限保持在 GitHub 单文件限制内。无效清单、路径数量、显示名长度和加密汇总大小错误均有三种语言的具体提示，未知错误仍隐藏原始载荷。相关边界与恢复保留测试见 `portable-state.test.mjs`、`state-repository.test.mjs`、`lib/i18n/user-message.test.mjs`；窗口测试增加错误检查后最长等待 300 秒，并关闭测试窗口的后台限速。
-
-当前 SDK 为 `1.7.0`。旧归档仅接受已审核的 `1.5.2`、`1.6.1`，以及当前版本和 `historical` 标记；其他版本继续拦截。`1.5.2` 的 `showCacheMissNotices` 在认证后的暂存副本中转换为 `notices`；`1.6.1` 只更新暂存清单的 SDK 版本，设置文件保持原始字节。原始加密归档和回滚检查点保持不变，测试覆盖完整、合并及逐项恢复。
-
-备份的 Git 网络命令和 GitHub CLI 检查保留显式代理环境变量；未设置代理环境变量时，由主进程通过 Chromium 查询目标地址的系统代理。Git 仓库通信查询 `https://github.com`，GitHub CLI 查询 `https://api.github.com`；支持 HTTP、HTTPS 和明确直连，采用系统返回的第一项。查询失败、超时或不支持的代理类型会停止操作，不绕开系统代理直连。命令执行仍屏蔽 Git 全局与系统配置；代理只传给当前子进程，不修改系统设置或全局环境。入口为 `desktop/main.ts` 的 `createGitCommandRunner` 注入和 `lib/backup/git-command.ts` 的 `backupCommandProxy`，覆盖测试见 `lib/backup/git-command.test.mjs`。
-
-备份替换遵循最新请求优先，清理、等待与恢复保护的顺序见[桌面运行边界](../modules/desktop-runtime.md#新备份请求如何替换旧请求)。状态备份入口和相关测试含扫描时的未提交新文件。此表记录代码归属；恢复、安装扩展和远程同步需按具体操作检查影响范围。
+主进程在应用就绪后启动后台；窗口读取托盘草稿后直接加载界面。后台退出时仍等待完整任务和资源清理，取消传输不会让尚未完成的任务被漏掉。设置包含常规、模型、技能、代理、插件、MCP 和自动模式；偏好变化通过现有窗口事件及浏览器 `storage` 事件处理。
 
 ## 内置扩展索引
 

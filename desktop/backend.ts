@@ -11,7 +11,7 @@ import type { RouterRequest } from "../services/http-router";
 import { killTerminal } from "../lib/terminal-manager";
 import { stopNpxProcesses } from "../lib/npx";
 import { configureOutboundNetworking, handleProxyMessage } from "./system-proxy";
-import { activateBackupRuntime, backupRuntimeBusy, BackupMaintenanceBarrier } from "./backup-runtime";
+import { BackendTaskBarrier, runtimeResourcesBusy } from "./backend-lifecycle";
 import type { ParamsOf } from "../shared/contract";
 
 // Outbound networking is configured before the routes are loaded, because a
@@ -36,12 +36,11 @@ type PendingRequest = {
 // Register before entering the route, so cancellation also covers a handler
 // that has not returned response headers yet.
 const requests = new Map<string, PendingRequest>();
-const maintenance = new BackupMaintenanceBarrier();
+const maintenance = new BackendTaskBarrier();
 let localCleanupActive = false;
 const STREAM_IDLE_MS = 5 * 60 * 1000;
 let shutdownPromise: Promise<{ closed: boolean }> | undefined;
-let activatingBackup = false;
-const runtimeBusy = () => maintenance.busy || activatingBackup || [...requests.values()].some(entry => entry.mutating || !entry.reader) || backupRuntimeBusy(
+const runtimeBusy = () => maintenance.busy || [...requests.values()].some(entry => entry.mutating || !entry.reader) || runtimeResourcesBusy(
   globalThis.__piSessions?.values() ?? [], globalThis.__piDesktopTerminals?.size ?? 0,
   globalThis.__piStartLocks?.size ?? 0,
 );
@@ -255,22 +254,7 @@ const handlers: Record<string, Handler> = {
     });
   },
 
-  "backup.resources": async () => {
-    const { loadedBackupResources } = await import("./backup-resources");
-    return loadedBackupResources(globalThis.__piSessions?.values() ?? []);
-  },
-
-  "backup.activate": async (params: ParamsOf<"backup.activate">) => {
-    maintenance.assertOpen();
-    if (runtimeBusy()) throw new Error("Backend resources are busy.");
-    activatingBackup = true;
-    try { return await maintenance.track(() => activateBackupRuntime(params)); }
-    finally { activatingBackup = false; }
-  },
-
-  "backup.status": () => ({ busy: runtimeBusy() }),
-
-  "backup.quiesce": () => maintenance.quiesce(runtimeBusy),
+  "runtime.status": () => ({ busy: runtimeBusy() }),
 
   "http.pull": (params: { streamId: string }) => pullStream(params.streamId),
 

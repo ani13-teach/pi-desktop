@@ -8,8 +8,6 @@
  * pi-desktop route handler, and streaming responses are pulled chunk by chunk.
  */
 
-import type { BackupBridge } from "./backup";
-
 export interface BackendMethods {
   "cleanup.run": {
     params: { cwd: string; protectedPaths: string[] };
@@ -82,24 +80,7 @@ export interface BackendMethods {
     result: { closed: boolean };
   };
 
-  /** Backup must not run while a session or terminal can write files. */
-  "backup.resources": {
-    params: Record<string, never>;
-    result: { resources: { path: string; kind: "skills" | "extensions" | "prompts" | "themes" | "agents" | "instructions"; baseDir?: string; cwd?: string; source?: string }[]; sessionDirs: string[]; warnings: string[]; sessions?: { id: string; sessionFile: string; cwd: string }[] };
-  };
-
-  "backup.activate": {
-    params: { sessions: { id: string; sessionFile: string; cwd: string }[] };
-    result: { warnings: string[]; loginRequired?: boolean; restartRequired?: boolean; generation: string };
-  };
-
-  "backup.status": {
-    params: Record<string, never>;
-    result: { busy: boolean };
-  };
-
-  /** Atomically close runtime-creation entry points only when all work is idle. */
-  "backup.quiesce": {
+  "runtime.status": {
     params: Record<string, never>;
     result: { busy: boolean };
   };
@@ -160,7 +141,7 @@ export type BackendInMessage =
   | ProxyResultMessage;
 
 /** Shape exposed to the renderer through the preload bridge. */
-export interface DesktopBridge extends BackupBridge {
+export interface DesktopBridge {
   app: {
     version: string;
     platform: string;
@@ -173,9 +154,7 @@ export interface DesktopBridge extends BackupBridge {
   getLocalCleanupEnabled: () => Promise<boolean>;
   setLocalCleanupEnabled: (enabled: boolean) => Promise<boolean>;
   cleanLocalArtifacts: (cwd: string) => Promise<{ removed: number; bytes: number; skipped: number }>;
-  /** Startup recovery must complete before renderer preferences and resources load. */
   resumeTray?: () => Promise<{ drafts: [string, import("../lib/draft-store").ChatDraft][] } | null>;
-  backupBoot: () => Promise<void>;
   invoke: <M extends BackendMethod>(method: M, params: ParamsOf<M>) => Promise<ResultOf<M>>;
   /** Start the backend again after it stopped or crashed. */
   restartBackend: () => Promise<void>;
@@ -193,24 +172,5 @@ export const DESKTOP_CHANNEL = {
   setLocalCleanupEnabled: "pi-desktop:set-local-cleanup-enabled",
   cleanLocalArtifacts: "pi-desktop:clean-local-artifacts",
   resumeTray: "pi-desktop:resume-tray",
-  backupBoot: "pi-desktop:backup-boot",
-  backupStateStatus: "pi-desktop:backup-state-status",
-  backupStateConfigure: "pi-desktop:backup-state-configure",
-  backupStateSync: "pi-desktop:backup-state-sync",
-  backupStateInspect: "pi-desktop:backup-state-inspect",
-  backupStateRestore: "pi-desktop:backup-state-restore",
-  backupStateExport: "pi-desktop:backup-state-export",
-  backupCreate: "pi-desktop:backup-create",
-  backupListCheckpoints: "pi-desktop:backup-list-checkpoints",
-  backupRollback: "pi-desktop:backup-rollback",
-  backupRetryExtensions: "pi-desktop:backup-retry-extensions",
-  backupSelectProjects: "pi-desktop:backup-select-projects",
-  backupSelectMappingTarget: "pi-desktop:backup-select-mapping",
-  backupCancel: "pi-desktop:backup-cancel",
-  backupProgress: "pi-desktop:backup-progress",
-  backupScan: "pi-desktop:backup-scan",
-  backupExport: "pi-desktop:backup-export",
-  backupInspect: "pi-desktop:backup-inspect",
-  backupRestore: "pi-desktop:backup-restore",
   restartBackend: "pi-desktop:restart-backend",
 } as const;

@@ -1,6 +1,5 @@
 import { userMessages } from "./user-messages";
 import { authModelMessages } from "./auth-models";
-import { backupMessages } from "./backup";
 import { mcpMessages } from "./mcp";
 import { settingsRefreshMessages } from "./settings-refresh";
 import type { LocalePlugin } from "../types";
@@ -84,7 +83,6 @@ export const enLocale: LocalePlugin = {
     "settings.enableCodemode": "Enable Code Mode",
     "settings.codemodeDescription": "Let AI call tools in parallel and filter results with JavaScript. Existing tools and safety checks stay in place. Off by default and unavailable in chat-only mode. Switching reloads the current session; reload other sessions to apply.",
     "settings.projectRequired": "Open a project to configure this section",
-    ...backupMessages("en"),
     ...mcpMessages("en"),
     "auth.prompt": "Sign in to continue",
     "auth.password": "Password",

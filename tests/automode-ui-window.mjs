@@ -329,7 +329,7 @@ const checks = async function () {
   const legacyValues = structuredClone(fixture.current);
   legacyValues.classifierModel = "desktop-v1:KBQ/glm-primary";
   legacyValues.classifierFallbackModels = ["desktop-v1:KBQ/glm-backup"];
-  fixture.mount({ current: legacyValues });
+  fixture.mount({ current: structuredClone(legacyValues) });
   await wait(() => rows().length === 2 && picker(rows()[0])?.textContent.includes("[0.12]"));
   assert(picker(rows()[1]).textContent.includes("[0.2]"), "Legacy fallback remains selected");
   assert(button("保存").disabled, "Reading legacy specs does not write configuration");
@@ -340,6 +340,19 @@ const checks = async function () {
   const modelPatch = fixture.requests.filter(r => r.method === "PUT").at(-1).body.patch;
   assert(JSON.stringify(modelPatch) === JSON.stringify({ classifierModel: "KBQ/glm-special", classifierFallbackModels: ["KBQ/glm-special"] }), "Reselecting primary and fallback saves standalone-compatible specs only");
   assert(picker(rows()[0]).textContent.includes("[特价]") && picker(rows()[1]).textContent.includes("[特价]"), "Saved models remain selected");
+
+  fixture.mount({ current: legacyValues, modelsEmpty: true });
+  await wait(() => rows().length === 2 && rows()[0].querySelector('input'));
+  assert(rows()[0].querySelector('input').value === 'KBQ/glm-primary', 'Text fallback hides the legacy primary marker');
+  assert(rows()[1].querySelector('input').value === 'KBQ/glm-backup', 'Text fallback hides the legacy fallback marker');
+  assert(button('保存').disabled, 'Normalizing displayed values does not dirty the form');
+  setInput(rows()[0].querySelector('input'), 'desktop-v1:DeepSeek/deepseek-flash');
+  await settle();
+  button('保存').click();
+  await wait(() => all('button').find(el => el.textContent.trim() === '保存')?.disabled);
+  const textPatch = fixture.requests.filter(r => r.method === 'PUT').at(-1).body.patch;
+  assert(JSON.stringify(textPatch) === JSON.stringify({ classifierModel: 'DeepSeek/deepseek-flash' }), 'Pasted legacy specs save without a desktop marker');
+  assert(rows()[0].querySelector('input').value === 'DeepSeek/deepseek-flash', 'Saved text stays in standard provider/model format');
   fixture.mount();
   await wait(() => rows().length === 5 && picker(rows()[0])?.textContent.includes("[0.12]") && button("保存").disabled);
   $(".automode-content").scrollTop = 0;

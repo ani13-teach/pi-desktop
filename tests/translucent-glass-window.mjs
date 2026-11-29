@@ -103,12 +103,12 @@ try {
       check("Settings remain inside viewport", await evaluate("(()=>{const r=document.querySelector('.settings-dialog-surface').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()"));
       await evaluate("document.querySelector('.settings-dialog-close').click()");
       await wait("!document.querySelector('.settings-dialog-surface')");
-      await evaluate("localStorage.setItem('pi-theme','dark');window.dispatchEvent(new Event('pi-backup-restored'))");
+      await evaluate("localStorage.setItem('pi-theme','dark');window.dispatchEvent(new Event('storage'))");
       await wait("document.documentElement.dataset.theme==='dark'");
       await shot("1240x820-conversation-dark");
       check("Dark palette is preserved", await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()==='#1a1a1a'"));
       for (const theme of ["mist", "rose", "pine", "light"]) {
-        await evaluate(`localStorage.setItem('pi-theme','${theme}');window.dispatchEvent(new Event('pi-backup-restored'))`);
+        await evaluate(`localStorage.setItem('pi-theme','${theme}');window.dispatchEvent(new Event('storage'))`);
         await wait(`document.documentElement.dataset.theme==='${theme}'`);
         check(theme + ": readable canvas and opaque theme-specific toolbar", await evaluate("(()=>{const s=getComputedStyle(document.documentElement);return s.getPropertyValue('--text').trim()!==s.getPropertyValue('--bg').trim()&&getComputedStyle(document.querySelector('.app-toolbar')).backgroundImage" + (theme === "light" ? "!=='none'" : "==='none'") + "})()"));
       }

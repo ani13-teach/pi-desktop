@@ -14,27 +14,19 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, writeFileSync, rmSync } from "node:fs";
-import { readFile, writeFile, mkdir, rename, lstat, readdir, rm } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
-import { recoverTransactions } from "../lib/backup/index";
-import { BackupController } from "./backup-controller";
-import { timeBackupPhase } from "../lib/backup/timing";
-import { getCheckpointPassword } from "./backup-key";
-import { StateBackupStorage } from "./state-backup-storage";
-import { createGitCommandRunner } from "../lib/backup/git-command";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, protocol, screen, session, shell, Tray } from "electron";
 import { isLocale, readDesktopLocale, writeDesktopLocale } from "./locale";
 import { userMessages } from "../lib/i18n/messages/user-messages";
 import type { Locale } from "../lib/i18n/types";
-import { PORTABLE_BACKUP_PREFERENCE_KEYS, validateBackupUiState } from "../shared/backup-preferences";
 import { openLocalFile } from "./local-file-open";
 import { isThemePreference, type ThemePreference, type ResolvedTheme } from "../lib/theme";
 import { ProcessTreeScope } from "./process-tree";
 import { createQuitHandler } from "./quit-lifecycle";
-import { desktopAgentDir } from "../lib/desktop-data-paths";
 
 import {
   APP_ORIGIN,
@@ -176,7 +168,6 @@ const BROWSER_ONLY_HEADERS = new Set([
 ]);
 
 async function serveApi(request: Request): Promise<Response> {
-  if (backupBusy) return new Response("Backup in progress", { status: 503 });
   const url = new URL(request.url);
   const headers: Record<string, string> = {};
   request.headers.forEach((value, key) => {
@@ -189,7 +180,6 @@ async function serveApi(request: Request): Promise<Response> {
     if (buffer.byteLength > 0) bodyBase64 = buffer.toString("base64");
   }
 
-  if (backupBusy || backupRecoveryBlocked || !backupBooted) return new Response("Backup or recovery in progress", {status: 503});
   const streamId = randomUUID();
   const cancel = () => { void backend.request("http.cancel", { streamId }, 5_000).catch(() => {}); };
   request.signal.addEventListener("abort", cancel, { once: true });
@@ -389,7 +379,7 @@ class BackendHost {
     });
   }
 
-  /** Permanently seal starts and interrupt a longer backup/restart grace wait. */
+  /** Permanently seal starts and interrupt a longer restart grace wait. */
   beginQuit(): void {
     this.closed = true;
     if (this.stopContext) {
@@ -402,7 +392,7 @@ class BackendHost {
   shutdown(timeoutMs = 15_000, requireGraceful = false): Promise<void> {
     if (this.stopping) {
       if (requireGraceful && !this.stopContext?.requireGraceful) {
-        return this.stopping.then(() => { throw new Error("Could not safely join a non-graceful stop for backup"); });
+        return this.stopping.then(() => { throw new Error("Could not safely join a non-graceful stop"); });
       }
       return this.stopping;
     }
@@ -468,9 +458,9 @@ class BackendHost {
         child.kill("SIGKILL");
       }
       await Promise.race([exited, delay(Math.min(1_000, remaining()))]);
-      if (!ended()) throw new Error("Backend is still running; restart and backup are unsafe");
+      if (!ended()) throw new Error("Backend is still running; restart is unsafe");
       if (cleanupError) throw cleanupError;
-      if (requireGraceful && (!safe || context.interrupt.signal.aborted)) throw new Error("Could not safely stop active sessions for backup");
+      if (requireGraceful && (!safe || context.interrupt.signal.aborted)) throw new Error("Could not safely stop active sessions");
       if (!requireGraceful) this.restarts += 1;
     } finally {
       child.removeListener("exit", resolveExit);
@@ -732,10 +722,10 @@ function createWindow(): void {
     const hidden = () => generation === visibilityGeneration && !quitting && !window.isDestroyed() && !window.isVisible();
     sleepTimer = setTimeout(async () => {
       try {
-        if (!hidden() || backupBusy || !backupBooted || !backend.running) return;
-        if ((await backend.request("backup.status", {}, 5_000)).busy || !hidden()) return;
+        if (!hidden() || !backend.running) return;
+        if ((await backend.request("runtime.status", {}, 5_000)).busy || !hidden()) return;
         const snapshot = await window.webContents.executeJavaScript("window.captureTrayState?.()") as TraySnapshot | null;
-        if (!snapshot || !hidden() || backupBusy) return;
+        if (!snapshot || !hidden()) return;
         sleepingWindow = snapshot;
         window.destroy();
       } catch { /* Keep the hidden window when state cannot be captured. */ }
@@ -1612,119 +1602,6 @@ async function runScenario(window: BrowserWindow, scenario: string): Promise<voi
   app.exit(failed === 0 ? 0 : 1);
 }
 
-// Archive and destination paths never cross the renderer bridge.
-let backupBusy = false;
-let backupRecoveryBlocked = false;
-let backupBooted = false;
-let backupBootPromise: Promise<void> | undefined;
-
-function assertBackupCaller(event: IpcMainInvokeEvent): void {
-  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
-      !event.senderFrame.url.startsWith(`${APP_ORIGIN}/`)) {
-    throw new Error("Only the main app window can use backup");
-  }
-}
-
-async function withStoppedBackend<T>(work: (agentDir: string, snapshot: ResultOf<"backup.resources">) => Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (backupBusy || backupRecoveryBlocked || !backend.running) throw new Error("Backup unavailable while backend is busy");
-  backupBusy = true;
-  let sealed = false, stopped = false;
-  try {
-    await timeBackupPhase("backend.wait", async () => {
-      while (!sealed) {
-        signal?.throwIfAborted();
-        if (quitting) throw new Error("应用正在退出，备份操作已停止。");
-        const state = await backend.request("backup.status", {}, 10_000);
-        if (!state.busy) sealed = !(await backend.request("backup.quiesce", {}, 10_000)).busy;
-        if (!sealed) await delay(500);
-      }
-    });
-    const { agentDir } = await backend.request("app.info", {}, 10_000);
-    const snapshot = await timeBackupPhase("backend.resources", () => backend.request("backup.resources", {}, 10_000));
-    await timeBackupPhase("backend.stop", () => backend.shutdown(30_000, true));
-    stopped = true;
-    signal?.throwIfAborted();
-    return await work(agentDir, snapshot);
-  } finally {
-    try {
-      if (!quitting && !backupRecoveryBlocked) {
-        // A sealed backend cannot be returned to normal use after a failed snapshot.
-        if (sealed && !stopped && backend.running) await timeBackupPhase("backend.stop", () => backend.shutdown(30_000, true));
-        await timeBackupPhase("backend.start", async () => {
-          if (!backend.running) backend.start();
-          await backend.request("app.info", {}, 60_000);
-        });
-      }
-    } finally { backupBusy = false; }
-  }
-}
-
-const preferenceParticipant = {
-  read: async (): Promise<Record<string, string>> => {
-    if (!mainWindow || mainWindow.isDestroyed()) throw new Error("Preference participant unavailable");
-    return validateBackupUiState(await mainWindow.webContents.executeJavaScript(`(() => {
-      const state = {}; for (const key of ${JSON.stringify(PORTABLE_BACKUP_PREFERENCE_KEYS)}) { const value = localStorage.getItem(key); if (value !== null) state[key] = value; } return state;
-    })()`));
-  },
-  write: async (state: Record<string, string>): Promise<void> => {
-    validateBackupUiState(state);
-    if (!mainWindow || mainWindow.isDestroyed()) throw new Error("Preference participant unavailable");
-    await mainWindow.webContents.executeJavaScript(`(() => {
-      const state = ${JSON.stringify(state)}; const keys = ${JSON.stringify(PORTABLE_BACKUP_PREFERENCE_KEYS)};
-      window.__piBackupWriting = true;
-      try { for (const key of keys) { if (Object.hasOwn(state, key)) localStorage.setItem(key, state[key]); else localStorage.removeItem(key); }
-        for (const key of keys) if (localStorage.getItem(key) !== (Object.hasOwn(state, key) ? state[key] : null)) throw new Error('Preference persistence verification failed');
-      } finally { window.__piBackupWriting = false; }
-    })()`);
-  },
-};
-let checkpointPasswordPromise: Promise<string> | undefined;
-const stateBackupStorage = new StateBackupStorage(join(app.getPath("userData"), "backup-security", "state"), safeStorage);
-const backupController = new BackupController({
-  stateStorage: stateBackupStorage, stateDirectory: join(app.getPath("userData"), "backup-state"),
-  gitRunner: createGitCommandRunner(undefined, url => session.defaultSession.resolveProxy(url)),
-  pickStateFile: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openFile"], filters: [{ name: nativeMessage("portableState"), extensions: ["pistate"] }] }); return s.canceled ? null : s.filePaths[0] ?? null; },
-  saveStateFile: async () => { const s = await dialog.showSaveDialog(mainWindow!, { defaultPath: `pi-desktop-state-${new Date().toISOString().slice(0, 10)}.pistate`, filters: [{ name: nativeMessage("portableState"), extensions: ["pistate"] }] }); return s.canceled ? null : s.filePath ?? null; },
-  homeDir: homedir(), appVersion: app.getVersion(), applicationDir: appRoot,
-  info: () => backend.request("app.info", {}, 10_000), stopped: withStoppedBackend, ui: preferenceParticipant,
-  pickProjects: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openDirectory", "multiSelections"] }); return s.canceled ? null : s.filePaths; },
-  pickMapping: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openDirectory"] }); return s.canceled ? null : s.filePaths[0] ?? null; },
-  pickArchive: async () => { const s = await dialog.showOpenDialog(mainWindow!, { properties: ["openFile"], filters: [{ name: nativeMessage("encryptedBackup"), extensions: ["pibak"] }] }); return s.canceled ? null : s.filePaths[0] ?? null; },
-  saveArchive: async () => { const s = await dialog.showSaveDialog(mainWindow!, { defaultPath: `pi-desktop-${new Date().toISOString().slice(0,10)}.pibak`, filters: [{ name: nativeMessage("encryptedBackup"), extensions: ["pibak"] }] }); return s.canceled ? null : s.filePath ?? null; },
-  progress: (owner, progress) => { if (mainWindow?.webContents.id === owner && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_CHANNEL.backupProgress, progress); },
-  recoveryRequired: () => { backupRecoveryBlocked = true; void backend.shutdown(30_000, true).catch(() => {}); },
-  checkpointPassword: () => checkpointPasswordPromise ??= getCheckpointPassword(join(app.getPath("userData"), "backup-security", "key.bin"), safeStorage).catch(error => { checkpointPasswordPromise = undefined; throw error; }),
-  stopRuntime: () => backend.shutdown(30_000, true),
-  activate: async snapshot => {
-    if (quitting) throw new Error("应用正在退出。");
-    if (!backend.running) backend.start();
-    return backend.request("backup.activate", {sessions: snapshot.sessions ?? []}, 120_000);
-  },
-  freezeUi: async (frozen) => {
-    if (!mainWindow || mainWindow.isDestroyed()) { if (frozen) throw new Error("Preference participant unavailable"); return; }
-    await mainWindow.webContents.executeJavaScript(`(() => {
-      if (!window.__piBackupStorageGuard) {
-        const set = Storage.prototype.setItem, remove = Storage.prototype.removeItem, clear = Storage.prototype.clear;
-        Storage.prototype.setItem = function(...args) { if (window.__piBackupFrozen && !window.__piBackupWriting) throw new Error('Preferences frozen during restore'); return set.apply(this, args); };
-        Storage.prototype.removeItem = function(...args) { if (window.__piBackupFrozen && !window.__piBackupWriting) throw new Error('Preferences frozen during restore'); return remove.apply(this, args); };
-        Storage.prototype.clear = function(...args) { if (window.__piBackupFrozen && !window.__piBackupWriting) throw new Error('Preferences frozen during restore'); return clear.apply(this, args); };
-        window.__piBackupStorageGuard = true;
-      }
-      window.__piBackupFrozen = ${frozen};
-    })()`);
-  },
-});
-const backupOwners = new Set<number>();
-function backupOwner(event: IpcMainInvokeEvent): number {
-  assertBackupCaller(event);
-  if (!backupOwners.has(event.sender.id)) {
-    const id = event.sender.id; backupOwners.add(id);
-    event.sender.on("did-start-navigation", (_e, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) backupController.release(id); });
-    event.sender.on("render-process-gone", () => backupController.release(id));
-    event.sender.once("destroyed", () => { backupController.release(id); backupOwners.delete(id); });
-  }
-  return event.sender.id;
-}
 let cacheExportBusy = false;
 let localCleanupEnabled = false;
 let localCleanupBusy = false;
@@ -1754,7 +1631,7 @@ async function saveLocalCleanupEnabled(enabled: boolean): Promise<boolean> {
 }
 
 async function runLocalCleanup(cwd: string): Promise<{ removed: number; bytes: number; skipped: number }> {
-  if (localCleanupBusy || backupBusy || backupRecoveryBlocked || !backupBooted || quitting) throw new Error("Cleanup is temporarily unavailable");
+  if (localCleanupBusy || quitting) throw new Error("Cleanup is temporarily unavailable");
   localCleanupBusy = true;
   try {
     return await backend.request("cleanup.run", { cwd, protectedPaths: [here, rendererDir, process.execPath, app.getPath("userData")] }, 120_000);
@@ -1769,7 +1646,7 @@ ipcMain.handle(DESKTOP_CHANNEL.getLocalCleanupEnabled, event => {
 });
 ipcMain.handle(DESKTOP_CHANNEL.setLocalCleanupEnabled, async (event, enabled: unknown) => {
   if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || !event.senderFrame || !isSameOrigin(event.senderFrame.url, APP_ORIGIN) || typeof enabled !== "boolean") throw new Error("Invalid cleanup settings request");
-  if (backupBusy || backupRecoveryBlocked || !backupBooted || quitting) throw new Error("Cleanup settings are temporarily unavailable");
+  if (quitting) throw new Error("Cleanup settings are temporarily unavailable");
   return saveLocalCleanupEnabled(enabled);
 });
 ipcMain.handle(DESKTOP_CHANNEL.cleanLocalArtifacts, async (event, cwd: unknown) => {
@@ -1779,7 +1656,7 @@ ipcMain.handle(DESKTOP_CHANNEL.cleanLocalArtifacts, async (event, cwd: unknown) 
 ipcMain.handle(DESKTOP_CHANNEL.exportCacheLog, async event => {
   if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
       !event.senderFrame || !isSameOrigin(event.senderFrame.url, APP_ORIGIN)) throw new Error("Only the main app window can export cache logs");
-  if (cacheExportBusy || backupBusy || backupRecoveryBlocked || !backupBooted) throw new Error("日志导出暂不可用，请稍后重试。");
+  if (cacheExportBusy || quitting) throw new Error("日志导出暂不可用，请稍后重试。");
   cacheExportBusy = true;
   try {
     const selected = await dialog.showSaveDialog(mainWindow!, {
@@ -1787,52 +1664,10 @@ ipcMain.handle(DESKTOP_CHANNEL.exportCacheLog, async event => {
       filters: [{ name: nativeMessage("cacheLog"), extensions: ["jsonl"] }],
     });
     if (selected.canceled || !selected.filePath) return { cancelled: true };
-    if (backupBusy || backupRecoveryBlocked || !backend.running) throw new Error("日志导出暂不可用，请稍后重试。");
+    if (!backend.running) throw new Error("日志导出暂不可用，请稍后重试。");
     const result = await backend.request("cache.export", { filePath: selected.filePath }, 120_000);
     return { cancelled: false, filePath: selected.filePath, ...result };
   } finally { cacheExportBusy = false; }
-});
-
-ipcMain.handle(DESKTOP_CHANNEL.backupStateStatus, event => { backupOwner(event); return backupController.stateStatus(); });
-ipcMain.handle(DESKTOP_CHANNEL.backupStateConfigure, (event, input) => backupController.stateConfigure(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupStateSync, (event, input) => backupController.stateSync(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupStateInspect, (event, input) => backupController.stateInspect(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupStateRestore, (event, input) => backupController.stateRestore(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupStateExport, (event, input) => backupController.stateExport(backupOwner(event), input));
-let stateAutoBusy = false, stateAutoAttempt = 0;
-const stateAutoTimer = setInterval(() => {
-  if (stateAutoBusy || quitting || backupBusy || backupRecoveryBlocked || !backupBooted || !backend.running || !mainWindow || mainWindow.isDestroyed() || Date.now() - stateAutoAttempt < 30 * 60_000) return;
-  stateAutoBusy = true;
-  void (async () => {
-    const settings = await stateBackupStorage.status();
-    if (!settings.automatic || !settings.primary || !settings.passwordSaved || Date.now() - Date.parse(settings.lastSyncedAt ?? "2000-01-01") < 24 * 60 * 60_000) return;
-    if ((await backend.request("backup.status", {}, 5_000)).busy) return;
-    stateAutoAttempt = Date.now();
-    await backupController.stateSync(mainWindow!.webContents.id, { operationId: randomUUID() });
-  })().catch(() => { console.warn("[backup-state] automatic backup incomplete"); }).finally(() => { stateAutoBusy = false; });
-}, 60_000);
-stateAutoTimer.unref();
-ipcMain.handle(DESKTOP_CHANNEL.backupCreate, (event, input) => backupController.create(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupListCheckpoints, event => backupController.checkpoints(backupOwner(event)));
-ipcMain.handle(DESKTOP_CHANNEL.backupRollback, (event, input) => backupController.rollback(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupRetryExtensions, (event, input) => backupController.retryExtensions(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupSelectProjects, event => backupController.selectProjects(backupOwner(event)));
-ipcMain.handle(DESKTOP_CHANNEL.backupScan, (event, input) => backupController.scan(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupExport, (event, input) => backupController.export(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupInspect, (event, input) => backupController.inspect(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupSelectMappingTarget, (event, input) => backupController.map(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupCancel, (event, input) => backupController.cancel(backupOwner(event), input));
-ipcMain.handle(DESKTOP_CHANNEL.backupRestore, async (event, input) => {
-  return backupController.restore(backupOwner(event), input);
-});
-ipcMain.handle(DESKTOP_CHANNEL.backupBoot, event => {
-  assertBackupCaller(event);
-  return backupBootPromise ??= (async () => {
-    const recovery = await recoverTransactions({ agentDir: startupAgentDir(), ui: preferenceParticipant });
-    if (recovery.blocked) { backupRecoveryBlocked = true; throw new Error("Backup recovery required. Original files and journal retained; backend remains stopped."); }
-    await backupController.recoverPendingRuntime(startupAgentDir());
-    await cleanInterruptedRestore(); backupBooted = true; if (!backend.running && !quitting) backend.start();
-  })();
 });
 
 ipcMain.handle(DESKTOP_CHANNEL.openLocalFile, async (event, options: unknown) => {
@@ -1841,7 +1676,6 @@ ipcMain.handle(DESKTOP_CHANNEL.openLocalFile, async (event, options: unknown) =>
         !event.senderFrame || !isSameOrigin(event.senderFrame.url, APP_ORIGIN)) {
       throw new Error("Only the main app window can open local files");
     }
-    if (backupBusy) throw new Error("Backup in progress; wait before opening local files");
   };
   await openLocalFile(options, {
     request: (method, params, timeoutMs) => backend.request(method, params, timeoutMs),
@@ -1878,8 +1712,6 @@ ipcMain.handle(DESKTOP_CHANNEL.invoke, async (event, method: BackendMethod, para
   }
   if (String(method).startsWith("cleanup.")) throw new Error("Cleanup is restricted to the native maintenance service");
   if (String(method).startsWith("cache.")) throw new Error("Cache export is restricted to the native save dialog");
-  if (String(method).startsWith("backup.")) throw new Error("Backup methods are restricted to the native backup service");
-  if ((backupBusy || backupRecoveryBlocked || !backupBooted) && method !== "http.cancel") throw new Error("Backup or recovery in progress; wait for it to finish");
   const streamId = (params as { streamId?: string } | null)?.streamId;
   if (method === "http.request" && streamId) owned.add(streamId);
   try {
@@ -1906,34 +1738,12 @@ ipcMain.handle(DESKTOP_CHANNEL.pickDirectory, async (_event, defaultPath?: strin
 });
 
 ipcMain.handle(DESKTOP_CHANNEL.restartBackend, async () => {
-  if (backupBusy || backupRecoveryBlocked || !backupBooted) throw new Error("Backup or recovery in progress; wait before restarting");
   await backend.restart();
 });
 
 // ---------------------------------------------------------------------------
 // lifecycle
 // ---------------------------------------------------------------------------
-
-function startupAgentDir(): string {
-  return desktopAgentDir();
-}
-// Only old decrypt-only staging directories can be removed. New transaction
-// originals are handled by recoverTransactions before any resources initialize.
-async function cleanInterruptedRestore(): Promise<void> {
-  const agentDir = startupAgentDir();
-  let entries;
-  try { entries = await readdir(agentDir, { withFileTypes: true }); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
-  }
-  for (const entry of entries) {
-    if (!/^(?:\.backup-restore-[a-zA-Z0-9]{6}|\.backup-restore-full-[a-f0-9-]{36})$/.test(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) continue;
-    const dir = join(agentDir, entry.name);
-    const state = await lstat(dir);
-    if (state.isDirectory() && !state.isSymbolicLink()) await rm(dir, { recursive: true, force: true });
-  }
-}
 
 const singleInstance = app.requestSingleInstanceLock();
 if (!singleInstance) {
@@ -1947,15 +1757,14 @@ if (!singleInstance) {
     desktopLocale = await readDesktopLocale(localeSettingsPath(), app.getPreferredSystemLanguages());
     localCleanupEnabled = await loadLocalCleanupEnabled();
     protocol.handle(APP_SCHEME, (request) => serveRequest(request));
-    // Renderer backupBoot recovers transactions before preferences initialize
-    // and only then starts the backend; no half-restored resources are loaded.
+    backend.start();
     installTray();
     createWindow();
 
     if (process.env.PI_DESKTOP_SMOKE === "1" && mainWindow) {
       const window = mainWindow;
       window.webContents.once("did-finish-load", () => {
-        void (async () => { await backupBootPromise; if (!backupBooted) return; await runSmokeChecks(window); })();
+        void runSmokeChecks(window);
       });
     }
 
@@ -1963,7 +1772,7 @@ if (!singleInstance) {
     if (scenario && mainWindow) {
       const window = mainWindow;
       window.webContents.once("did-finish-load", () => {
-        void (async () => { await backupBootPromise; if (!backupBooted) return; await runScenario(window, scenario); })();
+        void runScenario(window, scenario);
       });
     }
 

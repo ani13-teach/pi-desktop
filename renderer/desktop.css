@@ -5,7 +5,6 @@
 @import "./models-settings.css";
 @import "./catalog-settings.css";
 @import "./agents-settings.css";
-@import "./backup-settings.css";
 
 /* Vite's root is renderer/, while the pi-desktop UI lives beside it.
    Include those sources explicitly so Tailwind emits their layout utilities. */

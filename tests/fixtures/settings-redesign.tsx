@@ -9,7 +9,6 @@ import type { AuthModelCatalog } from "../../lib/auth-model-types";
 import type { McpOverview } from "../../lib/mcp-types";
 import type { EffectiveValues } from "../../components/automode-draft";
 import type { DesktopBridge } from "../../shared/contract";
-import type { BackupBridge, BackupScanPreview } from "../../shared/backup";
 
 // No production preload, backend, configuration or resource loader is imported.
 const skills: SkillsResponse = { projectResourcesLoaded: true, diagnostics: [], skills: [
@@ -32,9 +31,7 @@ const mcp: McpOverview = {
   config: { global: { scope: "global", path: "C:/synthetic-only/mcp.json", revision: "fixture-v1", exists: true, editable: true, servers: [{ name: "工程目录", overrideOnly: false, config: { command: "synthetic-never-executed", args: ["--fixture"], enabled: true, exposure: "codemode" } }] }, project: { scope: "project", path: "C:/synthetic-only/project/mcp.json", revision: "fixture-p1", exists: false, editable: true, servers: [] } }, projectTrusted: true, configRoot: "C:/synthetic-only/project", affectedSessions: [],
   session: { id: "synthetic-session", runtimeActive: true, busy: false, provider: "external", generation: 1, appliedRevision: "fixture-v1", pending: false, applyState: "idle", activeTools: ["codemode"], snapshot: { generation: 1, started: true, errors: [], autoEnableCodemode: true, servers: [{ name: "工程目录", source: "global", scope: "global", enabled: true, exposure: "codemode", state: "connected", tools: [{ name: "inspect_fixture", exposure: "codemode", callable: true }], hasResources: true }] } },
 };
-const longPath = "C:/synthetic-only/" + "long-engineering-folder/".repeat(12);
-const scan: BackupScanPreview = { entries: 72, bytes: 8192, kinds: { settings: 40, skills: 32 }, fingerprint: "synthetic-scan-v1", blockers: [], warnings: Array.from({ length: 65 }, (_, i) => `合成扫描警告 ${i}：${longPath}`), roots: Array.from({ length: 47 }, (_, i) => ({ id: `root-${i}`, kind: "agent", label: `配置目录 ${i}`, originalPath: longPath + i })), resources: Array.from({ length: 72 }, (_, i) => ({ id: `resource-${i}`, rootId: "root-0", relativePath: `settings/${i}.json`, label: `配置资源 ${i}`, kind: "settings", executable: false, sensitive: false, availability: "offlineReady" })) };
-const fixture = { cleanupEnabled: false, cleanupCalls: 0, cleanupMode: "success", finishCleanup: null as null | (() => void), cacheExportMode: "success", cacheExportCalls: 0, finishLogExport: null as null | (() => void), exerciseBackup: false, restoredPreferences: {} as Record<string,string>, rollbackPreferences: {} as Record<string,string>, observed: {} as Record<string,unknown>, requests: [] as { url: string; method: string; body: any }[], forbidden: [] as string[], bridgeCalls: [] as string[], closes: 0, quoteChanges: 0, reloads: 0, confirms: [] as string[], confirmResult: false, failNext: "", deferNext: "", deferGet: "", finishGet: null as null | (() => void), projectOverrides: {} as Record<string, unknown>, setCwd: (_cwd: string) => {}, finishSave: null as null | (() => void), code: true, shell: true, current: structuredClone(effective), mount: () => {} };
+const fixture = { cleanupEnabled: false, cleanupCalls: 0, cleanupMode: "success", finishCleanup: null as null | (() => void), cacheExportMode: "success", cacheExportCalls: 0, finishLogExport: null as null | (() => void), observed: {} as Record<string,unknown>, requests: [] as { url: string; method: string; body: any }[], forbidden: [] as string[], bridgeCalls: [] as string[], closes: 0, quoteChanges: 0, reloads: 0, confirms: [] as string[], confirmResult: false, failNext: "", deferNext: "", deferGet: "", finishGet: null as null | (() => void), projectOverrides: {} as Record<string, unknown>, setCwd: (_cwd: string) => {}, finishSave: null as null | (() => void), code: true, shell: true, current: structuredClone(effective), mount: () => {} };
 const autoState = (url: string) => {
   const cwd = new URL(url, "https://fixture.invalid").searchParams.get("cwd");
   const global = cwd?.endsWith("project-B") ? { ...fixture.current, classifierModel: "Synthetic/beta" } : fixture.current;
@@ -53,7 +50,7 @@ window.fetch = async (input, init) => {
     return json(snapshot);
   }
   if (method === "PUT" && fixture.deferNext === url) { fixture.deferNext = ""; await new Promise<void>(resolve => { fixture.finishSave = resolve; }); }
-  if (method === "PUT" && fixture.failNext === url) { fixture.failNext = ""; return json({ error: "模拟保存失败" }, 500); }
+  if (method === "PUT" && fixture.failNext === url) { fixture.failNext = ""; return json({ error: "ENOSPC: synthetic save failure" }, 500); }
   if (url === "/api/tools/codemode" && ["GET", "PUT"].includes(method)) { if (method === "PUT") fixture.code = body.enabled; return json({ enabled: fixture.code }); }
   if (url === "/api/tools/settings" && ["GET", "PUT"].includes(method)) { if (method === "PUT") fixture.shell = body.enabled; return json({ ...shell, powerShellEnabled: fixture.shell }); }
   if (url === "/api/web-auth" && method === "GET") return json({ enabled: true });
@@ -71,50 +68,23 @@ window.fetch = async (input, init) => {
   if (url === "/api/agent/synthetic-session" && method === "POST" && body.type === "get_state") return json({ success: true, data: { isStreaming: false, pendingMessageCount: 0 } });
   return forbidden(method + " " + url);
 };
-const bridge: Omit<BackupBridge, keyof import("../../shared/state-backup").StateBackupBridge> & Pick<DesktopBridge, "exportCacheLog" | "getLocalCleanupEnabled" | "setLocalCleanupEnabled" | "cleanLocalArtifacts"> = {
+const bridge: Pick<DesktopBridge, "exportCacheLog" | "getLocalCleanupEnabled" | "setLocalCleanupEnabled" | "cleanLocalArtifacts"> = {
   async getLocalCleanupEnabled() { return fixture.cleanupEnabled; },
   async setLocalCleanupEnabled(enabled) { fixture.cleanupEnabled = enabled; return enabled; },
   async cleanLocalArtifacts() {
     fixture.cleanupCalls++;
     if (fixture.cleanupMode === "defer") await new Promise<void>(resolve => { fixture.finishCleanup = resolve; });
-    if (fixture.cleanupMode === "error") throw new Error("Project is busy");
+    if (fixture.cleanupMode === "error") throw new Error("Task is busy");
     return { removed: 3, bytes: 1048576, skipped: 2 };
   },
   async exportCacheLog() {
     fixture.cacheExportCalls++;
     if (fixture.cacheExportMode === "defer") await new Promise<void>(resolve => { fixture.finishLogExport = resolve; });
     if (fixture.cacheExportMode === "cancel") return { cancelled: true };
-    if (fixture.cacheExportMode === "error") throw new Error("模拟导出失败");
+    if (fixture.cacheExportMode === "error") throw new Error("ENOSPC: synthetic export failure");
     return { cancelled: false, filePath: "C:/synthetic-only/" + "cache-log-folder/".repeat(12) + "cache.jsonl", events: 42, bytes: 8192 };
   },
-  async backupCreate() { fixture.bridgeCalls.push("create"); return { cancelled: true }; },
-  async backupListCheckpoints() { return { checkpoints: [] }; },
-  async backupRollback() {
-    if (!fixture.exerciseBackup) return forbidden("backupRollback");
-    fixture.bridgeCalls.push("rollback");
-    for (const [key,value] of Object.entries(fixture.rollbackPreferences)) localStorage.setItem(key,value);
-    fixture.code = true; fixture.shell = true; fixture.current.classifierModel = "Synthetic/beta"; fixture.current.classifierFallbackModels = ["Synthetic/alpha"];
-    return {restored: 5, skipped: 0, deferred: 0, warnings: [], committed: true, runtimeVerified: true, rollbackId: "synthetic-after-rollback"};
-  },
-  async backupSelectProjects() { fixture.bridgeCalls.push("select-projects"); return { projects: [{ token: "synthetic-project", label: "工程合成项目" }] }; },
-  async backupScan() { fixture.bridgeCalls.push("scan"); return { token: "synthetic-scan", preview: scan }; },
-  async backupExport() { return forbidden("backupExport"); },
-  async backupInspect(options) {
-    if (!fixture.exerciseBackup) return forbidden("backupInspect");
-    fixture.bridgeCalls.push(options.kind);
-    return options.kind === "select" ? {token: "synthetic-restore", name: "settings-fixture.pibak"} : {preview: {resources: [], roots: [], warnings: [], fingerprint: "synthetic-restore-fingerprint", summary: {createdAt: "2026-07-17T12:00:00.000Z", kinds: {settings: 5}, total: 5, complete: true}}};
-  },
-  async backupSelectMappingTarget() { return forbidden("backupSelectMappingTarget"); },
-  async backupRestore() {
-    if (!fixture.exerciseBackup) return forbidden("backupRestore");
-    fixture.bridgeCalls.push("restore");
-    for (const [key,value] of Object.entries(fixture.restoredPreferences)) localStorage.setItem(key,value);
-    fixture.code = false; fixture.shell = false; fixture.current.classifierModel = "Synthetic/alpha"; fixture.current.classifierFallbackModels = ["Synthetic/beta"];
-    return {restored: 5, skipped: 0, deferred: 0, warnings: [], committed: true, runtimeVerified: true, rollbackId: "synthetic-before-restore"};
-  },
-  async backupRetryExtensions() { return forbidden("backupRetryExtensions"); },
-  async backupCancel() { fixture.bridgeCalls.push("cancel"); },
-  onBackupProgress() { return () => {}; },
+
 };
 Object.defineProperty(window, "piDesktop", { value: Object.freeze(bridge), configurable: false, writable: false });
 for (const name of ["XMLHttpRequest", "WebSocket", "EventSource"] as const) (window as any)[name] = class { constructor() { forbidden(name); } };

@@ -1,5 +1,14 @@
 # 索引维护记录
 
+## 独立技能与桌面职责调整
+
+- 环境备份与恢复改由用户级 `pi-backup` Skill 的独立 Python 脚本负责，技能不在 Desktop 构建与运行依赖中。桌面移除备份页面、归档和状态备份模块、专用桥接口、启动恢复及自动上传；既有用户文件和远端旧仓库不作删除。
+- `desktop/main.ts` 在应用就绪时启动后台；`renderer/main.tsx` 直接恢复托盘草稿并挂载界面。`shared/contract.ts` 的 `runtime.status` 为托盘休眠提供运行状态。
+- 通用任务追踪保存在 `desktop/backend-lifecycle.ts`，保留取消传输后的任务等待、退出封口和会话/终端清理。新增就近测试，桥和退出测试继续覆盖这些行为。
+- 设置导航、主题、语言、音效、面板尺寸与模型收藏移除专用恢复事件；保留各功能自身事件及浏览器 `storage` 事件。语言转换移除备份专用消息，保留通用错误与第三方原文处理。
+- 清理专用测试、样式与 npm 检查入口；`lib/desktop-data-paths.test.mjs` 核对启动时共享数据目录；隔离测试目录权限由 `tests/helpers/private-directory.mjs` 负责，Windows 使用系统工具的完整路径；设置窗口夹具核对当前语言提示并保留失败重试断言。
+- 同步[项目入口](README.md)、[代码地图](code-map.md)、[功能与测试索引](code-map/features.md)、[桌面运行边界](modules/desktop-runtime.md)、术语与源码依据；修正主 README 和维护指南的当前功能入口。核对后台、桥、窗口启动、设置、偏好、语言、测试脚本及新文件归属，聊天提交与事件主链保持原入口。
+
 ## 备份 Git 跟随系统代理
 
 - `lib/backup/git-command.ts` 增加 `backupCommandProxy`，显式代理环境变量优先；否则按 GitHub 仓库和 GitHub API 目标查询系统代理，支持 HTTP、HTTPS 与明确直连，只使用第一项结果。

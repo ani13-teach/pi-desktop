@@ -1,3 +1,7 @@
+export function normalizeModelSpec(spec: string): string {
+  return spec.trim().replace(/^desktop-v1:/, "");
+}
+
 export function parseModelSpec(spec: string): { provider: string; id: string; identityVersion?: 1 } | undefined {
   const confirmed = spec.startsWith("desktop-v1:");
   if (confirmed) spec = spec.slice("desktop-v1:".length);

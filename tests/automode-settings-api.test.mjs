@@ -224,6 +224,34 @@ test("saving preserves compatible configuration, merges logs and only changes th
   assert.deepEqual(JSON.parse(await readFile(join(cwd, ".pi", "automode.local.json"), "utf8")), { autoMode: { enabled: false } });
 });
 
+test("legacy model markers are hidden on read without rewriting the file", async () => {
+  await save(globalPath, { autoMode: {
+    classifierModel: "desktop-v1:DeepSeek/deepseek-flash",
+    classifierFallbackModels: ["desktop-v1:Free/openrouter/free"],
+  } });
+  const before = await readFile(globalPath, "utf8");
+  const body = await (await get()).json();
+  for (const summary of [body.effective, body.globalEffective]) {
+    assert.equal(summary.classifierModel, "DeepSeek/deepseek-flash");
+    assert.deepEqual(summary.classifierFallbackModels, ["Free/openrouter/free"]);
+  }
+  assert.equal(await readFile(globalPath, "utf8"), before);
+});
+
+test("saving model fields removes legacy markers and preserves exact provider and model IDs", async () => {
+  await save(globalPath, { autoMode: { environment: [] }, permissions: { deny: ["Bash(git push *)"] } });
+  const response = await put({
+    classifierModel: " desktop-v1:DeepSeek/deepseek-flash ",
+    classifierFallbackModels: [" desktop-v1:Free/openrouter/free ", "KBQ/[0.2]glm"],
+  });
+  assert.equal(response.status, 200);
+  const saved = JSON.parse(await readFile(globalPath, "utf8"));
+  assert.equal(saved.autoMode.classifierModel, "DeepSeek/deepseek-flash");
+  assert.deepEqual(saved.autoMode.classifierFallbackModels, ["Free/openrouter/free", "KBQ/[0.2]glm"]);
+  assert.deepEqual(saved.autoMode.environment, []);
+  assert.deepEqual(saved.permissions, { deny: ["Bash(git push *)"] });
+});
+
 test("request and validation failures leave configuration untouched", async () => {
   await save(globalPath, { autoMode: { enabled: true } });
   const before = await readFile(globalPath, "utf8");

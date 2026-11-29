@@ -7,10 +7,10 @@ import os from "node:os";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {spawn} from "node:child_process";
-import {ensurePrivateDirectory} from "../lib/backup/transaction.ts";
+import {ensurePrivateDirectory} from "../tests/helpers/private-directory.mjs";
 const root=fileURLToPath(new URL("..",import.meta.url));
 const selection=process.argv[2]??"all";
-if(!["all","web","desktop","backup"].includes(selection))throw new Error("Expected all, web, desktop or backup");
+if(!["all","web","desktop"].includes(selection))throw new Error("Expected all, web, desktop");
 let base=os.tmpdir();
 const home=await fs.realpath(os.homedir());
 const inside=(parent,child)=>{const relative=path.relative(parent,child);return relative===""||relative!==".."&&!relative.startsWith(".."+path.sep)&&!path.isAbsolute(relative);};
@@ -27,7 +27,7 @@ try {
   await ensurePrivateDirectory(temp);
   for(const dir of [env.APPDATA,env.LOCALAPPDATA,env.PI_CODING_AGENT_DIR,env.TEMP])await fs.mkdir(dir,{recursive:true});
   const pkg=JSON.parse(await fs.readFile(path.join(root,"package.json"),"utf8"));
-  for(const suite of selection==="all"?["web","desktop","backup"]:[selection]){
+  for(const suite of selection==="all"?["web","desktop"]:[selection]){
     const args=suite==="web"?["scripts/run-web-tests.mjs","--tap"]:pkg.scripts["test:"+suite].split(" ").slice(1);
     if(suite!=="web")args.splice(args.indexOf("--test")+1,0,"--test-concurrency=1","--test-reporter=tap");
     console.log("\n=== Isolated "+suite+" suite ===");

@@ -22,7 +22,7 @@ import {
   loadEffectiveConfigWithDiagnostics,
   validateSettingsFile,
 } from "@/lib/automode-settings/config";
-import { parseModelSpec } from "@/lib/automode-settings/model";
+import { normalizeModelSpec, parseModelSpec } from "@/lib/automode-settings/model";
 import type {
   EffectiveConfig,
   SettingsFile,
@@ -114,8 +114,8 @@ function sourceOf(
 function effectiveSummary(config: EffectiveConfig) {
   return {
     enabled: config.enabled,
-    classifierModel: config.classifierModel ?? null,
-    classifierFallbackModels: config.classifierFallbackModels,
+    classifierModel: config.classifierModel == null ? null : normalizeModelSpec(config.classifierModel),
+    classifierFallbackModels: config.classifierFallbackModels.map(normalizeModelSpec),
     classifierReasoningLevel: config.classifierReasoningLevel ?? null,
     classifierTimeoutMs: config.classifierTimeoutMs,
     fastClassifierMaxTokens: config.fastClassifierMaxTokens,
@@ -194,7 +194,7 @@ function validateSpecList(value: unknown, label: string, errors: string[]): stri
       errors.push(`${label}: "${String(item)}" is not a provider/model value`);
       continue;
     }
-    specs.push(item.trim());
+    specs.push(normalizeModelSpec(item));
   }
   return specs;
 }
@@ -240,7 +240,7 @@ function validatePatch(value: unknown): { patch: Record<string, unknown>; errors
   if ("classifierModel" in value) {
     const raw = value.classifierModel;
     if (raw === null || raw === "") patch.classifierModel = null;
-    else if (typeof raw === "string" && parseModelSpec(raw.trim())) patch.classifierModel = raw.trim();
+    else if (typeof raw === "string" && parseModelSpec(raw.trim())) patch.classifierModel = normalizeModelSpec(raw);
     else errors.push("classifierModel must be a provider/model value");
   }
 

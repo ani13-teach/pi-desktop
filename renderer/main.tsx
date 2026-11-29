@@ -63,8 +63,6 @@ function reportFatal(error: unknown): void {
 }
 
 async function startRenderer(): Promise<void> {
-  // Startup transaction recovery precedes all preference reads and UI effects.
-  await window.piDesktop?.backupBoot?.();
   const resume = await window.piDesktop?.resumeTray?.();
   if (resume) {
     const { restoreDrafts } = await import("../lib/draft-store");
@@ -72,8 +70,6 @@ async function startRenderer(): Promise<void> {
   }
   installShims();
   applyInitialTheme();
-  // Keep preference-owning module initialization behind recovery too, not just
-  // React effects. Future module-level preference caches cannot observe old UI.
   const [{AppShell},{I18nProvider},{BackendRecoveryBar}] = await Promise.all([
     import("../components/AppShell"), import("../hooks/useI18n"), import("./backend-recovery"),
   ]);

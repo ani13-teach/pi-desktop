@@ -35,14 +35,14 @@ test('unresponsive backend is still terminated as a tree',async()=>{
   const f=fixture({respond:false});await f.host.shutdown(100);
   assert.ok(f.calls.includes('tree-kill'));assert.equal(f.host.running,false);
 });
-test('backup rejects a forced stop instead of calling it graceful',async()=>{
+test('graceful stop rejects a forced stop instead of calling it graceful',async()=>{
   const f=fixture({respond:false});await assert.rejects(f.host.shutdown(100,true),/safely stop/);
   assert.equal(f.host.running,false);
 });
-test('backup rejects a cleanup acknowledgement with closed false',async()=>{
+test('graceful stop rejects a cleanup acknowledgement with closed false',async()=>{
   const f=fixture({closed:false});await assert.rejects(f.host.shutdown(200,true),/safely stop/);
 });
-test('backup succeeds only after clean acknowledgement and actual exit',async()=>{
+test('graceful stop succeeds only after clean acknowledgement and actual exit',async()=>{
   const f=fixture();await f.host.shutdown(10_000,true);assert.equal(f.host.running,false);
 });
 test('tree cleanup failure has a handle-based root fallback but remains an error',async()=>{
@@ -55,15 +55,15 @@ test('quit during restart permanently prevents a second backend',async()=>{
   assert.equal(f.calls.filter(x=>x==='start').length,1);assert.equal(f.host.running,false);
   assert.throws(()=>f.host.start(),/quitting/);
 });
-test('quit interrupts an existing 30-second backup grace before its exit deadline',async()=>{
-  const f=fixture({respond:false});const backup=f.host.shutdown(30_000,true);
-  const rejected=assert.rejects(backup,/safely stop/);
+test('quit interrupts an existing 30-second shutdown grace before its exit deadline',async()=>{
+  const f=fixture({respond:false});const stopping=f.host.shutdown(30_000,true);
+  const rejected=assert.rejects(stopping,/safely stop/);
   await new Promise(r=>setImmediate(r));assert.equal(f.messages.length,1);
   const started=Date.now();f.host.beginQuit();await rejected;
-  assert.ok(Date.now()-started<500,'must not wait out the backup request timeout');
+  assert.ok(Date.now()-started<500,'must not wait out the shutdown request timeout');
   assert.ok(f.calls.includes('tree-kill'));assert.equal(f.host.running,false);
 });
-test('a backup cannot inherit success from an already non-graceful stop',async()=>{
+test('a graceful stop cannot inherit success from an already non-graceful stop',async()=>{
   const f=fixture();const stop=f.host.shutdown(200);
   const rejected=assert.rejects(f.host.shutdown(10_000,true),/non-graceful stop/);
   await stop;await rejected;

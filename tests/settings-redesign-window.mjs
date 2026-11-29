@@ -17,7 +17,7 @@ await mkdir(output, { recursive: true });
 await rm(join(output, 'failure.png'), { force: true });
 await writeFile(join(temporary, 'provider-icons.svg'), await readFile(join(root, 'public/provider-icons.svg')));
 const inputs = {};
-for (const file of ["tests/settings-redesign-window.mjs", "tests/fixtures/settings-redesign.tsx", "renderer/main.tsx", "components/SettingsPanel.tsx", "components/GeneralSettings.tsx", "components/ModelsConfig.tsx", "components/SkillsConfig.tsx", "components/AgentsConfig.tsx", "components/PluginsConfig.tsx", "components/McpConfig.tsx", "components/AutomodeConfig.tsx", "components/BackupSettings.tsx", "renderer/desktop.css", ...["settings-refresh", "automode-settings", "models-settings", "catalog-settings", "agents-settings", "backup-settings", "mcp-settings"].map(name => `renderer/${name}.css`)]) inputs[file] = createHash("sha256").update(await readFile(join(root, file))).digest("hex");
+for (const file of ["tests/settings-redesign-window.mjs", "tests/fixtures/settings-redesign.tsx", "renderer/main.tsx", "components/SettingsPanel.tsx", "components/GeneralSettings.tsx", "components/ModelsConfig.tsx", "components/SkillsConfig.tsx", "components/AgentsConfig.tsx", "components/PluginsConfig.tsx", "components/McpConfig.tsx", "components/AutomodeConfig.tsx", "renderer/desktop.css", ...["settings-refresh", "automode-settings", "models-settings", "catalog-settings", "agents-settings", "mcp-settings"].map(name => `renderer/${name}.css`)]) inputs[file] = createHash("sha256").update(await readFile(join(root, file))).digest("hex");
 // Build current styles into the temporary directory; do not rely on stale dist assets.
 await viteBuild({ configFile: false, root: join(root, "renderer"), base: "./", plugins: [tailwindcss()], logLevel: "warn", build: { outDir: join(temporary, "css"), emptyOutDir: true, rollupOptions: { input: { desktop: join(root, "renderer/desktop.css"), mcp: join(root, "renderer/mcp-settings.css") } } } });
 const css = (await readdir(join(temporary, "css/assets"))).filter(name => name.endsWith(".css")).sort();
@@ -51,7 +51,7 @@ async function runElectron(config) {
   const resize = async (w,h) => { win.setContentSize(w,h); await wait(`innerWidth===${w}&&innerHeight===${h}`); await pause(); };
   const geometry = async name => {
     await check(`${name}: 主弹窗在视口内`, `(()=>{const r=document.querySelector('.settings-dialog-surface').getBoundingClientRect();return r.width>300&&r.height>300&&r.left>=-1&&r.top>=-1&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1;})()`);
-    await check(`${name}: 文档和当前页面无水平溢出`, `(()=>{const nodes=[document.documentElement,document.body,document.querySelector('.settings-dialog-surface'),document.querySelector('.settings-dialog-main'),document.querySelector('.settings-section-host:not([hidden])'),...document.querySelectorAll('.settings-section-host:not([hidden]) .general-settings-scroll,.settings-section-host:not([hidden]) .config-detail,.settings-section-host:not([hidden]) .automode-content,.settings-section-host:not([hidden]) .backup-content')];const failures=nodes.filter(n=>n&&n.getClientRects().length&&n.scrollWidth>n.clientWidth+2);return failures.length===0||failures.map(n=>({class:n.className,width:n.clientWidth,scroll:n.scrollWidth}));})()`);
+    await check(`${name}: 文档和当前页面无水平溢出`, `(()=>{const nodes=[document.documentElement,document.body,document.querySelector('.settings-dialog-surface'),document.querySelector('.settings-dialog-main'),document.querySelector('.settings-section-host:not([hidden])'),...document.querySelectorAll('.settings-section-host:not([hidden]) .general-settings-scroll,.settings-section-host:not([hidden]) .config-detail,.settings-section-host:not([hidden]) .automode-content')];const failures=nodes.filter(n=>n&&n.getClientRects().length&&n.scrollWidth>n.clientWidth+2);return failures.length===0||failures.map(n=>({class:n.className,width:n.clientWidth,scroll:n.scrollWidth}));})()`);
     await check(`${name}: 隐藏页不占位置`, `[...document.querySelectorAll('.settings-section-host[hidden]')].every(n=>n.getClientRects().length===0)&&document.querySelectorAll('.settings-section-host:not([hidden])').length===1`);
     await check(`${name}: 底栏不超出弹窗`, `(()=>{const panel=document.querySelector('.settings-section-host:not([hidden])');const footer=panel.querySelector('.config-footer,.automode-footer');if(!footer)return true;const f=footer.getBoundingClientRect(),p=document.querySelector('.settings-dialog-surface').getBoundingClientRect();return f.height>0&&f.bottom<=p.bottom+1&&f.top>=p.top&&f.left>=p.left-1&&f.right<=p.right+1||{footer:{top:f.top,bottom:f.bottom,left:f.left,right:f.right},surface:{top:p.top,bottom:p.bottom,left:p.left,right:p.right}};})()`);
   };
@@ -69,7 +69,7 @@ async function runElectron(config) {
     await win.loadFile(config.html);
     await wait("document.querySelectorAll('.general-settings-fields [role=switch]:not(:disabled)').length===4 && document.documentElement.lang==='zh-CN'");
     await evaluate(`window.initialStorage=${storage}`);
-    await check("八个设置标签", "document.querySelectorAll('.settings-section-tabs [role=tab]').length===8");
+    await check("七个设置标签", "document.querySelectorAll('.settings-section-tabs [role=tab]').length===7");
     await check("常规初始草稿干净", `document.querySelector('${save}').disabled`);
     await act("document.querySelector('[data-cache-log-export]').scrollIntoView({block:'center'});fixture.cacheExportMode='defer'");
     await click("[data-cache-log-export]"); await wait("typeof fixture.finishLogExport==='function'");
@@ -82,7 +82,7 @@ async function runElectron(config) {
     await act("fixture.cacheExportMode='cancel'"); await click("[data-cache-log-export]"); await wait("!document.querySelector('[data-cache-log-export]').disabled");
     await check("取消保存不显示成功或错误", "!document.querySelector('.cache-log-feedback')");
     await act("fixture.cacheExportMode='error'"); await click("[data-cache-log-export]"); await wait("document.querySelector('.cache-log-feedback[role=alert]')");
-    await check("日志导出失败有错误并可重试", "document.querySelector('.cache-log-feedback').textContent.includes('模拟导出失败')&&!document.querySelector('[data-cache-log-export]').disabled");
+    await check("日志导出失败有错误并可重试", "document.querySelector('.cache-log-feedback').textContent.includes('磁盘空间不足')&&!document.querySelector('[data-cache-log-export]').disabled");
     await act("fixture.cacheExportMode='cancel'"); await click("[data-cache-log-export]");
     await click(".local-cleanup-settings [role=switch]");
     await check("清理开关先保留为草稿", `!fixture.cleanupEnabled&&!document.querySelector('${save}').disabled`);
@@ -97,7 +97,7 @@ async function runElectron(config) {
     await resize(720,600); await geometry("清理最窄桌面"); await shot("720x600-local-cleanup-light"); await resize(1440,1000);
     await act("fixture.cleanupMode='error'"); await click("[data-local-cleanup]");
     await wait("document.querySelector('.local-cleanup-settings [role=alert]')");
-    await check("清理失败显示原因可重试", "document.querySelector('.local-cleanup-settings [role=alert]').textContent.includes('Project is busy')&&!document.querySelector('[data-local-cleanup]').disabled");
+    await check("清理失败显示原因可重试", "document.querySelector('.local-cleanup-settings [role=alert]').textContent.includes('任务正在运行')&&!document.querySelector('[data-local-cleanup]').disabled");
     await click(".local-cleanup-settings [role=switch]"); await click(save); await wait("!fixture.cleanupEnabled");
     await act("document.querySelector('.general-settings-scroll').scrollTop=0");
     await click('.settings-theme-option input[value=dark]');
@@ -138,7 +138,7 @@ async function runElectron(config) {
     await click('.general-settings-page .general-settings-fields > section:nth-child(5) [role=switch]');
     await input('#settings-chat-content-font-size','20');
     await act("fixture.failNext='/api/tools/settings'"); await click(save);
-    await wait("document.querySelector('.general-settings-page [role=alert]')?.textContent.includes('模拟保存失败') && !document.querySelector('.general-settings-page fieldset').disabled");
+    await wait("document.querySelector('.general-settings-page [role=alert]')?.textContent.includes('磁盘空间不足') && !document.querySelector('.general-settings-page fieldset').disabled");
     await check("保存失败保留草稿且不提交本地值", `!document.querySelector('${save}').disabled&&document.querySelector('#settings-chat-content-font-size').value==='20'&&localStorage.getItem('pi-chat-content-font-size')==='19'&&fixture.code===true&&fixture.shell===true`);
     await click(save); await wait(`document.querySelector('${save}').disabled&&!document.querySelector('.general-settings-page fieldset').disabled`);
     await check("重试仅写失败字段并同步本地", `${writes}.filter(r=>r.url==='/api/tools/codemode').length===2&&${writes}.filter(r=>r.url==='/api/tools/settings').length===2&&fixture.shell===false&&localStorage.getItem('pi-chat-content-font-size')==='20'`);
@@ -162,11 +162,8 @@ async function runElectron(config) {
     await clickText('.automode-footer','保存'); await wait("[...document.querySelectorAll('.automode-footer button')].some(b=>b.textContent.trim()==='保存'&&b.disabled)");
     await check("自动模式真实保存成功反馈", "!document.querySelector('.automode-footer [role=alert]')&&fixture.current.classifierModel==='Synthetic/beta'");
     await check("集成自动模式第一项保存映射正确", "(()=>{const p=fixture.requests.filter(r=>r.method==='PUT'&&r.url.startsWith('/api/automode')).at(-1).body.patch;return p.classifierModel==='Synthetic/beta'&&JSON.stringify(p.classifierFallbackModels)==='[\"Synthetic/alpha\"]';})()");
-    await section('backup'); await wait("document.querySelector('.backup-section')");
-    await check("备份保留设置弹窗且只有一键创建与文件恢复入口", "document.querySelector('.backup-settings').textContent.includes('创建备份')&&document.querySelector('.backup-settings').textContent.includes('从文件恢复')&&!document.querySelector('.backup-scan')&&!document.querySelector('.backup-settings input[type=checkbox]')");
-    await check("创建备份无需手动扫描或选择资源", "!document.querySelector('.backup-settings').textContent.includes('扫描内容')&&fixture.bridgeCalls.every(call=>call!=='scan'&&call!=='select-projects')");
-    const pages={general:'.general-settings-page',models:'.config-sidebar',skills:'.config-sidebar',agents:'.config-sidebar',plugins:'.config-sidebar',mcp:'.mcp-settings',automode:'.automode-header',backup:'.backup-settings'};
-    const content={general:'Code Mode',models:'Synthetic',skills:'工程验收',agents:'项目巡检员',plugins:'synthetic-tools',mcp:'工程目录',automode:'工程 Beta',backup:'创建备份'};
+    const pages={general:'.general-settings-page',models:'.config-sidebar',skills:'.config-sidebar',agents:'.config-sidebar',plugins:'.config-sidebar',mcp:'.mcp-settings',automode:'.automode-header'};
+    const content={general:'Code Mode',models:'Synthetic',skills:'工程验收',agents:'项目巡检员',plugins:'synthetic-tools',mcp:'工程目录',automode:'工程 Beta'};
     for(const [w,h] of [[1440,1000],[1024,768],[420,860]]) {
       await resize(w,h);
       await act("document.documentElement.dataset.theme='light';document.documentElement.classList.remove('dark')");
@@ -174,11 +171,6 @@ async function runElectron(config) {
         await section(id); await wait(`document.querySelector('.settings-section-host:not([hidden])').textContent.includes(${JSON.stringify(content[id])})`);
         await check(`${w}x${h} ${id}: 非空真实组件内容`, `document.querySelector('.settings-section-host:not([hidden])').innerText.includes(${JSON.stringify(content[id])})`);
         await geometry(`${w}x${h} ${id}`); await shot(`${w}x${h}-${id}-light`);
-        if(id==='backup') {
-          await check(`${w}x${h}: 备份无需资源明细与风险勾选`, "!document.querySelector('.backup-scan,.backup-settings input[type=checkbox]')");
-          await act("document.querySelector('.backup-section:last-of-type').scrollIntoView({block:'nearest'})");
-          await geometry(`${w}x${h} backup restore`); await shot(`${w}x${h}-backup-restore-light`);
-        }
         if(id==='general') {
           const before=await evaluate("document.querySelector('.general-settings-page .config-footer').getBoundingClientRect().top");
           await act("document.querySelector('.general-settings-scroll').scrollTop=100000");
@@ -233,34 +225,7 @@ async function runElectron(config) {
     await wait("document.querySelector('.automode-model-row')?.innerText.includes('工程 Beta')");
     await act("fixture.finishGet()");
     await check("旧项目逆序响应不会覆盖当前项目编辑器", "document.querySelector('.automode-model-row').innerText.includes('工程 Beta')&&!document.querySelector('.automode-footer [role=alert]')");
-    // Restore through the actual BackupSettings handlers and shared event while old drafts are mounted.
-    await act("fixture.mount();fixture.exerciseBackup=true;fixture.restoredPreferences={'pi-theme':'light','pi-locale':'en','pi-chat-content-width':'1380','pi-chat-content-font-size':'18','pi-thinking-expanded':'false'};fixture.rollbackPreferences={'pi-theme':'dark','pi-locale':'zh-CN','pi-chat-content-width':'1260','pi-chat-content-font-size':'20','pi-thinking-expanded':'true'}");
-    await wait("document.querySelectorAll('.general-settings-fields [role=switch]:not(:disabled)').length===4");
-    await input('#settings-chat-content-width','1800');
-    await section('automode'); await wait("document.querySelectorAll('.automode-model-row').length===2");
-    await click('.automode-model-row [aria-label="下移"]');
-    await section('backup');
-    await act("window.backupHost=document.querySelector('.backup-settings');window.settingsRect=document.querySelector('.settings-dialog-surface').getBoundingClientRect().toJSON()");
-    await click('.backup-file-picker button');
-    await input('.backup-unlock input','synthetic-password'); await click('.backup-unlock button');
-    await click('.backup-restore-actions button:first-child');
-    await wait("document.documentElement.lang==='en'&&document.querySelector('.backup-result button')&&!document.querySelector('.backup-action-bar')");
-    await check("真实恢复处理器立即重读主题语言与聊天字号宽度", "fixture.observed.theme==='light'&&fixture.observed.locale==='en'&&fixture.observed.width===1380&&fixture.observed.fontSize===18&&document.documentElement.dataset.theme==='light'&&document.documentElement.style.getPropertyValue('--chat-content-max-width')==='1380px'");
-    await check("恢复后保留备份组件和结果回退按钮", "document.querySelector('.backup-settings')===backupHost&&document.querySelector('.backup-result').textContent.includes('Restored 5 items')&&document.querySelector('.backup-result button')!==null");
-    await check("恢复不改变设置弹窗尺寸", "(()=>{const r=document.querySelector('.settings-dialog-surface').getBoundingClientRect();return r.width===settingsRect.width&&r.height===settingsRect.height})()");
-    await check("恢复清除隐藏的旧常规与自动模式草稿", "!document.querySelector('.general-settings-page')&&!document.querySelector('.automode-header')");
-    await section('general'); await wait("document.querySelector('#settings-chat-content-width')?.value==='1380'&&document.querySelectorAll('.general-settings-fields [role=switch]:not(:disabled)').length===4");
-    await check("恢复后的常规页从新配置加载且草稿干净", "document.querySelector('input[value=light]').checked&&document.querySelector('#settings-chat-content-font-size').value==='18'&&document.querySelector('.general-settings-page .config-footer-actions button:last-child').disabled&&document.querySelector('.general-settings-fields > section:nth-child(4) [role=switch]').getAttribute('aria-checked')==='false'&&document.querySelector('.general-settings-fields > section:nth-child(5) [role=switch]').getAttribute('aria-checked')==='false'");
-    await section('automode'); await wait("document.querySelector('.automode-model-row')?.innerText.includes('工程 Alpha')");
-    await check("自动模式旧草稿不覆盖恢复的模型顺序", "document.querySelector('.automode-model-row').innerText.includes('工程 Alpha')&&document.querySelector('.automode-footer-actions button:first-child').disabled");
-    await section('backup');
-    await check("查看其他设置再返回仍保留恢复结果", "document.querySelector('.backup-settings')===backupHost&&!!document.querySelector('.backup-result button')");
-    await shot('1440x1000-backup-restored-en');
-    await click('.backup-result button');
-    await wait("document.documentElement.lang==='zh-CN'&&fixture.observed.width===1260&&!document.querySelector('.backup-action-bar')");
-    await check("回退再次刷新所有已挂载偏好且保留结果", "fixture.observed.theme==='dark'&&fixture.observed.locale==='zh-CN'&&fixture.observed.fontSize===20&&document.querySelector('.backup-result').textContent.includes('已回退 5 项')&&document.querySelector('.backup-settings')===backupHost&&!!document.querySelector('.backup-result button')&&!document.querySelector('.general-settings-page')");
-    await shot('1440x1000-backup-rollback-zh');
-    await check("无真实外部动作或意外请求", "fixture.forbidden.length===0&&fixture.bridgeCalls.every(c=>['scan','cancel','select','unlock','restore','rollback'].includes(c))");
+    await check("无真实外部动作或意外请求", "fixture.forbidden.length===0");
     await check("没有运行时错误", `${JSON.stringify(report.runtimeErrors)}.length===0`);
     await check("没有被拦截的网络或越界文件请求", `${JSON.stringify(report.blockedRequests)}.length===0`);
     report.fixture=await evaluate("({requests:fixture.requests,bridgeCalls:fixture.bridgeCalls,forbidden:fixture.forbidden})");

@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
-import { BACKUP_RESTORED_EVENT } from "@/shared/backup-preferences";
 import { isDarkTheme, isThemePreference, type ThemePreference, type ResolvedTheme } from "@/lib/theme";
 
 export type { ThemePreference, ResolvedTheme } from "@/lib/theme";
@@ -101,7 +100,7 @@ function syncStoredTheme(): void {
 
 function subscribe(cb: () => void): () => void {
   if (listeners.size === 0) {
-    window.addEventListener(BACKUP_RESTORED_EVENT, syncStoredTheme);
+    window.addEventListener("storage", syncStoredTheme);
     syncStoredTheme();
   }
   listeners.add(cb);
@@ -110,7 +109,7 @@ function subscribe(cb: () => void): () => void {
   syncAutoThemeFromSystem();
   return () => {
     listeners.delete(cb);
-    if (listeners.size === 0) window.removeEventListener(BACKUP_RESTORED_EVENT, syncStoredTheme);
+    if (listeners.size === 0) window.removeEventListener("storage", syncStoredTheme);
   };
 }
 

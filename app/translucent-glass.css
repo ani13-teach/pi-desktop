@@ -139,7 +139,7 @@
   box-shadow: 0 2px 5px rgb(37 99 235 / 16%);
 }
 
-:root:is(:not([data-theme]), [data-theme="light"]) :is(.config-footer, .automode-footer, .backup-action-bar) {
+:root:is(:not([data-theme]), [data-theme="light"]) :is(.config-footer, .automode-footer) {
   box-shadow: 0 -4px 16px rgb(34 67 119 / 3%);
 }
 

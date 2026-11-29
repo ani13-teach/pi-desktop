@@ -6,7 +6,6 @@ export const SETTINGS_SECTION_VALUES = [
   "plugins",
   "mcp",
   "automode",
-  "backup",
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTION_VALUES)[number];

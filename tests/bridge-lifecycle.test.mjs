@@ -126,12 +126,12 @@ test("XHR property and listener receive only actual body start/completion", asyn
 
 async function backend(route, overrides = {}) {
   const source = await readFile("desktop/backend.ts", "utf8");
-  const maintenanceSource = await readFile("desktop/backup-runtime.ts", "utf8");
+  const maintenanceSource = await readFile("desktop/backend-lifecycle.ts", "utf8");
   const result = await build({ stdin: { contents: source + "\nglobalThis.fixture = { handlers, requests };", loader: "ts", resolveDir: process.cwd() },
     bundle: true, write: false, platform: "node", format: "esm", plugins: [{ name: "fixtures", setup(builder) {
       builder.onResolve({ filter: /.*/ }, args => ({ path: args.path, namespace: "fixtures" }));
       builder.onLoad({ filter: /.*/, namespace: "fixtures" }, args => {
-        if (args.path.includes("backup-runtime")) return { contents: maintenanceSource.slice(maintenanceSource.indexOf("export class BackupMaintenanceBarrier")) + "\nexport const activateBackupRuntime = async () => { throw Error('Runtime activation is outside this lifecycle fixture'); };", loader: "ts" };
+        if (args.path.includes("backend-lifecycle")) return { contents: maintenanceSource, loader: "ts" };
         if (args.path.includes("http-router")) return { contents: "export const handleRequest = globalThis.route;" };
         if (args.path.includes("http-dispatcher")) return { contents: "export const configureHttpDispatcher = () => {};" };
         // Networking is out of scope here; the stub keeps the request lifecycle

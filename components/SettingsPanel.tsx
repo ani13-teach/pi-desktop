@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { BACKUP_RESTORED_EVENT } from "@/shared/backup-preferences";
 import { setLastSettingsSection, type SettingsSection } from "@/lib/settings-navigation";
 import { ModelsConfig } from "./ModelsConfig";
 import { SkillsConfig } from "./SkillsConfig";
@@ -10,7 +9,6 @@ import { AgentsConfig } from "./AgentsConfig";
 import { PluginsConfig } from "./PluginsConfig";
 import { AutomodeConfig } from "./AutomodeConfig";
 import { GeneralSettings } from "./GeneralSettings";
-import { BackupSettings } from "./BackupSettings";
 import { McpConfig } from "./McpConfig";
 
 interface Props {
@@ -42,7 +40,6 @@ export function SettingsSectionIcon({ section, size = 16, strokeWidth = 1.8 }: {
   if (section === "skills") return <svg {...common}><path d="m12 2-10 5 10 5 10-5-10-5Z" /><path d="m2 12 10 5 10-5M2 17l10 5 10-5" /></svg>;
   if (section === "agents") return <svg {...common} className="settings-section-icon is-agent"><rect x="5" y="7" width="14" height="11" rx="2" /><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" /></svg>;
   if (section === "automode") return <svg {...common}><path d="M12 3l8 4v5c0 4.4-3.1 7.8-8 9-4.9-1.2-8-4.6-8-9V7l8-4Z" /><path d="m9 12 2 2 4-4" /></svg>;
-  if (section === "backup") return <svg {...common}><path d="M4 8V4h16v4M4 8h16v12H4V8Z" /><path d="M10 12h4M12 12v5" /></svg>;
   return <svg {...common}><path d="M9 7V2M15 7V2M6 13V8a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v5a6 6 0 0 1-12 0ZM12 19v3" /></svg>;
 }
 
@@ -71,24 +68,9 @@ export function SettingsPanel({ cwd, sessionId, initialSection, onClose, onSessi
     { id: "plugins", label: t("common.plugins"), requiresProject: true },
     { id: "mcp", label: t("mcp.title"), requiresProject: false },
     { id: "automode", label: t("common.autoMode"), requiresProject: false },
-    { id: "backup", label: t("backup.title"), requiresProject: false },
   ];
 
   useEffect(() => setLastSettingsSection(initialSection), [initialSection]);
-
-  useEffect(() => {
-    const invalidateDrafts = () => {
-      // Keep the backup host key stable so results and rollback remain available.
-      setMountedSections(new Set(["backup"]));
-      setSection("backup");
-      setGeneralDirty(false);
-      setGeneralSaving(false);
-      setAutomodeDirty(false);
-      setAutomodeSaving(false);
-    };
-    window.addEventListener(BACKUP_RESTORED_EVENT, invalidateDrafts);
-    return () => window.removeEventListener(BACKUP_RESTORED_EVENT, invalidateDrafts);
-  }, []);
 
   useEffect(() => {
     const previousFocus = document.activeElement;
@@ -223,7 +205,6 @@ export function SettingsPanel({ cwd, sessionId, initialSection, onClose, onSessi
           }} />)}
           {sectionHost("mcp", <McpConfig cwd={cwd} sessionId={sessionId} onReloaded={onSessionReloaded} active={section === "mcp"} />)}
           {sectionHost("automode", <AutomodeConfig cwd={cwd} sessionId={sessionId} onReloaded={onSessionReloaded} onDirtyChange={setAutomodeDirty} onSavingChange={setAutomodeSaving} active={section === "automode"} />)}
-          {sectionHost("backup", <BackupSettings />)}
         </main>
       </div>
     </div>

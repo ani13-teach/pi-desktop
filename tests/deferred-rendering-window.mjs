@@ -141,7 +141,7 @@ try {
       report.retryRecovered = await evaluate("Boolean(document.querySelector('.file-source-view'))");
       check('File viewer retry recovers after transient failure',report.retryRecovered);
       await wait("Boolean(document.querySelector('.file-source-view .token'))");
-      await evaluate("localStorage.setItem('pi-theme','dark'); window.dispatchEvent(new Event('pi-backup-restored')); fixture.code()");
+      await evaluate("localStorage.setItem('pi-theme','dark'); window.dispatchEvent(new Event('storage')); fixture.code()");
       await wait("document.documentElement.dataset.theme === 'dark'");
       await shot('code-dark');
       check('Dark theme remains readable after deferred load',await evaluate("getComputedStyle(document.querySelector('pre')).backgroundColor !== 'rgb(255, 255, 255)'"));

@@ -6,7 +6,7 @@
 
 | 执行位置 | 持有的职责 | 代表性代码 |
 | --- | --- | --- |
-| 窗口 | 展示界面、保存草稿、接收事件；启动前等待备份恢复准备 | [界面入口](../../renderer/main.tsx)、[会话状态](../../hooks/useAgentSession.ts) |
+| 窗口 | 展示界面、保存草稿、接收事件；加载时读取托盘草稿 | [界面入口](../../renderer/main.tsx)、[会话状态](../../hooks/useAgentSession.ts) |
 | 白名单桥 | 把明确允许的功能暴露为 `window.piDesktop` | [桥实现](../../desktop/preload.ts)、[契约](../../shared/contract.ts) |
 | 主进程 | 管窗口、托盘、应用资源协议、后台进程与原生操作 | [桌面主进程](../../desktop/main.ts) |
 | 后台 | 调用业务路由、持有活动会话与终端、处理请求取消和流读取 | [后台宿主](../../desktop/backend.ts)、[会话宿主](../../lib/rpc-manager.ts) |
@@ -37,11 +37,11 @@
 
 代码位置：[响应分类与缓冲](../../services/http-router.ts)、[请求登记、续期与取消](../../desktop/backend.ts)。完整退出的资源收尾另见[退出协调](../../desktop/quit-lifecycle.ts)和[进程树清理](../../desktop/process-tree.ts)。
 
-## 新备份请求如何替换旧请求
+## 启动、运行状态与退出等待
 
-用户连续发起上传 A、B、C 时，备份控制器取消 A 和仍在等待的 B；C 等前序请求清理结束后才开始。上传与文件导出允许互相替换，恢复、回退和设置更新继续保持互斥。
+主进程在应用就绪时启动后台，再创建窗口。窗口恢复托盘草稿后安装兼容接口并挂载界面。`runtime.status` 汇总请求、启动中的会话、前后台任务、MCP 和终端状态，供托盘休眠与本地清理判断是否空闲。
 
-Git 命令取消会先停止所属进程树，再等待进程关闭。清理失败会要求恢复并阻止等待中的请求继续执行。旧任务的取消状态不覆盖新任务进度，也不写入失败记录。入口见[备份控制器](../../desktop/backup-controller.ts)的 `run`，以及[Git 执行器](../../lib/backup/git-command.ts)的 `createGitCommandRunner`；检查见[请求优先测试](../../desktop/backup-request-priority.test.mjs)和[进程清理测试](../../lib/backup/git-command.test.mjs)。
+[后台任务追踪](../../desktop/backend-lifecycle.ts)的 `BackendTaskBarrier` 记录实际尚未结束的任务。退出时先关闭新请求入口，再取消传输、等待完整任务、清理会话和终端；不会把“传输已取消”当成“业务处理已结束”。检查见 `desktop/backend-lifecycle.test.mjs`、`tests/bridge-lifecycle.test.mjs` 和 `tests/backend-host-shutdown.test.mjs`。
 
 ## 应用提示如何跟随语言
 
@@ -49,6 +49,6 @@ Git 命令取消会先停止所属进程树，再等待进程关闭。清理失�
 
 窗口把语言变更发送给主进程，主进程保存到用户数据目录的 `locale.json`。托盘、原生文件筛选名称和启动错误使用该语言；设置缺失时读取系统语言。后台停止提示与主界面共用语言状态，原始后台输出保留在复制的诊断内容中。入口见[语言状态](../../hooks/useI18n.tsx)、[消息转换](../../lib/i18n/user-message.ts)、[桌面语言保存](../../desktop/locale.ts)及[后台恢复提示](../../renderer/backend-recovery.tsx)。
 
-回到[一次消息的完整顺序](../walkthroughs/one-real-run.md)，或按[功能与测试索引](../code-map/features.md)查模型、终端、备份等具体实现。
+回到[一次消息的完整顺序](../walkthroughs/one-real-run.md)，或按[功能与测试索引](../code-map/features.md)查模型、终端等具体实现。
 
 证据状态：除特别标注外，本页基于当前源码已确认。

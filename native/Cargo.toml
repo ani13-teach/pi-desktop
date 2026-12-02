@@ -1,0 +1,37 @@
+[package]
+name = "rust-pi"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+rune = { path = "vendor/rune/crates/rune", default-features = false, features = ["embedded-fonts", "accessibility", "native-file-dialog", "tooling"] }
+rune-kit = { path = "vendor/rune/crates/rune-kit", default-features = false, features = ["markdown", "mermaid", "math"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+base64 = "0.22"
+url = "2"
+alacritty_terminal = "=0.26.0"
+getrandom = "0.3"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+
+[target.'cfg(windows)'.dependencies]
+wry = { version = "=0.55.0", default-features = false, features = ["protocol"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_Media_Audio", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_System_LibraryLoader"] }
+
+[patch.crates-io]
+wgpu-hal = { path = "vendor/rune/vendor/wgpu-hal" }
+naga = { path = "vendor/rune/vendor/naga" }
+winit = { path = "vendor/rune/vendor/winit" }
+sctk-adwaita = { path = "vendor/rune/vendor/sctk-adwaita" }
+parley_engine = { path = "vendor/rune/vendor/parley_engine" }
+accesskit_windows = { path = "vendor/rune/vendor/accesskit_windows" }
+accesskit_atspi_common = { path = "vendor/rune/vendor/accesskit_atspi_common" }
+accesskit_macos = { path = "vendor/rune/vendor/accesskit_macos" }
+
+[profile.release]
+opt-level = 3
+debug = false
+strip = true
+lto = "thin"
+codegen-units = 1

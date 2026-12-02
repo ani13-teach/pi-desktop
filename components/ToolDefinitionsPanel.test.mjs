@@ -10,6 +10,7 @@ const { ToolDescription } = await jiti.import("./ToolDefinitionsPanel.tsx");
 const { SystemPromptPanel } = await jiti.import("./SystemPromptPanel.tsx");
 
 const panelSource = await readFile(new URL("./ToolDefinitionsPanel.tsx", import.meta.url), "utf8");
+const definitionSource = await readFile(new URL("../lib/tool-definition-display.ts", import.meta.url), "utf8");
 const systemSource = await readFile(new URL("./SystemPromptPanel.tsx", import.meta.url), "utf8");
 const appShellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 
@@ -32,8 +33,9 @@ test("renders active tool definitions in a selectable master-detail layout", () 
 });
 
 test("shows schema fields and metadata in the detail form", () => {
-  assert.match(panelSource, /parameters\.properties/);
-  assert.match(panelSource, /parameters\.required/);
+  assert.ok(panelSource.includes('from "@/lib/tool-definition-display"'));
+  assert.match(definitionSource, /parameters\.properties/);
+  assert.match(definitionSource, /parameters\.required/);
   assert.match(panelSource, /field\.allowedValues/);
   assert.match(panelSource, /field\.defaultValue/);
   assert.match(panelSource, /selectedTool\.promptGuidelines/);

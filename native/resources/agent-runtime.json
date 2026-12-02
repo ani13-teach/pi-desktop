@@ -1,0 +1,111 @@
+{
+  "fields": [
+    {
+      "key": "maxConcurrent",
+      "type": "number",
+      "min": 1,
+      "max": 1024
+    },
+    {
+      "key": "maxConcurrentForeground",
+      "type": "number",
+      "min": 0,
+      "max": 1024
+    },
+    {
+      "key": "defaultMaxTurns",
+      "type": "number",
+      "min": 0,
+      "max": 10000
+    },
+    {
+      "key": "graceTurns",
+      "type": "number",
+      "min": 1,
+      "max": 1000
+    },
+    {
+      "key": "defaultJoinMode",
+      "type": "select",
+      "options": [
+        "async",
+        "group",
+        "smart"
+      ]
+    },
+    {
+      "key": "backgroundByDefault",
+      "type": "boolean"
+    },
+    {
+      "key": "schedulingEnabled",
+      "type": "boolean"
+    },
+    {
+      "key": "scopeModels",
+      "type": "boolean"
+    },
+    {
+      "key": "strictAgentFiles",
+      "type": "boolean"
+    },
+    {
+      "key": "disableDefaultAgents",
+      "type": "boolean"
+    },
+    {
+      "key": "toolDescriptionMode",
+      "type": "select",
+      "options": [
+        "full",
+        "compact",
+        "custom"
+      ]
+    },
+    {
+      "key": "rememberAgents",
+      "type": "boolean"
+    },
+    {
+      "key": "outputTranscript",
+      "type": "boolean"
+    },
+    {
+      "key": "worktreeIsolation",
+      "type": "boolean"
+    },
+    {
+      "key": "maxSubagentDepth",
+      "type": "number",
+      "min": 0,
+      "max": 16
+    },
+    {
+      "key": "fallbackSubagent",
+      "type": "text"
+    },
+    {
+      "key": "reportUsage",
+      "type": "boolean"
+    }
+  ],
+  "defaults": {
+    "maxConcurrent": 10,
+    "maxConcurrentForeground": 0,
+    "defaultMaxTurns": 0,
+    "graceTurns": 5,
+    "defaultJoinMode": "smart",
+    "backgroundByDefault": true,
+    "schedulingEnabled": true,
+    "scopeModels": false,
+    "strictAgentFiles": false,
+    "disableDefaultAgents": false,
+    "toolDescriptionMode": "full",
+    "rememberAgents": true,
+    "outputTranscript": true,
+    "worktreeIsolation": true,
+    "maxSubagentDepth": 2,
+    "fallbackSubagent": "work",
+    "reportUsage": false
+  }
+}

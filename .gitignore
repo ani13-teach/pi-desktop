@@ -9,5 +9,7 @@ vendor/
 .grill-me/
 .agent/*plan.md
 output/
+native/target/
+__pycache__/
 Microsoft/
 .tmp-*

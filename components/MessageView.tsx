@@ -9,6 +9,8 @@ import { ThinkingIcon } from "./ThinkingIcon";
 import { ModelLabel } from "./ModelLabel";
 import { getModelName } from "@/lib/model-label";
 import { averageTokenRate, estimateTokens, getTokenEstimateText } from "@/lib/generation-metrics";
+import {formatUsage} from "@/lib/message-metadata-display";
+import {bashExecutionTools} from "@/lib/bash-execution-display";
 export { getTokenEstimateText } from "@/lib/generation-metrics";
 import { copyText } from "@/lib/clipboard";
 import { useI18n } from "@/hooks/useI18n";
@@ -20,7 +22,8 @@ import { isThinkingExpandedByDefault, THINKING_EXPANDED_EVENT } from "@/lib/thin
 import { TurnWrittenFiles } from "./TurnWrittenFiles";
 import type { WrittenFile } from "@/lib/turn-written-files";
 import { skillExpansionToCommand } from "@/lib/slash-display";
-import type { SubagentToolDetails } from "@/lib/subagent-extension";
+import {getToolCallInputText,getToolPreview,getResultDiff,isSubagentToolDetails,getToolCallDuration} from "@/lib/tool-call-display";
+export {getToolCallInputText} from "@/lib/tool-call-display";
 import type {
   AgentMessage,
   UserMessage,
@@ -656,10 +659,8 @@ function AssistantMessageView({
     const map = new Map<string, number>();
     if (!toolResults || !message.timestamp) return map;
     for (const [callId, result] of toolResults) {
-      if (result.timestamp && message.timestamp) {
-        const secs = Math.round((result.timestamp - message.timestamp) / 1000);
-        if (secs > 0) map.set(callId, secs);
-      }
+      const secs=getToolCallDuration(message.timestamp,result.timestamp);
+      if(secs!==undefined)map.set(callId,secs);
     }
     return map;
   }, [toolResults, message.timestamp]);
@@ -990,11 +991,6 @@ export function ThinkingBlock({ block, duration, sessionId, entryId, blockIndex 
   );
 }
 
-function isSubagentToolDetails(value: unknown): value is SubagentToolDetails {
-  if (!value || typeof value !== "object") return false;
-  const details = value as Partial<SubagentToolDetails>;
-  return (details.kind === "pi-desktop-subagent" || details.kind === "pi-subagents") && typeof details.sessionId === "string";
-}
 
 function ToolCallBlock({ block, result, duration, onOpenSession }: { block: ToolCallContent; result?: ToolResultMessage; duration?: number; onOpenSession?: (sessionId: string) => void }) {
   const { t } = useI18n();
@@ -1326,18 +1322,6 @@ function PatchTextView({ text }: { text: string }) {
   );
 }
 
-function getResultDiff(result: ToolResultMessage): ResultDiff | null {
-  const details = (result as ToolResultMessage & { details?: unknown }).details;
-  if (!isRecord(details)) return null;
-
-  const patch = typeof details.patch === "string" ? details.patch : null;
-  if (patch) return { text: patch };
-
-  const diff = typeof details.diff === "string" ? details.diff : null;
-  if (diff) return { text: diff };
-
-  return null;
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1690,9 +1674,6 @@ function safeJson(value: unknown): string {
   }
 }
 
-export function getToolCallInputText(block: ToolCallContent): string {
-  return block.rawInput ?? JSON.stringify(block.input, null, 2);
-}
 
 function formatCustomType(type: string): string {
   return type || "extension";
@@ -1705,38 +1686,7 @@ function previewText(text: string): string {
 }
 
 
-function getToolPreview(block: ToolCallContent): string {
-  const input = block.input;
-  if (!input || typeof input !== "object") return "";
-  const keys = Object.keys(input);
-  if (keys.length === 0) return "";
 
-  // Common tool input patterns
-  if ("command" in input) return String(input.command).slice(0, 120);
-  if ("path" in input) return String(input.path).slice(0, 120);
-  if ("file_path" in input) return String(input.file_path).slice(0, 120);
-  if ("pattern" in input) return String(input.pattern).slice(0, 120);
-  if ("query" in input) return String(input.query).slice(0, 120);
-
-  const first = input[keys[0]];
-  return String(first).slice(0, 120);
-}
-
-function formatUsage(usage: {
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  cost: { total: number };
-}): string {
-  const parts = [];
-  if (usage.input) parts.push(`${usage.input.toLocaleString()} in`);
-  if (usage.output) parts.push(`${usage.output.toLocaleString()} out`);
-  if (usage.cacheRead) parts.push(`${usage.cacheRead.toLocaleString()} cache R`);
-  if (usage.cacheWrite) parts.push(`${usage.cacheWrite.toLocaleString()} cache W`);
-  if (usage.cost?.total) parts.push(`$${usage.cost.total.toFixed(4)}`);
-  return parts.join(" · ");
-}
 
 function BashExecutionView({ message, sessionId }: { message: BashExecutionMessage; sessionId?: string }) {
   const { t, userMessage } = useI18n();
@@ -1744,13 +1694,11 @@ function BashExecutionView({ message, sessionId }: { message: BashExecutionMessa
   const [loadingFull, setLoadingFull] = useState(false);
   const [fullError, setFullError] = useState<string | null>(null);
 
-  const isPending = !message.output && message.exitCode === undefined && !message.cancelled;
-  const isError = message.cancelled || (message.exitCode !== undefined && message.exitCode !== 0);
+  const {block,result}=bashExecutionTools(message,fullOutput);
   const fullOutputUrl = sessionId && message.fullOutputPath
     ? `/api/agent/${encodeURIComponent(sessionId)}/bash-output?path=${encodeURIComponent(message.fullOutputPath)}`
     : null;
   const showFullButton = message.truncated && fullOutputUrl && fullOutput === null;
-  const displayOutput = fullOutput ?? message.output;
 
   async function loadFullOutput() {
     if (!fullOutputUrl) return;
@@ -1770,27 +1718,6 @@ function BashExecutionView({ message, sessionId }: { message: BashExecutionMessa
       setLoadingFull(false);
     }
   }
-
-  // Reuse the existing ToolCallBlock so user-run bash looks identical to an
-  // agent-run bash tool call: same header, collapse behavior, result pane.
-  // Synthesize an equivalent ToolCallContent + ToolResultMessage pair.
-  const toolName = message.excludeFromContext ? "bash (local)" : "bash";
-  const block: ToolCallContent = {
-    type: "toolCall",
-    toolCallId: `bash-${message.timestamp ?? ""}`,
-    toolName,
-    input: { command: message.command },
-  };
-  const result: ToolResultMessage | undefined = isPending
-    ? undefined
-    : {
-        role: "toolResult",
-        toolCallId: block.toolCallId,
-        toolName,
-        content: displayOutput ? [{ type: "text", text: displayOutput }] : [],
-        isError,
-        timestamp: message.timestamp,
-      };
 
   return (
     <div style={{ margin: "6px 0" }}>

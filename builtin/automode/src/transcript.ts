@@ -8,6 +8,7 @@ type TranscriptEntry = {
   index: number;
   order: number;
   kind: "user" | "tool";
+  clarification?: boolean;
   text: string;
 };
 
@@ -101,27 +102,20 @@ function collectClarificationEntries(ctx: ExtensionContext): TranscriptEntry[] {
     ) return [];
 
     const states = branchStates(snapshot);
-    const answers: TranscriptEntry[] = snapshot.questions
+    const answers = snapshot.questions
       .filter((question) => states[question.id] === "active" && question.answer !== undefined)
-      .map((question, order) => ({
-        index,
-        order,
-        kind: "user",
-        text: `User clarification: ${JSON.stringify({
-          answer: question.answer,
-          question: question.question,
-          task: snapshot.query,
-        })}`,
-      }));
-    for (const feedback of snapshot.feedback ?? []) {
-      answers.push({
-        index,
-        order: answers.length,
-        kind: "user",
-        text: `User clarification feedback: ${JSON.stringify({ feedback: feedback.text, task: snapshot.query })}`,
-      });
-    }
-    return answers;
+      .map((question) => ({ question: question.question, answer: question.answer }));
+    const feedback = (snapshot.feedback ?? []).map((item) => item.text);
+    if (answers.length === 0 && feedback.length === 0) return [];
+    // Keep answers and restrictions atomic so a budget cannot retain consent
+    // while silently discarding another answer that limits it.
+    return [{
+      index,
+      order: 0,
+      kind: "user",
+      clarification: true,
+      text: `User clarification: ${JSON.stringify({ task: snapshot.query, answers, feedback })}`,
+    }];
   } catch {
     // Invalid latest state must not revive an older authorization.
     return [];
@@ -171,40 +165,49 @@ function selectUserEntries(
   const users = entries.filter((entry) => entry.kind === "user");
   if (users.length === 0) return { selected: [], omitted: false };
 
-  const distinctAnchors = users.length > 1;
-  const anchorBudget = distinctAnchors
-    ? Math.max(1, Math.floor(maxTokens / 2))
-    : maxTokens;
-  const rendered = users.map((entry) => {
-    const truncated = truncateToTokenCap(`User: ${entry.text}`, anchorBudget);
-    return { ...entry, text: truncated.text, truncated: truncated.truncated };
-  });
-  const selectedIndices = new Set<number>();
+  const rendered = users.map((entry) => ({ ...entry, text: `User: ${entry.text}` }));
+  const clarificationIndex = rendered.findLastIndex((entry) => entry.clarification);
+  const latestChatIndex = rendered.findLastIndex((entry) => !entry.clarification);
+  const anchors = [...new Set([latestChatIndex, 0])]
+    .filter((index) => index >= 0 && !rendered[index].clarification);
+  const selected = new Map<number, TranscriptEntry>();
   let usedTokens = 0;
+  let truncatedAny = false;
 
-  const include = (index: number): void => {
-    if (selectedIndices.has(index)) return;
+  const include = (index: number, cap: number): void => {
+    if (selected.has(index) || cap <= 0) return;
     const entry = rendered[index];
     if (!entry) return;
-    const tokens = approximateTokenCount(entry.text);
-    if (usedTokens + tokens > maxTokens) return;
-    selectedIndices.add(index);
-    usedTokens += tokens;
+    // Partial clarification records must never become authorization evidence.
+    if (entry.clarification && approximateTokenCount(entry.text) > cap) return;
+    const truncated = truncateToTokenCap(entry.text, cap);
+    selected.set(index, { ...entry, text: truncated.text });
+    usedTokens += approximateTokenCount(truncated.text);
+    truncatedAny ||= truncated.truncated;
   };
 
-  // Prefer the latest user instruction when an extremely small configured
-  // budget cannot retain both intent anchors.
-  include(rendered.length - 1);
-  include(0);
-  for (let index = rendered.length - 2; index > 0; index -= 1) {
-    include(index);
+  // Reserve the complete current clarification first, while keeping room for
+  // newer chat restrictions. Split the remaining budget between intent anchors.
+  if (clarificationIndex >= 0) {
+    const chatReserve = latestChatIndex < 0 ? 0 : Math.min(
+      approximateTokenCount(rendered[latestChatIndex].text),
+      Math.max(1, Math.floor(maxTokens / 3)),
+    );
+    include(clarificationIndex, maxTokens - chatReserve);
+  }
+  const anchorBudget = Math.max(1, Math.floor((maxTokens - usedTokens) / Math.max(1, anchors.length)));
+  for (const [position, index] of anchors.entries()) {
+    const reserved = anchors.slice(position + 1).reduce((total, next) =>
+      total + Math.min(approximateTokenCount(rendered[next].text), anchorBudget), 0);
+    include(index, maxTokens - usedTokens - reserved);
+  }
+  for (let index = rendered.length - 1; index >= 0; index -= 1) {
+    include(index, maxTokens - usedTokens);
   }
 
   return {
-    selected: rendered.filter((_entry, index) => selectedIndices.has(index)),
-    omitted: selectedIndices.size < users.length || rendered.some((entry) =>
-      entry.truncated
-    ),
+    selected: [...selected.entries()].sort(([left], [right]) => left - right).map(([, entry]) => entry),
+    omitted: selected.size < users.length || truncatedAny,
   };
 }
 
@@ -250,6 +253,12 @@ export function buildClassifierTranscript(
   const selected = [...users.selected, ...tools.selected].sort(
     (left, right) => left.index - right.index || left.order - right.order,
   );
+  if (users.omitted) {
+    selected.push({
+      index: Number.MAX_SAFE_INTEGER, order: 0, kind: "user",
+      text: "<user_evidence_incomplete />",
+    });
+  }
   if (users.omitted || tools.omitted) {
     selected.push({
       index: Number.MAX_SAFE_INTEGER,

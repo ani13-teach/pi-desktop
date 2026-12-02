@@ -160,10 +160,77 @@ test("both review stages receive the actual answer and the exact main push actio
   }
 });
 
+test("all answers and feedback survive long surrounding chat within the budget", () => {
+  const h = harness();
+  const snapshot = structuredClone(h.snapshot);
+  for (let i = 0; i < 5; i++) snapshot.questions.push({
+    ...snapshot.questions[0], id: `limit_${i}`, question: `TARGET_QUESTION_${i}`,
+    answer: `TARGET_ANSWER_${i}`, answerKind: "custom",
+  });
+  snapshot.feedback = [{ text: "只允许普通推送，禁止删除分支", screen: "final-review", createdAt: 3 }];
+  h.manager.appendMessage({ role: "user", content: `INITIAL_SCOPE_${"x".repeat(6000)}`, timestamp: 2 });
+  h.save(snapshot);
+  h.manager.appendMessage({ role: "user", content: `LATEST_LIMIT_不要强制推送${"y".repeat(6000)}`, timestamp: 4 });
+  const text = buildClassifierTranscript(h.ctx, { maxUserTokens: 1000, maxToolTokens: 1 });
+  assert.ok(text.includes(yes));
+  for (let i = 0; i < 5; i++) {
+    assert.ok(text.includes(`TARGET_QUESTION_${i}`));
+    assert.ok(text.includes(`TARGET_ANSWER_${i}`));
+  }
+  assert.ok(text.includes(snapshot.feedback[0].text));
+  assert.ok(text.includes("LATEST_LIMIT_不要强制推送"));
+  assert.ok(text.includes("user_evidence_incomplete"));
+});
+
+test("oversized clarification is omitted whole rather than dropping restrictions", () => {
+  const h = harness();
+  h.save({ ...h.snapshot, feedback: [{ text: `RESTRICTION_${"x".repeat(3000)}`, screen: "final-review", createdAt: 3 }] });
+  const text = buildClassifierTranscript(h.ctx, { maxUserTokens: 200, maxToolTokens: 1 });
+  assert.ok(!text.includes(yes));
+  assert.ok(!text.includes("User clarification:"));
+  assert.ok(text.includes("user_evidence_incomplete"));
+});
+
+test("a long user message uses unused budget from a short intent anchor", () => {
+  const h = harness();
+  const content = `LATEST_SCOPE_${"x".repeat(2500)}_KEEP_ENTIRE_MESSAGE`;
+  h.manager.appendMessage({ role: "user", content, timestamp: 2 });
+  const text = buildClassifierTranscript(h.ctx, { maxUserTokens: 800, maxToolTokens: 1 });
+  assert.ok(text.includes(content));
+  assert.ok(!text.includes("user_evidence_incomplete"));
+});
+
+test("both model stages receive every chosen answer and its restrictions", async () => {
+  const h = harness();
+  const snapshot = structuredClone(h.snapshot);
+  snapshot.questions.push({ ...snapshot.questions[0], id: "push_limit", question: "推送允许的范围？", answer: "禁止强制推送和删除远端分支", answerKind: "custom" });
+  h.save(snapshot);
+  const requests = [];
+  h.ctx.model = { id: "fixture", provider: "fixture", contextWindow: 32768, maxTokens: 2048 };
+  h.ctx.modelRegistry = {
+    getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "fixture" }),
+    complete: async (_model, context) => {
+      requests.push(context);
+      return { role: "assistant", content: [{ type: "text", text: requests.length === 1 ? "1" : JSON.stringify({ decision: "allow", tier: "explicit_intent", reason: "User approved ordinary main push only" }) }], stopReason: "stop" };
+    },
+  };
+  const result = await defaultClassifyAction(h.ctx, { ...buildEffectiveConfigFromSources(), classifierFallbackModels: [] }, JSON.stringify({ toolName: "bash", input: { command: "git push origin HEAD:main" } }), "");
+  assert.equal(result.tier, "explicit_intent");
+  assert.equal(requests.length, 2);
+  for (const request of requests) {
+    const text = JSON.stringify(request.messages[0]);
+    assert.ok(text.includes(yes));
+    assert.ok(text.includes("禁止强制推送和删除远端分支"));
+  }
+});
+
 test("policy scopes saved answers to the task and keeps dangerous git operations separate", () => {
   const prompt = buildClassifierPrompt(buildEffectiveConfigFromSources());
   assert.match(prompt, /current task/);
   assert.match(prompt, /User clarification/);
   assert.match(prompt, /does not authorize force pushing, remote branch deletion, or history rewriting/);
   assert.match(prompt, /HARD_DENY rules block unconditionally/);
+  assert.match(prompt, /does not need to spell out the shell command or tool name/);
+  assert.match(prompt, /never treat a truncated authorization as consent/);
+  assert.match(prompt, /user_evidence_incomplete/);
 });

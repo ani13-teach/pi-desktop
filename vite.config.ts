@@ -45,6 +45,9 @@ export default defineConfig({
   build: {
     outDir: fileURLToPath(new URL("./dist/renderer", import.meta.url)),
     emptyOutDir: true,
+    rollupOptions: {
+      input: { main: join(root, "renderer/index.html"), nativePreview: join(root, "renderer/native-preview.html") },
+    },
     // The window is a known Chromium, so nothing needs down-levelling.
     target: "chrome152",
     sourcemap: true,

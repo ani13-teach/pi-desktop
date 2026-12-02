@@ -12,6 +12,11 @@
   "main": "dist/main/main.cjs",
   "scripts": {
     "build:desktop": "node scripts/build-desktop.mjs",
+    "native:prepare": "node scripts/prepare-native.mjs",
+    "native:build": "node scripts/generate-native-locales.mjs && node scripts/generate-native-agent-runtime.mjs && node scripts/generate-native-tool-presets.mjs && node scripts/generate-native-provider-icons.mjs && node scripts/generate-native-file-icons.mjs && npm run native:prepare && npm run build:desktop && npm run build:ui && cargo build --manifest-path native/Cargo.toml --release --locked --offline --bin rust-pi",
+    "native:run": "node scripts/run-native.mjs",
+    "native:package": "npm run native:build && npm run vendor:npm && node scripts/package-native.mjs",
+    "test:native": "node --experimental-strip-types --test desktop/native-transport.test.mjs desktop/native-agent-input.test.mjs desktop/native-automode-ui.test.mjs desktop/native-automode-messages.test.mjs desktop/native-composer-ui.test.mjs desktop/native-provider-usage.test.mjs tests/native-automode-ipc.test.mjs tests/native-backend-ipc.mjs tests/native-queue-ipc.test.mjs lib/agent-event-stream.test.mjs lib/session-info-display.test.mjs",
     "test:official-build": "node --test scripts/build-builtin-plugins.test.mjs scripts/build-local-plugins.test.mjs",
     "build:ui": "vite build && node scripts/copy-public.mjs",
     "build": "npm run build:desktop && npm run build:ui",

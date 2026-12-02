@@ -7,6 +7,7 @@ import {
 export interface AgentEventStreamSession {
   readonly isStreaming: boolean;
   readonly streamingMessage: unknown;
+  readonly eventContext?: { messages: readonly unknown[]; entryIds?: readonly string[]; extensionStatuses?: readonly {key:string;text:string}[]; extensionWidgets?: readonly {key:string;lines:readonly string[];placement:"aboveEditor"|"belowEditor"}[] };
   readonly generationMetrics?: unknown;
   readonly nativeSubagentToolNames?: readonly string[];
   onEvent(listener: (event: AgentEventLike) => void): () => void;
@@ -27,6 +28,10 @@ export function createAgentEventStream(
   sessionId: string,
   sessionPromise: Promise<AgentEventStreamSession>,
 ): ReadableStream<Uint8Array> {
+  const query = new URL(req.url).searchParams;
+  const includeNativeContext = query.get("nativeContext") === "1";
+  const requestedTail = Number(query.get("nativeTail") ?? 50);
+  const nativeTail = Number.isInteger(requestedTail) && requestedTail >= 1 && requestedTail <= 1000 ? requestedTail : 50;
   let cancelStream: (closeController: boolean) => void = () => {};
 
   return new ReadableStream<Uint8Array>({
@@ -101,8 +106,27 @@ export function createAgentEventStream(
             sessionId,
             isStreaming: session.isStreaming,
           });
+          if (includeNativeContext) {
+            // Capture the SDK timeline and partial reply in the same turn as listener registration.
+            const context = session.eventContext;
+            const messages = [...(context?.messages ?? [])];
+            const entryIds = [...(context?.entryIds ?? [])];
+            if (snapshot !== undefined && snapshot !== null && (snapshot as { role?: unknown }).role === "assistant" && !messages.includes(snapshot)) {
+              messages.push(snapshot);
+              entryIds.push("");
+            }
+            const projected = messages.slice(-nativeTail).map(message => {
+              const event = toClientAgentEvent({
+                type: "message_end", message,
+                ...(session.nativeSubagentToolNames?.length ? { nativeSubagentToolNames: session.nativeSubagentToolNames } : {}),
+                ...(message === snapshot && generationMetrics ? { generationMetrics } : {}),
+              });
+              return event && "message" in event ? event.message : message;
+            });
+            encode({ type: "native_context", messages: projected, ...(context?.entryIds ? { entryIds: entryIds.slice(-nativeTail) } : {}), ...(context?.extensionStatuses ? { extensionStatuses: context.extensionStatuses } : {}), ...(context?.extensionWidgets ? { extensionWidgets: context.extensionWidgets } : {}), hasMore: messages.length > nativeTail, isStreaming: session.isStreaming });
+          }
           for (const event of bufferedEvents) forwardEvent(event, snapshot);
-          if (snapshot !== undefined && snapshot !== null) {
+          if (!includeNativeContext && snapshot !== undefined && snapshot !== null) {
             encode(toClientAgentEvent({
               type: "message_start", message: snapshot,
               ...(generationMetrics ? { generationMetrics } : {}),

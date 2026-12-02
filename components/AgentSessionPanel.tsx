@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { SessionInfo, SubagentSessionStatus } from "@/lib/types";
+import {sessionTitle,formatAgentRelativeTime as formatRelativeTime,compareAgentSessions,agentMatchesQuery} from "@/lib/agent-session-display";
 
 interface Props {
   rootSession: SessionInfo;
@@ -10,23 +11,6 @@ interface Props {
   selectedSessionId: string;
   runningSessionIds: ReadonlySet<string>;
   onSelectSession: (session: SessionInfo) => void;
-}
-
-function sessionTitle(session: SessionInfo): string {
-  return session.name || session.firstMessage || session.id.slice(0, 12);
-}
-
-function formatRelativeTime(value: string, locale: string): string {
-  const timestamp = new Date(value).getTime();
-  if (!Number.isFinite(timestamp)) return "";
-  const elapsedSeconds = Math.round((timestamp - Date.now()) / 1000);
-  const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-  if (Math.abs(elapsedSeconds) < 60) return formatter.format(elapsedSeconds, "second");
-  const elapsedMinutes = Math.round(elapsedSeconds / 60);
-  if (Math.abs(elapsedMinutes) < 60) return formatter.format(elapsedMinutes, "minute");
-  const elapsedHours = Math.round(elapsedMinutes / 60);
-  if (Math.abs(elapsedHours) < 24) return formatter.format(elapsedHours, "hour");
-  return formatter.format(Math.round(elapsedHours / 24), "day");
 }
 
 function statusColor(status: SubagentSessionStatus): string {
@@ -153,19 +137,10 @@ function AgentRow({
 export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, runningSessionIds, onSelectSession }: Props) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
-  const sortedSubagents = useMemo(() => [...subagents].sort((a, b) => {
-    const aRunning = runningSessionIds.has(a.id);
-    const bRunning = runningSessionIds.has(b.id);
-    if (aRunning !== bRunning) return aRunning ? -1 : 1;
-    return b.modified.localeCompare(a.modified);
-  }), [runningSessionIds, subagents]);
+  const sortedSubagents = useMemo(() => [...subagents].sort(compareAgentSessions(runningSessionIds)), [runningSessionIds, subagents]);
   const normalizedQuery = query.trim().toLowerCase();
   const visibleSubagents = normalizedQuery
-    ? sortedSubagents.filter((session) => {
-        const relation = session.relation?.kind === "subagent" ? session.relation : null;
-        return [relation?.description, relation?.profile, session.name, session.firstMessage]
-          .some((value) => value?.toLowerCase().includes(normalizedQuery));
-      })
+    ? sortedSubagents.filter((session) => agentMatchesQuery(session,normalizedQuery))
     : sortedSubagents;
   const runningCount = subagents.filter((session) => runningSessionIds.has(session.id)).length;
 

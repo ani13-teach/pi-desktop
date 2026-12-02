@@ -115,6 +115,9 @@ export type RouterRequest = {
   /** Base64 for binary payloads; omit for empty bodies. */
   bodyBase64?: string;
   bodyBytes?: Uint8Array;
+  /** Local-only multipart stream, never serialized through the IPC contract. */
+  bodyStream?: ReadableStream<Uint8Array>;
+  streamResponse?: boolean;
   /** Aborted when the caller stops reading a streaming response. */
   signal?: AbortSignal;
 };
@@ -148,9 +151,9 @@ function buildRequest(input: RouterRequest): NextRequest {
   if (!headers.has("host")) headers.set("host", url.host);
 
   const body = input.method === "GET" || input.method === "HEAD" ? undefined
-    : input.bodyBytes ?? (input.bodyBase64 ? base64ToBytes(input.bodyBase64) : undefined);
+    : input.bodyStream ?? input.bodyBytes ?? (input.bodyBase64 ? base64ToBytes(input.bodyBase64) : undefined);
 
-  const init = { method: input.method, headers, body, signal: input.signal };
+  const init = { method: input.method, headers, body, signal: input.signal, ...(input.bodyStream ? { duplex: "half" } : {}) };
   // The helpers are attached right after construction, so the cast below is
   // about telling the type system what this object already is.
   const request = new Request(url, init as unknown as RequestInit) as NextRequest;
@@ -189,9 +192,8 @@ export async function handleRequest(input: RouterRequest): Promise<RouterResult>
     headers.push([key, value]);
   });
 
-  // SSE is pulled chunk by chunk. Other response bodies remain buffered;
-  // large downloads are a documented limitation of the current transport.
-  if (response.body && isEventStream(response)) {
+  // Native document previews pull binary bodies without a single large JSON frame.
+  if (response.body && (isEventStream(response) || input.streamResponse)) {
     return {
       kind: "stream",
       status: response.status,

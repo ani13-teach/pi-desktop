@@ -16,5 +16,25 @@ The research copy at research_evidence/code-mode-vs-context-mode/context-mode/
 remains under Elastic License 2.0, Copyright 2026 Mert Koseoglu.
 Its license is at that directory's LICENSE and is not replaced by root MIT terms.
 
+The native Windows interface uses Rune (MIT):
+  https://github.com/anomalyco/rune
+  Revision 9d01cca8194c3d052bb04d4c7ef629382870223d.
+  Locally patched selectable-link double-click handling; see
+  scripts/patch-native-rune.mjs and UPSTREAM.md.
+  Native distributions include RUNE-LICENSE and RUNE-THIRD-PARTY-NOTICES.md.
+
+Native terminal emulation uses alacritty_terminal 0.26.0 (Apache-2.0):
+  https://github.com/alacritty/alacritty
+  Used as an unmodified Cargo dependency. Native distributions include its
+  license and notices under third-party/rust/ and THIRD-PARTY-RUST.txt.
+
+On-demand native document previews use Wry 0.55.0 (MIT OR Apache-2.0):
+  https://github.com/tauri-apps/wry
+  WebView2 bindings use webview2-com 0.38.2 (MIT):
+  https://github.com/wravery/webview2-rs
+  Unmodified Cargo dependencies; licenses are included under third-party/rust/.
+  Windows GNU packages include the matching Microsoft WebView2Loader.dll from
+  webview2-com-sys; its distribution terms are retained with that dependency.
+
 Source links, versions and local changes are indexed in UPSTREAM.md.
 Package-manager dependencies retain the licenses distributed with each package.

@@ -7,11 +7,13 @@
  * chunk, so a slow window applies real backpressure instead of buffering.
  */
 import { randomUUID } from "node:crypto";
+import { installNativeTransport } from "./native-transport";
+import { limitNativeStream, nativeBufferedStream } from "./native-stream";
 import type { RouterRequest } from "../services/http-router";
 import { killTerminal } from "../lib/terminal-manager";
 import { stopNpxProcesses } from "../lib/npx";
 import { configureOutboundNetworking, handleProxyMessage } from "./system-proxy";
-import { BackendTaskBarrier, runtimeResourcesBusy } from "./backend-lifecycle";
+import { BackendTaskBarrier, isPassiveEventRead, runtimeResourcesBusy } from "./backend-lifecycle";
 import type { ParamsOf } from "../shared/contract";
 
 // Outbound networking is configured before the routes are loaded, because a
@@ -19,6 +21,7 @@ import type { ParamsOf } from "../shared/contract";
 // afterwards keeps that order visible instead of relying on it by accident.
 // Proxy environment variables win; otherwise the process asks the main process
 // for the system's proxy decision per request.
+await installNativeTransport();
 configureOutboundNetworking();
 
 const { handleRequest } = await import("../services/http-router");
@@ -28,6 +31,8 @@ const AGENT_DIR = await import("../lib/session-reader").then((m) => m.getAgentDi
 type PendingRequest = {
   controller: AbortController;
   mutating: boolean;
+  eventStream?: boolean;
+  url: string;
   reader?: ReadableStreamDefaultReader<Uint8Array>;
   pendingRead?: Promise<ReadableStreamReadResult<Uint8Array>>;
   timer?: NodeJS.Timeout;
@@ -78,6 +83,8 @@ export type BackendRequest = {
   headers?: Record<string, string>;
   bodyBase64?: string;
   bodyBytes?: Uint8Array;
+  bodyStream?: ReadableStream<Uint8Array>;
+  streamResponse?: boolean;
   streamId?: string;
 };
 
@@ -92,16 +99,20 @@ async function runRequest(input: BackendRequest) {
   if (shutdownPromise) throw new Error("backend is shutting down");
   const id = input.streamId ?? randomUUID();
   if (requests.has(id)) throw new Error(`Request ${id} is already open`);
-  const entry: PendingRequest = { controller: new AbortController(), mutating: !["GET", "HEAD", "OPTIONS"].includes(input.method.toUpperCase()) };
+  const entry: PendingRequest = { url: input.url, controller: new AbortController(), mutating: !["GET", "HEAD", "OPTIONS"].includes(input.method.toUpperCase()) };
   requests.set(id, entry);
   renewLease(id, entry, 120_000);
   let streamed = false;
   try {
-    const params: RouterRequest = { ...input, signal: entry.controller.signal };
+    const params: RouterRequest = { ...input, streamResponse: process.env.PI_NATIVE_TRANSPORT === "stdio" && input.streamResponse === true, signal: entry.controller.signal };
     // A route may ignore abort while awaiting a body, SDK startup or disk work.
     const result = await maintenance.track(() => handleRequest(params));
-    if (result.kind === "stream") {
-      entry.reader = result.body.getReader();
+    const native = process.env.PI_NATIVE_TRANSPORT === "stdio";
+    const largeBuffered = native && input.streamId && result.kind === "buffered" && result.bodyBase64.length > 4 * 1024 * 1024;
+    if (result.kind === "stream" || largeBuffered) {
+      const body = result.kind === "stream" ? result.body : nativeBufferedStream(result.bodyBase64);
+      entry.eventStream = result.headers.some(([key,value]) => key.toLowerCase() === "content-type" && value.toLowerCase().includes("text/event-stream"));
+      entry.reader = (native ? limitNativeStream(body) : body).getReader();
       if (entry.controller.signal.aborted || !input.streamId) {
         try {
           await entry.reader.cancel();
@@ -119,7 +130,7 @@ async function runRequest(input: BackendRequest) {
       status: result.status,
       statusText: result.statusText,
       headers: result.headers,
-      bodyBase64: result.kind === "buffered" ? result.bodyBase64 : "",
+      bodyBase64: result.kind === "buffered" && !streamed ? result.bodyBase64 : "",
       streamed,
     };
   } finally {
@@ -129,7 +140,7 @@ async function runRequest(input: BackendRequest) {
 
 function pullStream(id: string): Promise<{ done: boolean; chunkBase64?: string }> {
   maintenance.assertOpen();
-  return maintenance.track(() => readStream(id));
+  return maintenance.track(() => readStream(id), isPassiveEventRead(requests.get(id)) ? "passive" : "blocking");
 }
 
 async function readStream(id: string): Promise<{ done: boolean; chunkBase64?: string }> {
@@ -147,7 +158,7 @@ async function readStream(id: string): Promise<{ done: boolean; chunkBase64?: st
       entry.pendingRead,
       new Promise<null>((resolve) => { heartbeat = setTimeout(() => resolve(null), 25_000); }),
     ]);
-    if (result === null) return { done: false, chunkBase64: Buffer.from(": keepalive\n\n").toString("base64") };
+    if (result === null) return { done: false, chunkBase64: entry.eventStream ? Buffer.from(": keepalive\n\n").toString("base64") : "" };
     entry.pendingRead = undefined;
     const { value, done } = result;
     if (done) {
@@ -245,6 +256,56 @@ const handlers: Record<string, Handler> = {
   },
 
   "http.request": request,
+
+  "native.model-catalog-ui":async(params:unknown)=>{const{nativeModelCatalogSummary}=await import("./native-user-message");return nativeModelCatalogSummary(params);},
+  "native.model-test-ui":async(params:unknown)=>{const{nativeModelTestSummary}=await import("./native-user-message");return nativeModelTestSummary(params);},
+  "native.user-message":async(params:unknown)=>{const{nativeUserMessage}=await import("./native-user-message");return nativeUserMessage(params);},
+  "native.markdown-ui":async(params:unknown)=>{const{nativeMarkdownUi}=await import("./native-markdown-ui");return nativeMarkdownUi(params);},
+  "native.markdown-image":async(params:unknown)=>{const{nativeMarkdownImage}=await import("./native-markdown-image");return maintenance.track(()=>nativeMarkdownImage(params,async(url,signal)=>{const result=await handleRequest({url,method:"GET",streamResponse:true,signal});return new Response(result.kind==="stream"?result.body:new Uint8Array(Buffer.from(result.bodyBase64,"base64")),{status:result.status,headers:result.headers});}));},
+  "native.chat-link-ui":async(params:unknown)=>{const{nativeChatLinkUi}=await import("./native-chat-links-ui");return nativeChatLinkUi(params);},
+  "native.linked-ui":async(params:unknown)=>{const{nativeLinkedUi}=await import("./native-linked-ui");return nativeLinkedUi(params);},
+  "native.authorize-local-file":async(params:unknown)=>{
+    maintenance.assertOpen();return maintenance.track(async()=>{
+      const{authorizeNativeLocalFile}=await import("./native-linked-ui");
+      return authorizeNativeLocalFile(params,async(_method,input,timeout)=>{
+        const id=randomUUID();let timer:ReturnType<typeof setTimeout>|undefined;
+        try{return await Promise.race([request({...input,streamId:id}),new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>{void disposeRequest(id);reject(new Error("Local file authorization timed out"));},timeout);})]);}
+        finally{if(timer)clearTimeout(timer);await disposeRequest(id);}
+      });
+    });
+  },
+  "native.composer-ui": async (params: unknown) => {
+    const {nativeComposerUi}=await import("./native-composer-ui");
+    return nativeComposerUi(params);
+  },
+  "native.automode-ui": async (params: unknown) => {
+    const {nativeAutomodeUi}=await import("./native-automode-ui");
+    return nativeAutomodeUi(params);
+  },
+  "native.provider-usage-format": async (params: unknown) => {
+    const { formatNativeProviderUsage } = await import("./native-provider-usage");
+    return formatNativeProviderUsage(params);
+  },
+  "native.message-times": async (params: unknown) => {
+    const { formatNativeMessageTimes } = await import("./native-transport");
+    return formatNativeMessageTimes(params);
+  },
+
+  "native.prompt": async (params: import("./native-agent-input").NativeAgentInput) => {
+    maintenance.assertOpen();
+    return maintenance.track(async () => {
+      const { sendNativeAgentInput } = await import("./native-agent-input");
+      return sendNativeAgentInput(params, request);
+    });
+  },
+
+  "native.upload": async (params: import("./native-upload").NativeUploadInput) => {
+    maintenance.assertOpen();
+    return maintenance.track(async () => {
+      const { uploadNativeFiles } = await import("./native-upload");
+      return uploadNativeFiles(params, request);
+    });
+  },
 
   "cache.export": async (params: ParamsOf<"cache.export">) => {
     maintenance.assertOpen();

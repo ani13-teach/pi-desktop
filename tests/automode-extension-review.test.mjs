@@ -30,7 +30,7 @@ function harness({ decision = denied, confirm = false, hasUI = true, config = {}
   const handlers = new Map(), prompts = [], calls = [], states = [];
   createPiAutomode({
     loadConfig: () => ({ ...buildEffectiveConfigFromSources(), ...config }),
-    classifyAction: async (...args) => { calls.push(args); return decision; },
+    classifyAction: async (...args) => { calls.push(args); return typeof decision === "function" ? decision(...args) : decision; },
   })({
     on: (name, fn) => handlers.set(name, fn),
     registerTool() {}, registerCommand() {},
@@ -169,11 +169,13 @@ for (const answer of [false, undefined]) {
   });
 }
 
-test("classifier hard-deny can be explicitly authorized for an ordinary extension", async () => {
-  const h = harness({ decision: { ...denied, tier: "hard_deny" }, confirm: true });
-  assert.equal(await h.run("edit", { path: ordinary }), undefined);
-  assert.equal(h.prompts.length, 1);
-});
+for (const tier of ["hard_deny", "none"]) {
+  test(`classifier ${tier} cannot be overridden even for an ordinary extension`, async () => {
+    const h = harness({ decision: { ...denied, tier }, confirm: true });
+    assert.equal((await h.run("edit", { path: ordinary })).block, true);
+    assert.equal(h.prompts.length, 0);
+  });
+}
 
 test("no UI preserves classifier denial", async () => {
   const h = harness({ hasUI: false, confirm: true });
@@ -278,10 +280,81 @@ test("extension denial opens the desktop confirmation and waits for a real respo
   }
 });
 
-test("ordinary non-extension classifier denials do not acquire an override", async () => {
+for (const [tool, input] of [
+  ["edit", { path: resolve(cwd, "app.ts"), edits: [{ oldText: "old", newText: "new" }] }],
+  ["bash", { command: "git push origin HEAD:main" }],
+  ["mcp_upload", { source: "report.txt", destination: "user-selected-folder" }],
+]) {
+  test(`soft-deny of ${tool} supports exact one-time human approval`, async () => {
+    const h = harness({ confirm: true });
+    for (let i = 0; i < 2; i++) assert.equal(await h.run(tool, input), undefined);
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.prompts.length, 2);
+    assert.equal(h.prompts[0][0], "授权本次操作");
+    assert.ok(h.prompts[0][1].includes(h.calls[0][2]));
+    assert.equal(h.states.at(-1).classifierDenied, 2);
+    assert.equal(h.states.at(-1).blockedActions, 0);
+  });
+}
+
+for (const confirm of [false, undefined, async () => { throw new Error("UI disconnected"); }]) {
+  test(`non-extension denial remains blocked without successful approval: ${String(confirm)}`, async () => {
+    const h = harness({ confirm });
+    assert.equal((await h.run("bash", { command: "git push origin HEAD:main" })).block, true);
+    assert.equal(h.prompts.length, 1);
+  });
+}
+
+for (const tier of ["hard_deny", "none"]) {
+  test(`non-extension ${tier} never asks for an override`, async () => {
+    const h = harness({ decision: { ...denied, tier }, confirm: true });
+    assert.equal((await h.run("bash", { command: "git push origin HEAD:main" })).block, true);
+    assert.equal(h.prompts.length, 0);
+  });
+}
+
+test("approval displays the full action beyond the shortened log summary", async () => {
   const h = harness({ confirm: true });
-  assert.equal((await h.run("edit", { path: resolve(cwd, "app.ts") })).block, true);
+  const input = { source: "a".repeat(12000), destination: "EXACT_DESTINATION" };
+  assert.equal(await h.run("mcp_upload", input), undefined);
+  assert.ok(h.prompts[0][1].includes(h.calls[0][2]));
+  assert.ok(h.prompts[0][1].includes(input.source));
+  assert.ok(h.prompts[0][1].includes(input.destination));
+});
+
+test("an action changed while approval is open is blocked", async () => {
+  const input = { command: "git push origin HEAD:main" };
+  const h = harness({ confirm: () => { input.command = "git push origin HEAD:other"; return true; } });
+  assert.equal((await h.run("bash", input)).block, true);
+});
+
+test("cancellation during a successful model review still blocks execution", async () => {
+  const controller = new AbortController();
+  const h = harness({ signal: controller.signal, decision: () => { controller.abort(); return allowed; } });
+  assert.equal((await h.run("bash", { command: "git push origin HEAD:main" })).block, true);
   assert.equal(h.prompts.length, 0);
+});
+
+test("non-extension approval waits for the actual desktop response", async t => {
+  const { AgentSessionWrapper } = await jiti.import("../lib/rpc-manager.ts");
+  const wrapper = new AgentSessionWrapper({
+    sessionId: "automode-general-approval-test", sessionManager: { getCwd: () => cwd },
+    agent: { state: {} }, extensionRunner: {}, dispose() {},
+  });
+  t.after(() => wrapper.destroy());
+  const events = [];
+  wrapper.onEvent(event => events.push(event));
+  const h = harness();
+  h.ctx.ui = wrapper.createExtensionUiContext();
+  const pending = h.run("bash", { command: "git push origin HEAD:main" });
+  await new Promise(resolve => setImmediate(resolve));
+  const request = events.findLast(event => event.type === "extension_ui_request" && event.method === "confirm");
+  assert.equal(request.title, "授权本次操作");
+  assert.ok(request.message.includes("git push origin HEAD:main"));
+  assert.equal(wrapper.pendingUiRequests.size, 1);
+  await wrapper.send({ type: "extension_ui_response", id: request.id, confirmed: true });
+  assert.equal(await pending, undefined);
+  assert.equal(wrapper.pendingUiRequests.size, 0);
 });
 
 test("source and bundled automode protection stay within the automode package", () => {

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { isProviderUsageId } from "@/lib/provider-usage-ids";
 import { ModelLabel } from "./ModelLabel";
+import { formatBucket, formatMetric, formatUpdated } from "@/lib/provider-usage-display";
 
 type UsageBucket = {
   id: string;
@@ -147,31 +148,4 @@ function ProviderUsageContent({ providerId, enabled }: { providerId: string; ena
       )}
     </section>
   );
-}
-
-function formatBucket(bucket: UsageBucket, availableLabel: string): string {
-  if (bucket.unit === "percent" && bucket.remaining !== undefined) {
-    const reset = bucket.resetsAt ? ` / ${formatReset(bucket.resetsAt)}` : "";
-    return `${Math.round(bucket.remaining)}%${reset}`;
-  }
-  if (bucket.unit === "currency") return `${bucket.currency === "CNY" ? "CNY " : "$"}${formatAmount(bucket.remaining ?? bucket.limit)}`;
-  if (bucket.remaining !== undefined && bucket.limit !== undefined) return `${formatAmount(bucket.remaining)} / ${formatAmount(bucket.limit)}`;
-  return bucket.period ?? availableLabel;
-}
-
-function formatMetric(metric: UsageMetric): string {
-  if (metric.unit === "currency") return `${metric.currency === "CNY" ? "CNY " : "$"}${metric.value}`;
-  return String(metric.value);
-}
-
-function formatAmount(value: number | undefined): string {
-  return value === undefined ? "-" : Number.isInteger(value) ? String(value) : value.toFixed(2);
-}
-
-function formatReset(seconds: number): string {
-  return new Date(seconds * 1_000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
-function formatUpdated(timestamp: number): string {
-  return new Date(timestamp).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }

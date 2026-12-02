@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import test, { afterEach } from "node:test";
 import vm from "node:vm";
+import {createJiti} from "jiti";
+const {localizeUserMessage}=await createJiti(import.meta.url).import("../lib/i18n/user-message.ts");
 import { build, transform } from "esbuild";
 
 const require = createRequire(import.meta.url);
@@ -75,6 +77,7 @@ async function loadAppHandler(bridge) {
     selectedSession: { id: "source-session" }, useCallback: (callback) => callback,
     getFileName: (filePath) => filePath.split("/").at(-1),
     handleOpenFile: (...args) => previews.push(args), translate: (_key, values) => values.error,
+    userMessage:(error)=>localizeUserMessage(error,"zh-CN"),
   };
   vm.runInNewContext(code, context);
   return { handler: context.handler, previews, alerts };
@@ -177,7 +180,7 @@ test("system open failures are visible and never retry or silently fall back", a
   await Promise.resolve();
   assert.equal(app.previews.length, 0);
   assert.equal(app.alerts.length, 1);
-  assert.match(app.alerts[0], /No associated application/);
+  assert.equal(app.alerts[0],localizeUserMessage(new Error("No associated application"),"zh-CN"));
 });
 
 test("browser-only clients keep previewing on double-click", async () => {

@@ -5,21 +5,8 @@ import type { ExtensionStatusItem, ExtensionWidgetItem } from "@/lib/types";
 import { AnsiText } from "./AnsiText";
 import { ExtensionWidgets } from "./ExtensionWidgets";
 
-export function sanitizeExtensionStatusText(text: string): string {
-  return text
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/\t/g, " ").replace(/ +/g, " ").trim())
-    .join("\n")
-    .trim();
-}
-
-export function formatExtensionStatusLine(statuses: ExtensionStatusItem[]): string {
-  return [...statuses]
-    .sort((a, b) => a.key.localeCompare(b.key))
-    .map(({ text }) => sanitizeExtensionStatusText(text))
-    .join(" ");
-}
+import { formatExtensionStatusLine } from "@/lib/extension-status-display";
+export { formatExtensionStatusLine, sanitizeExtensionStatusText } from "@/lib/extension-status-display";
 
 export function ExtensionStatusBar({
   statuses,

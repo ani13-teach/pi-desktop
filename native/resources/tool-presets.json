@@ -1,0 +1,24 @@
+{
+  "none": [],
+  "read-only": [
+    "read",
+    "grep",
+    "find",
+    "ls"
+  ],
+  "default": [
+    "read",
+    "bash",
+    "edit",
+    "write"
+  ],
+  "full": [
+    "bash",
+    "read",
+    "edit",
+    "write",
+    "grep",
+    "find",
+    "ls"
+  ]
+}

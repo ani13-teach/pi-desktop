@@ -737,13 +737,15 @@ export function createPiAutomode(options: PiAutomodeOptions = {}) {
         );
       }
 
-      const decision = await classify(
-        ctx,
-        cfg,
-        serializeClassifierAction(event.toolName, input),
-        loadedContext,
-      );
+      const exactAction = serializeClassifierAction(event.toolName, input);
+      const decision = await classify(ctx, cfg, exactAction, loadedContext);
       logClassifierIo(decision, logCtx);
+      if (ctx.signal?.aborted) {
+        return block(ctx, {
+          timestamp: Date.now(), toolName: event.toolName,
+          reason: "Cancelled during auto-mode classification", action: summary, kind: "classifier",
+        }, logCtx);
+      }
       if (decision.decision === "allow") {
         state.classifierAllowed += 1;
         return allow(
@@ -757,17 +759,23 @@ export function createPiAutomode(options: PiAutomodeOptions = {}) {
       }
 
       state.classifierDenied += 1;
-      if (extensionReview && ctx.hasUI && !ctx.signal?.aborted) {
-        const approved = await ctx.ui.confirm(
-          "授权修改扩展",
-          `审核未通过：${decision.reason}\n\n操作：\n${summary}\n\n是否仅允许这一次操作？`,
-          { signal: ctx.signal },
-        );
-        if (approved === true && !ctx.signal?.aborted) {
+      if (decision.tier === "soft_deny" && ctx.hasUI && !ctx.signal?.aborted) {
+        let approved = false;
+        try {
+          approved = await ctx.ui.confirm(
+            extensionReview ? "授权修改扩展" : "授权本次操作",
+            `审核未通过：${decision.reason}\n\n操作：\n${exactAction}\n\n是否仅允许这一次操作？`,
+            { signal: ctx.signal },
+          );
+        } catch {
+          // A failed or disconnected confirmation cannot grant permission.
+        }
+        if (approved === true && !ctx.signal?.aborted &&
+          serializeClassifierAction(event.toolName, input) === exactAction) {
           return allow(
             ctx,
             "user-approval",
-            "User approved this extension action after classifier denial",
+            "User approved this exact action after a soft-deny classifier decision",
             event.toolName,
             summary,
             logCtx,

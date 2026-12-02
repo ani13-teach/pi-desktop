@@ -1,0 +1,11 @@
+import { build } from "esbuild";
+import { readFile, writeFile } from "node:fs/promises";
+import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const result = await build({stdin:{contents:'export {TOOL_PRESET_VALUES,getToolNamesForPreset} from "./lib/tool-presets.ts";',resolveDir:root,loader:"ts"},bundle:true,write:false,platform:"node",format:"esm",logLevel:"silent"});
+const {TOOL_PRESET_VALUES,getToolNamesForPreset}=await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}`);
+const content=JSON.stringify(Object.fromEntries(TOOL_PRESET_VALUES.map(preset=>[preset,getToolNamesForPreset(preset)])),null,2)+"\n";
+const target=resolve(root,"native/resources/tool-presets.json");
+if(process.argv.includes("--check")){if(await readFile(target,"utf8")!==content)throw new Error("Native tool presets differ from shared presets");}else await writeFile(target,content,"utf8");
+console.log(`Native tool presets: ${TOOL_PRESET_VALUES.length}`);

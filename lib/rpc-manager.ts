@@ -19,7 +19,7 @@ import { applyDesktopModelSelections, getDesktopModelSelections, isDesktopModelE
 import {
   createProjectCommandBashOperations,
 } from "./project-command-env";
-import { cacheSessionPath, getLatestModelChange, invalidateSessionListCache, resolveSessionPath } from "./session-reader";
+import { buildSessionContext, cacheSessionPath, getLatestModelChange, invalidateSessionListCache, resolveSessionPath } from "./session-reader";
 import { forkSessionHistory, navigateSessionHistory, persistSessionNavigation } from "./session-history";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
 import { persistExplicitStartupPreferences } from "./startup-preferences";
@@ -324,6 +324,15 @@ export class AgentSessionWrapper {
 
   get streamingMessage() {
     return this.inner.agent.state?.streamingMessage;
+  }
+
+  get eventContext() {
+    const context = buildSessionContext(
+      this.inner.sessionManager.getEntries() as unknown as SessionEntry[],
+      this.inner.sessionManager.getLeafId(),
+    );
+    const indices = context.messages.flatMap((message, index) => ["system", "developer"].includes(message.role) ? [] : [index]);
+    return { ...context, messages: indices.map(index => context.messages[index]), entryIds: indices.map(index => context.entryIds?.[index] ?? ""), extensionStatuses: this.getExtensionStatuses(), extensionWidgets: this.getExtensionWidgets() };
   }
 
   get generationMetrics() {

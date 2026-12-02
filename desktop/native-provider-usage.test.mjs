@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createJiti } from "jiti";
+const jiti=createJiti(import.meta.url,{tsconfigPaths:true});
+const {formatNativeProviderUsage}=await jiti.import("./native-provider-usage.ts");
+const {formatBucket,formatMetric,formatUpdated}=await jiti.import("../lib/provider-usage-display.ts");
+const snapshot={status:"ready",report:{capturedAt:1767225600000,buckets:[{label:"Weekly",groupLabel:"Group",remaining:42.6,resetsAt:1767312000,unit:"percent"},{label:"Balance",remaining:1.25,currency:"CNY",unit:"currency"},{label:"Quota",remaining:20,limit:100,unit:"count"}],metrics:[{label:"Price",value:2.5,unit:"currency",currency:"USD"}]}};
+test("native usage formatting shares original display rules and system locale",()=>{
+ for(const locale of ["en-US","en-GB","zh-CN","zh-TW"]){const value=formatNativeProviderUsage({providerId:"deepseek",locale,availableLabel:"Available",snapshot});assert.equal(value.updated,formatUpdated(snapshot.report.capturedAt,locale));assert.deepEqual(value.rows,snapshot.report.buckets.map(bucket=>({label:bucket.groupLabel?`${bucket.groupLabel} / ${bucket.label}`:bucket.label,value:formatBucket(bucket,"Available",locale)})).concat(snapshot.report.metrics.map(metric=>({label:metric.label,value:formatMetric(metric)}))));}
+});
+test("MiniMax cached model labels retain original fallback behavior",()=>{const report={status:"ready",report:{capturedAt:1,buckets:[{label:"Remaining",groupLabel:"M2.5",unit:"count"},{label:"Other",groupLabel:"Quota 1",unit:"count"}],metrics:[]}};const value=formatNativeProviderUsage({providerId:"minimax",locale:"en-US",availableLabel:"Available",snapshot:report});assert.equal(value.rows[0].label,"M2.5 / Remaining");assert.equal(value.rows[1].label,"Quota 1 / Other");assert.equal(value.rows[0].value,"Available");});
+test("usage formatter rejects unsupported providers malformed reports and unbounded lists",()=>{assert.throws(()=>formatNativeProviderUsage({providerId:"other",locale:"en-US",snapshot}));assert.throws(()=>formatNativeProviderUsage({providerId:"deepseek",locale:"bad_locale",snapshot}));assert.throws(()=>formatNativeProviderUsage({providerId:"deepseek",locale:"en-US",snapshot:{status:"query-failed"}}));assert.throws(()=>formatNativeProviderUsage({providerId:"deepseek",locale:"en-US",snapshot:{status:"ready",report:{capturedAt:1,buckets:Array(2001).fill({}),metrics:[]}}}));});

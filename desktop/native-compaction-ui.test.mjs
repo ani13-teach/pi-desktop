@@ -1,0 +1,7 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createJiti} from 'jiti';
+const {nativeCompactionUi}=await createJiti(import.meta.url).import('./native-compaction-ui.ts');
+test('compaction display reuses trailing metadata parser without hiding examples in body',()=>{const summary='## 中文摘要\nInline <read-files>example</read-files>.\n\n<read-files>\n C:/中文/a.ts \nC:/b.ts\n</read-files>\n<modified-files>\nC:/修改.ts\n</modified-files>\n';assert.deepEqual(nativeCompactionUi({messages:[{index:4,summary}]}),{messages:[{index:4,body:'## 中文摘要\nInline <read-files>example</read-files>.',readFiles:['C:/中文/a.ts','C:/b.ts'],modifiedFiles:['C:/修改.ts']}]});});
+test('empty summaries and file-only summaries preserve original shapes',()=>{assert.deepEqual(nativeCompactionUi({messages:[]}),{messages:[]});assert.deepEqual(nativeCompactionUi({messages:[{index:0,summary:'  '}]}).messages[0],{index:0,body:'',readFiles:[],modifiedFiles:[]});assert.deepEqual(nativeCompactionUi({messages:[{index:1,summary:'\n\n<read-files>\nC:/a.ts\n</read-files>\n'}]}).messages[0],{index:1,body:'',readFiles:['C:/a.ts'],modifiedFiles:[]});});
+test('invalid projection is rejected before parsing',()=>{for(const params of [{},{messages:{}},{messages:[null]},{messages:[{index:-1,summary:'x'}]},{messages:[{index:0.5,summary:'x'}]},{messages:[{index:0,summary:3}]}])assert.throws(()=>nativeCompactionUi(params));});

@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
-import type { BranchPreview, SessionEntry, SessionTreeNode } from "@/lib/types";
+import type { SessionTreeNode } from "@/lib/types";
+import {buildActivePath,compressChain,hasSessionBranches,selectTopLevelBranches,isMessageEntry,getLabel} from "@/lib/branch-display";
+export {buildActivePath,compressChain,hasSessionBranches,selectTopLevelBranches} from "@/lib/branch-display";
 import { useI18n } from "@/hooks/useI18n";
 
 interface Props {
@@ -22,97 +24,6 @@ interface Props {
   compact?: boolean;
   /** Keep the inline dropdown mounted while another control supplies its trigger */
   hideInlineButton?: boolean;
-}
-
-// Find the visible entry IDs on the path from root to activeLeafId.
-// Iterative DFS: a linear session degrades into a chain whose depth equals the
-// entry count, so a recursive search overflows the call stack. Walk with an
-// explicit stack instead (paths accumulate depth, not the call stack).
-export function buildActivePath(nodes: SessionTreeNode[], targetId: string | null): Set<string> {
-  if (!targetId) return new Set();
-  const target = targetId;
-  const stack: { node: SessionTreeNode; path: string[] }[] = nodes.map((n) => ({ node: n, path: [n.entry.id] }));
-  while (stack.length > 0) {
-    const { node, path } = stack.pop()!;
-    if (node.entry.id === target || node.compressedEntryIds?.includes(target)) {
-      return new Set(path);
-    }
-    for (const child of node.children) {
-      stack.push({ node: child, path: [...path, child.entry.id] });
-    }
-  }
-  return new Set();
-}
-
-function isMessageEntry(entry: SessionEntry): boolean {
-  return entry.type === "message" && "message" in entry;
-}
-
-// Compress a visible linear chain into the first branching/leaf node.
-// Server-side compressed IDs also count as skipped nodes.
-// branchPreview is the bounded preview of the first message on the source
-// chain. labelEntry keeps unprojected/test shapes working as a fallback.
-export function compressChain(node: SessionTreeNode): {
-  node: SessionTreeNode;
-  skipped: number;
-  branchPreview?: BranchPreview;
-  labelEntry: SessionEntry;
-} {
-  let current = node;
-  let branchPreview = current.branchPreview;
-  let labelEntry: SessionEntry | null = isMessageEntry(current.entry) ? current.entry : null;
-  let skipped = current.compressedEntryIds?.length ?? 0;
-  while (current.children.length === 1) {
-    current = current.children[0];
-    branchPreview ??= current.branchPreview;
-    if (!labelEntry && isMessageEntry(current.entry)) labelEntry = current.entry;
-    skipped += 1 + (current.compressedEntryIds?.length ?? 0);
-  }
-  return { node: current, skipped, branchPreview, labelEntry: labelEntry ?? current.entry };
-}
-
-// Top-level rows of the panel: with multiple roots (a branch was started from
-// the very first message) the roots themselves are the branches; otherwise the
-// children of the first branching node.
-export function selectTopLevelBranches(tree: SessionTreeNode[]): SessionTreeNode[] {
-  if (tree.length > 1) return tree;
-  if (tree.length === 0) return [];
-  const first = compressChain(tree[0]).node;
-  return first.children.length > 1 ? first.children : [];
-}
-
-function getLabel(entry: SessionEntry): string {
-  if (entry.type === "message" && "message" in entry) {
-    const msg = entry.message as { role: string; content: unknown };
-    const content = msg.content;
-    let text = "";
-    if (typeof content === "string") {
-      text = content;
-    } else if (Array.isArray(content)) {
-      text = content
-        .filter((b): b is { type: "text"; text: string } => b.type === "text")
-        .map((b) => b.text)
-        .join(" ");
-    }
-    if (text.length > 40) text = text.slice(0, 40) + "…";
-    if (text) return text;
-    if (msg.role === "assistant") return "[assistant]";
-  }
-  return entry.type;
-}
-
-// Does the tree have any branching at all? Iterative: a linear chain has no
-// branching but recursing over it would overflow the stack, so walk with a stack.
-export function hasSessionBranches(nodes: SessionTreeNode[]): boolean {
-  // Sessions branched from the very first message have multiple root nodes.
-  if (nodes.length > 1) return true;
-  const stack: SessionTreeNode[] = [...nodes];
-  while (stack.length > 0) {
-    const node = stack.pop()!;
-    if (node.children.length > 1) return true;
-    for (const child of node.children) stack.push(child);
-  }
-  return false;
 }
 
 interface TreeNodeProps {

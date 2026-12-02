@@ -33,6 +33,7 @@
     "dist",
     "release",
     "research_evidence",
+    "native/vendor",
     "lib/**/*.test.mjs",
     "**/*.test.mjs"
   ]

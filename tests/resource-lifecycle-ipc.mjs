@@ -138,7 +138,21 @@ try {
   check("active runtime event subscription succeeds", opened.status === 200 && opened.streamed === true);
   const ready = await readUntil(activeStream, (text) => text.includes('"type":"connected"'));
   check("active runtime publishes ready handshake", true);
-  if (!ready.includes('"type":"dormant"')) await readUntil(activeStream, (text) => text.includes('"type":"dormant"'));
+  let pendingPull, pendingText = "";
+  for (let attempt = 0; attempt < 15; attempt++) {
+    let settled = false;
+    pendingPull = call("http.pull", { streamId: activeStream }).then(value => { settled = true; return value; });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    if (!settled) break;
+    const part = await pendingPull;
+    pendingText += Buffer.from(part.chunkBase64 ?? "", "base64").toString("utf8");
+    pendingPull = undefined;
+  }
+  check("active passive SSE has an outstanding read", !!pendingPull);
+  check("passive SSE read leaves idle runtime status false", (await call("runtime.status")).busy === false);
+  const pendingPart = await pendingPull;
+  pendingText += Buffer.from(pendingPart.chunkBase64 ?? "", "base64").toString("utf8");
+  if (!(ready + pendingText).includes('"type":"dormant"')) await readUntil(activeStream, (text) => text.includes('"type":"dormant"'));
   check("an observing SSE client does not prevent idle collection", (await state()).json.runtimeActive === false);
   const idleAudit = await auditCounts();
   check("idle collection dispatches shutdown exactly once", idleAudit.factory === 1 && idleAudit.start === 1 && idleAudit.shutdown === 1);

@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { encodeFilePathForApi, getFileDirectory, getFileName, joinFilePath, normalizeFilePathSlashes } from "@/lib/file-paths";
+import { encodeFilePathForApi, getFileDirectory, joinFilePath, normalizeFilePathSlashes } from "@/lib/file-paths";
 import { FolderIcon, getFileIcon } from "./FileIcons";
+import {linkedDirectory,linkedDirectoryState} from "@/lib/linked-file-display";
 
 interface FileEntry {
   name: string;
@@ -48,7 +49,7 @@ export function LinkedFileExplorer({ filePath, sourceSessionId, onOpenFile, onRe
       if (controller.signal.aborted) return;
       if (typeof meta.isDir !== "boolean") throw new Error(t("files.invalidMetadata"));
       const target = normalizeFilePathSlashes(requestedPath);
-      const parent = meta.isDir ? target : getFileDirectory(target);
+      const parent = linkedDirectory(target,meta.isDir);
       if (!parent) throw new Error(t("files.noParentDirectory"));
       setDirectory(parent);
       setAddress(parent);
@@ -62,11 +63,7 @@ export function LinkedFileExplorer({ filePath, sourceSessionId, onOpenFile, onRe
       setDirectory(currentDirectory);
       setAddress(currentDirectory);
       setEntries(nextEntries);
-      const targetName = getFileName(target);
-      const match = nextEntries.find((entry) => /^[a-zA-Z]:\//.test(target)
-        ? entry.name.toLowerCase() === targetName.toLowerCase()
-        : entry.name === targetName);
-      setSelectedName(!meta.isDir && match ? match.name : null);
+      setSelectedName(linkedDirectoryState(target,meta.isDir,{path:currentDirectory,entries:nextEntries}).selectedName);
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
     }).finally(() => {

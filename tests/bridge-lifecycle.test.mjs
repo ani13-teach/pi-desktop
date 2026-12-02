@@ -13,7 +13,7 @@ const deferred = () => {
 };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const webGlobals = { Response, Request, Headers, ReadableStream, AbortController, DOMException,
-  Blob, File, FormData, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, ArrayBuffer,
+  Blob, File, FormData, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, TransformStream,
   crypto: globalThis.crypto, btoa, atob, console, setTimeout, clearTimeout, EventTarget, Event };
 
 async function renderer(invoke) {
@@ -127,11 +127,14 @@ test("XHR property and listener receive only actual body start/completion", asyn
 async function backend(route, overrides = {}) {
   const source = await readFile("desktop/backend.ts", "utf8");
   const maintenanceSource = await readFile("desktop/backend-lifecycle.ts", "utf8");
+  const nativeStreamSource = await readFile("desktop/native-stream.ts", "utf8");
   const result = await build({ stdin: { contents: source + "\nglobalThis.fixture = { handlers, requests };", loader: "ts", resolveDir: process.cwd() },
     bundle: true, write: false, platform: "node", format: "esm", plugins: [{ name: "fixtures", setup(builder) {
       builder.onResolve({ filter: /.*/ }, args => ({ path: args.path, namespace: "fixtures" }));
       builder.onLoad({ filter: /.*/, namespace: "fixtures" }, args => {
         if (args.path.includes("backend-lifecycle")) return { contents: maintenanceSource, loader: "ts" };
+        if (args.path.includes("native-stream")) return { contents: nativeStreamSource, loader: "ts" };
+        if (args.path.includes("native-transport")) return { contents: "export async function installNativeTransport(){return undefined;}" };
         if (args.path.includes("http-router")) return { contents: "export const handleRequest = globalThis.route;" };
         if (args.path.includes("http-dispatcher")) return { contents: "export const configureHttpDispatcher = () => {};" };
         // Networking is out of scope here; the stub keeps the request lifecycle
@@ -145,6 +148,7 @@ async function backend(route, overrides = {}) {
       });
     } }] });
   const processMock = new EventEmitter();
+  processMock.env = {};
   const messages = [], exits = [];
   processMock.send = message => messages.push(message);
   processMock.exit = code => exits.push(code);
@@ -224,9 +228,9 @@ test("a quiet OAuth-style stream stays alive without losing its pending event", 
   const timers = new Map();
   let source;
   let closed = 0;
-  const fixture = await backend(async () => streamResult(new ReadableStream({
+  const fixture = await backend(async () => ({...streamResult(new ReadableStream({
     start(controller) { source = controller; }, cancel() { closed++; },
-  })), {
+  })),headers:[["content-type","text/event-stream"]]}), {
     setTimeout(callback, ms) { const id = { unref() {} }; timers.set(id, { callback, ms }); return id; },
     clearTimeout(id) { timers.delete(id); },
   });

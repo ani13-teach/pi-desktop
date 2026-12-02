@@ -43,6 +43,7 @@ import {
   ConfigSplitView,
 } from "./SettingsUi";
 import { ModelLabel } from "./ModelLabel";
+import { formatModelCatalogSummary, formatModelTestSummary } from "@/lib/model-diagnostic-display";
 import { ProviderIcon } from "./ProviderIcon";
 import { ProviderUsageSummary } from "./ProviderUsageSummary";
 import { AuthModelsManager } from "./AuthModelsManager";
@@ -813,18 +814,7 @@ function ModelDetail({
     setCostDraft(nextDraft);
     setCostEditing(true);
   };
-  const testSummary = (() => {
-    if (testState.phase === "idle") return null;
-     if (testState.phase === "testing") return t("i18n.testingModel");
-    const meta = [
-      testState.latencyMs !== undefined ? `${testState.latencyMs}ms` : null,
-      testState.status !== undefined ? `HTTP ${testState.status}` : null,
-    ].filter(Boolean);
-    if (testState.phase === "success") {
-       return [t("i18n.connected"), ...meta, testState.responseText || null].filter(Boolean).join(" · ");
-    }
-     return [t("i18n.failed"), ...meta, testState.message].filter(Boolean).join(" · ");
-  })();
+  const testSummary = formatModelTestSummary(testState, t);
 
   useEffect(() => {
     setTestState({ phase: "idle" });
@@ -912,28 +902,7 @@ function ModelDetail({
     setCatalogState({ phase: "idle" });
   };
 
-  const catalogResultSummary = (() => {
-    if (catalogState.phase !== "success") return null;
-    const { recommendation, appliedCount } = catalogState;
-    const applied = appliedCount > 0
-      ? t("models.catalogFilled", { count: appliedCount })
-      : t("models.catalogNoEmptyFields");
-    if (recommendation.price.status === "unreliable") {
-      const price = recommendation.price.reason === "no-exact-match"
-        ? t("models.catalogNoExactMatch")
-        : t("models.catalogPriceUnreliable");
-      return `${applied} · ${price}`;
-    }
-    const price = recommendation.price.method === "provider"
-      ? t("models.catalogPriceProvider", { provider: recommendation.price.providerName ?? recommendation.price.providerId ?? providerName })
-      : recommendation.price.method === "base-url"
-        ? t("models.catalogPriceBaseUrl", { provider: recommendation.price.providerName ?? recommendation.price.providerId ?? providerName })
-        : t("models.catalogPriceConsensus", {
-            support: recommendation.price.support,
-            total: recommendation.price.total,
-          });
-    return `${applied} · ${price}`;
-  })();
+  const catalogResultSummary = catalogState.phase === "success" ? formatModelCatalogSummary(catalogState.recommendation, catalogState.appliedCount, providerName, t) : null;
   const catalogStatusText = catalogState.phase === "error"
     ? catalogState.message
     : catalogResultSummary;

@@ -116,11 +116,8 @@ export type AgentPhase =
   | { kind: "running_tools"; tools: { id: string; name: string; progress?: string; displayOrigin?: "pi-subagents" }[] }
   | null;
 
-export interface CompactResultInfo {
-  reason: "manual" | "threshold" | "overflow" | "auto" | string;
-  tokensBefore: number;
-  estimatedTokensAfter: number;
-}
+export type {CompactResultInfo} from "@/lib/compaction-display";
+import {readCompactResult,type CompactResultInfo} from "@/lib/compaction-display";
 
 export interface SlashCommandInfo {
   name: string;
@@ -229,13 +226,6 @@ function noticeReducer(state: NoticeState, action: NoticeAction): NoticeState {
     default:
       return state;
   }
-}
-
-function readCompactResult(result: unknown, reason: string): CompactResultInfo | null {
-  if (!result || typeof result !== "object") return null;
-  const r = result as CompactCommandResult;
-  if (typeof r.tokensBefore !== "number" || typeof r.estimatedTokensAfter !== "number") return null;
-  return { reason, tokensBefore: r.tokensBefore, estimatedTokensAfter: r.estimatedTokensAfter };
 }
 
 export interface ChatInputHandle {
